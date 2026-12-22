@@ -42,12 +42,15 @@ func (p *recordingProvisioner) StopVirtualMachine(_ context.Context, vm domain.V
 func TestCreateVirtualMachinePersistsProvisioningRecordAndCallsProvisioner(t *testing.T) {
 	plan := domain.VirtualMachineProvisioningPlan{
 		VirtualMachine: domain.VirtualMachine{
-			ID:        "platform-web-01",
-			ProjectID: "platform",
-			Name:      "web-01",
-			ImageID:   "platform-cirros",
-			FlavorID:  "small",
-			Status:    "Provisioning",
+			ID:            "platform-web-01",
+			ProjectID:     "platform",
+			Name:          "web-01",
+			ImageID:       "platform-cirros",
+			MachineTypeID: "small",
+			Status:        "Provisioning",
+			CPU:           2,
+			MemoryBytes:   4 * 1024 * 1024 * 1024,
+			RootDiskBytes: 20 * 1024 * 1024 * 1024,
 		},
 		Image: domain.Image{
 			ID:        "platform-cirros",
@@ -56,19 +59,11 @@ func TestCreateVirtualMachinePersistsProvisioningRecordAndCallsProvisioner(t *te
 			SourceURL: "https://download.cirros-cloud.net/0.6.2/cirros-0.6.2-x86_64-disk.img",
 			Status:    "Ready",
 		},
-		Flavor: domain.Flavor{
-			ID:            "small",
-			Name:          "Small",
-			CPU:           2,
-			MemoryBytes:   4 * 1024 * 1024 * 1024,
-			RootDiskBytes: 20 * 1024 * 1024 * 1024,
-			Enabled:       true,
-		},
 	}
 	store := &fakeCatalogStore{createdPlan: plan}
 	provisioner := &recordingProvisioner{}
 	router := NewRouterWithProvisioner("test", store, provisioner)
-	body := bytes.NewBufferString(`{"name":"web-01","imageId":"platform-cirros","flavorId":"small"}`)
+	body := bytes.NewBufferString(`{"name":"web-01","imageId":"platform-cirros","machineTypeId":"small"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/platform/vms", body)
 	rec := httptest.NewRecorder()
 
@@ -109,12 +104,12 @@ func TestCreateVirtualMachineRejectsMissingFields(t *testing.T) {
 func TestDeleteVirtualMachineDeletesRuntimeResourcesThenStoreRecord(t *testing.T) {
 	store := &fakeCatalogStore{
 		vms: []domain.VirtualMachine{{
-			ID:        "platform-portal-01",
-			ProjectID: "platform",
-			Name:      "portal-01",
-			ImageID:   "platform-cirros",
-			FlavorID:  "small",
-			Status:    "Missing",
+			ID:            "platform-portal-01",
+			ProjectID:     "platform",
+			Name:          "portal-01",
+			ImageID:       "platform-cirros",
+			MachineTypeID: "small",
+			Status:        "Missing",
 		}},
 	}
 	provisioner := &recordingProvisioner{}
@@ -142,7 +137,7 @@ func TestCreateVirtualMachinePassesSubnetID(t *testing.T) {
 	store := &fakeCatalogStore{}
 	provisioner := &recordingProvisioner{}
 	router := NewRouterWithProvisioner("test", store, provisioner)
-	body := bytes.NewBufferString(`{"name":"web-09","imageId":"platform-cirros","flavorId":"small","subnetId":"platform-app-web"}`)
+	body := bytes.NewBufferString(`{"name":"web-09","imageId":"platform-cirros","machineTypeId":"small","subnetId":"platform-app-web"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/platform/vms", body)
 	rec := httptest.NewRecorder()
 
@@ -160,7 +155,7 @@ func TestCreateVirtualMachinePassesCloudInit(t *testing.T) {
 	store := &fakeCatalogStore{}
 	provisioner := &recordingProvisioner{}
 	router := NewRouterWithProvisioner("test", store, provisioner)
-	body := bytes.NewBufferString(`{"name":"web-10","imageId":"platform-cirros","flavorId":"small","cloudInit":{"username":"cloudia","password":"cloudia","sshPublicKey":"ssh-ed25519 AAAA test"}}`)
+	body := bytes.NewBufferString(`{"name":"web-10","imageId":"platform-cirros","machineTypeId":"small","cloudInit":{"username":"cloudia","password":"cloudia","sshPublicKey":"ssh-ed25519 AAAA test"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/platform/vms", body)
 	rec := httptest.NewRecorder()
 
@@ -183,12 +178,12 @@ func TestCreateVirtualMachinePassesCloudInit(t *testing.T) {
 func TestStartAndStopVirtualMachineCallsProvisioner(t *testing.T) {
 	store := &fakeCatalogStore{
 		vms: []domain.VirtualMachine{{
-			ID:        "platform-portal-02",
-			ProjectID: "platform",
-			Name:      "portal-02",
-			ImageID:   "platform-cirros",
-			FlavorID:  "small",
-			Status:    "Stopped",
+			ID:            "platform-portal-02",
+			ProjectID:     "platform",
+			Name:          "portal-02",
+			ImageID:       "platform-cirros",
+			MachineTypeID: "small",
+			Status:        "Stopped",
 		}},
 	}
 	provisioner := &recordingProvisioner{}
@@ -223,7 +218,7 @@ func TestCreateVirtualMachineUnknownSubnetReturns400(t *testing.T) {
 	store := &fakeCatalogStore{}
 	provisioner := &recordingProvisioner{}
 	router := NewRouterWithProvisioner("test", store, provisioner)
-	body := bytes.NewBufferString(`{"name":"web-99","imageId":"platform-cirros","flavorId":"small","subnetId":"missing"}`)
+	body := bytes.NewBufferString(`{"name":"web-99","imageId":"platform-cirros","machineTypeId":"small","subnetId":"missing"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/platform/vms", body)
 	rec := httptest.NewRecorder()
 
@@ -252,10 +247,10 @@ func TestCreateVirtualMachineMapsCatalogErrors(t *testing.T) {
 		wantStatus int
 		wantCode   string
 	}{
-		{"unknown image", `{"name":"web-1","imageId":"missing","flavorId":"small"}`, http.StatusBadRequest, "INVALID_IMAGE"},
-		{"image not ready", `{"name":"web-1","imageId":"importing","flavorId":"small"}`, http.StatusConflict, "IMAGE_NOT_READY"},
-		{"unknown flavor", `{"name":"web-1","imageId":"platform-cirros","flavorId":"missing"}`, http.StatusBadRequest, "INVALID_FLAVOR"},
-		{"flavor disk too small", `{"name":"web-1","imageId":"platform-cirros","flavorId":"tiny"}`, http.StatusBadRequest, "FLAVOR_DISK_TOO_SMALL"},
+		{"unknown image", `{"name":"web-1","imageId":"missing","machineTypeId":"small"}`, http.StatusBadRequest, "INVALID_IMAGE"},
+		{"image not ready", `{"name":"web-1","imageId":"importing","machineTypeId":"small"}`, http.StatusConflict, "IMAGE_NOT_READY"},
+		{"unknown machine type", `{"name":"web-1","imageId":"platform-cirros","machineTypeId":"missing"}`, http.StatusBadRequest, "INVALID_MACHINE_TYPE"},
+		{"machine type disk too small", `{"name":"web-1","imageId":"platform-cirros","machineTypeId":"tiny"}`, http.StatusBadRequest, "MACHINE_TYPE_DISK_TOO_SMALL"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -291,7 +286,7 @@ func TestCreateVirtualMachineRejectsSubnetWithoutVPCNetworking(t *testing.T) {
 	store := &fakeCatalogStore{}
 	provisioner := &recordingProvisioner{}
 	router := NewRouterWithDependencies(Dependencies{Version: "test", Store: store, Provisioner: provisioner, VPCNetworkingUnavailable: true})
-	body := bytes.NewBufferString(`{"name":"web-1","imageId":"platform-cirros","flavorId":"small","subnetId":"platform-app-web"}`)
+	body := bytes.NewBufferString(`{"name":"web-1","imageId":"platform-cirros","machineTypeId":"small","subnetId":"platform-app-web"}`)
 	rec := httptest.NewRecorder()
 
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/projects/platform/vms", body))
@@ -305,7 +300,7 @@ func TestCreateVirtualMachineRejectsSubnetWithoutVPCNetworking(t *testing.T) {
 
 	// A VM on the pod network is still allowed.
 	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/projects/platform/vms", bytes.NewBufferString(`{"name":"web-2","imageId":"platform-cirros","flavorId":"small"}`)))
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/projects/platform/vms", bytes.NewBufferString(`{"name":"web-2","imageId":"platform-cirros","machineTypeId":"small"}`)))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201 without a subnet, got %d: %s", rec.Code, rec.Body.String())
 	}

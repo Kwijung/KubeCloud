@@ -10,43 +10,43 @@ import (
 	"time"
 )
 
-// TestVMOperations covers what an operator does to a running VM: create it from an admin-defined flavor,
+// TestVMOperations covers what an operator does to a running VM: create it from an admin-defined machine type,
 // read its boot log, take over its console from another session, and restart it.
 func TestVMOperations(t *testing.T) {
 	e := newEnv(t)
 	const project = "platform"
 	suffix := fmt.Sprintf("%d", time.Now().Unix()%100000)
 
-	// A flavor made for this test. Its cleanup is registered before the VM's, so it runs after the VM is gone.
-	var flavor struct {
+	// A machine type made for this test. Its cleanup is registered before the VM's, so it runs after the VM is gone.
+	var machineType struct {
 		Data struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	e.mustCall(t, http.MethodPost, "/admin/flavors", map[string]any{
+	e.mustCall(t, http.MethodPost, "/admin/machine-types", map[string]any{
 		"name": "e2e-" + suffix, "cpu": 1, "memoryBytes": 512 << 20, "rootDiskBytes": 2 << 30,
-	}, http.StatusCreated, &flavor)
-	flavorID := flavor.Data.ID
+	}, http.StatusCreated, &machineType)
+	machineTypeID := machineType.Data.ID
 	t.Cleanup(func() {
-		if code := e.call(t, http.MethodDelete, "/admin/flavors/"+flavorID, nil, nil); code != http.StatusNoContent {
-			t.Errorf("delete flavor %s: %d", flavorID, code)
+		if code := e.call(t, http.MethodDelete, "/admin/machine-types/"+machineTypeID, nil, nil); code != http.StatusNoContent {
+			t.Errorf("delete machine type %s: %d", machineTypeID, code)
 		}
 	})
-	e.mustCall(t, http.MethodPatch, "/admin/flavors/"+flavorID, map[string]any{"name": "E2E " + suffix}, http.StatusOK, nil)
+	e.mustCall(t, http.MethodPatch, "/admin/machine-types/"+machineTypeID, map[string]any{"name": "E2E " + suffix}, http.StatusOK, nil)
 
 	var vm struct {
 		Data vmView `json:"data"`
 	}
 	e.mustCall(t, http.MethodPost, "/projects/"+project+"/vms", map[string]any{
-		"name": "ops-" + suffix, "imageId": "platform-cirros", "flavorId": flavorID,
+		"name": "ops-" + suffix, "imageId": "platform-cirros", "machineTypeId": machineTypeID,
 		"cloudInit": map[string]string{"username": "cirros", "password": "gocubsgo"},
 	}, http.StatusCreated, &vm)
 	vmID := vm.Data.ID
 	t.Cleanup(func() { e.deleteVM(t, project, vmID) })
 	vmPath := "/projects/" + project + "/vms/" + vmID
 
-	if code := e.call(t, http.MethodPatch, "/admin/flavors/"+flavorID, map[string]any{"cpu": 2}, nil); code != http.StatusConflict {
-		t.Errorf("resizing a flavor in use: expected 409, got %d", code)
+	if code := e.call(t, http.MethodPatch, "/admin/machine-types/"+machineTypeID, map[string]any{"cpu": 2}, nil); code != http.StatusConflict {
+		t.Errorf("resizing a machine type in use: expected 409, got %d", code)
 	}
 	if code := e.call(t, http.MethodPost, vmPath+"/restart", nil, nil); code != http.StatusConflict {
 		t.Errorf("restarting a VM that is not running yet: expected 409, got %d", code)
@@ -109,8 +109,8 @@ func TestVMOperations(t *testing.T) {
 		return after.GetUID() != before.GetUID() && phase == "Running", phase
 	})
 
-	if code := e.call(t, http.MethodDelete, "/admin/flavors/"+flavorID, nil, nil); code != http.StatusConflict {
-		t.Errorf("deleting a flavor in use: expected 409, got %d", code)
+	if code := e.call(t, http.MethodDelete, "/admin/machine-types/"+machineTypeID, nil, nil); code != http.StatusConflict {
+		t.Errorf("deleting a machine type in use: expected 409, got %d", code)
 	}
 }
 

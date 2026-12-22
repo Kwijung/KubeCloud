@@ -55,9 +55,8 @@ func TestBuildImageCacheDataVolume(t *testing.T) {
 
 func TestBuildResourcesClonesAReadyImageCache(t *testing.T) {
 	plan := domain.VirtualMachineProvisioningPlan{
-		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01"},
+		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01", CPU: 2, MemoryBytes: 2 << 30, RootDiskBytes: 10 << 30},
 		Image:          domain.Image{ID: "public-noble", SourceURL: "https://example.com/noble.img", CacheVolume: "image-public-noble", CacheStatus: domain.ImageCacheReady},
-		Flavor:         domain.Flavor{ID: "medium", CPU: 2, MemoryBytes: 2 << 30, RootDiskBytes: 10 << 30},
 	}
 	source := BuildResources("kloudia-vms", "kv", plan).DataVolume["spec"].(map[string]any)["source"].(map[string]any)
 	pvc, ok := source["pvc"].(map[string]any)

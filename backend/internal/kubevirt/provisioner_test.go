@@ -40,19 +40,17 @@ func TestProvisionerAppliesDataVolumeThenVirtualMachine(t *testing.T) {
 	provisioner := NewProvisioner("kloudia-vms", "test-delete", applier)
 	plan := domain.VirtualMachineProvisioningPlan{
 		VirtualMachine: domain.VirtualMachine{
-			ID:        "platform-web-01",
-			ProjectID: "platform",
-			Name:      "web-01",
-			ImageID:   "platform-cirros",
-			FlavorID:  "small",
-		},
-		Image: domain.Image{
-			SourceURL: "https://example.invalid/cirros.img",
-		},
-		Flavor: domain.Flavor{
+			ID:            "platform-web-01",
+			ProjectID:     "platform",
+			Name:          "web-01",
+			ImageID:       "platform-cirros",
+			MachineTypeID: "small",
 			CPU:           2,
 			MemoryBytes:   4 * 1024 * 1024 * 1024,
 			RootDiskBytes: 20 * 1024 * 1024 * 1024,
+		},
+		Image: domain.Image{
+			SourceURL: "https://example.invalid/cirros.img",
 		},
 	}
 
@@ -75,11 +73,11 @@ func TestProvisionerDeletesVirtualMachineThenDataVolume(t *testing.T) {
 	applier := &recordingApplier{}
 	provisioner := NewProvisioner("kloudia-vms", "test-delete", applier)
 	vm := domain.VirtualMachine{
-		ID:        "platform-portal-02",
-		ProjectID: "platform",
-		Name:      "portal-02",
-		ImageID:   "platform-cirros",
-		FlavorID:  "small",
+		ID:            "platform-portal-02",
+		ProjectID:     "platform",
+		Name:          "portal-02",
+		ImageID:       "platform-cirros",
+		MachineTypeID: "small",
 	}
 
 	if err := provisioner.DeleteVirtualMachine(context.Background(), vm); err != nil {
@@ -115,9 +113,8 @@ func TestProvisionerStartsAndStopsVirtualMachine(t *testing.T) {
 
 func TestProvisionerSetsDNSOnlyForSubnetVMs(t *testing.T) {
 	base := domain.VirtualMachineProvisioningPlan{
-		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01"},
+		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		Image:          domain.Image{SourceURL: "https://example.invalid/cirros.img"},
-		Flavor:         domain.Flavor{CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 	}
 	templateSpecOf := func(t *testing.T, plan domain.VirtualMachineProvisioningPlan) map[string]any {
 		t.Helper()
@@ -151,9 +148,8 @@ func TestProvisionerKeepsClusterDNSWhenNoServersConfigured(t *testing.T) {
 	applier := &recordingApplier{}
 	provisioner := NewProvisioner("kloudia-vms", "test-delete", applier)
 	plan := domain.VirtualMachineProvisioningPlan{
-		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01"},
+		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		Image:          domain.Image{SourceURL: "https://example.invalid/cirros.img"},
-		Flavor:         domain.Flavor{CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		Subnet:         &domain.Subnet{ID: "platform-app-web", NADName: "kloudia-net-platform-app-web"},
 	}
 	if err := provisioner.CreateVirtualMachine(context.Background(), plan); err != nil {
@@ -167,9 +163,8 @@ func TestProvisionerKeepsClusterDNSWhenNoServersConfigured(t *testing.T) {
 
 func TestProvisionerUsesConfiguredDiskAccessMode(t *testing.T) {
 	plan := domain.VirtualMachineProvisioningPlan{
-		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01"},
+		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		Image:          domain.Image{SourceURL: "https://example.invalid/cirros.img"},
-		Flavor:         domain.Flavor{CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 	}
 	accessModes := func(t *testing.T, configure func(*Provisioner)) []any {
 		t.Helper()

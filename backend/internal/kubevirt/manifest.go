@@ -30,7 +30,7 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 				"accessModes": []any{"ReadWriteOnce"},
 				"resources": map[string]any{
 					"requests": map[string]any{
-						"storage": formatBytes(plan.Flavor.RootDiskBytes),
+						"storage": formatBytes(plan.VirtualMachine.RootDiskBytes),
 					},
 				},
 				"storageClassName": storageClassName,
@@ -55,7 +55,7 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 				"spec": map[string]any{
 					"domain": map[string]any{
 						"cpu": map[string]any{
-							"cores": int64(plan.Flavor.CPU),
+							"cores": int64(plan.VirtualMachine.CPU),
 						},
 						"devices": map[string]any{
 							"disks": []any{
@@ -67,7 +67,7 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 						},
 						"resources": map[string]any{
 							"requests": map[string]any{
-								"memory": formatBytes(plan.Flavor.MemoryBytes),
+								"memory": formatBytes(plan.VirtualMachine.MemoryBytes),
 							},
 						},
 					},

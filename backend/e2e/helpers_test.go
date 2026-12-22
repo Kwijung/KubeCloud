@@ -137,7 +137,7 @@ type vmView struct {
 func (e *env) createVM(t *testing.T, project, name, subnetID string) string {
 	t.Helper()
 	body := map[string]any{
-		"name": name, "imageId": "platform-cirros", "flavorId": "small",
+		"name": name, "imageId": "platform-cirros", "machineTypeId": "small",
 		"cloudInit": map[string]string{"username": "cirros", "password": "gocubsgo"},
 	}
 	if subnetID != "" {
