@@ -69,6 +69,9 @@ func checkSubnetPlan(vpcCIDR string, subnets []subnetRequest) *apiError {
 			return &apiError{http.StatusBadRequest, "SUBNET_CIDR_INVALID", fmt.Sprintf("subnet %s: cidr is invalid", s.Name)}
 		}
 		prefix = prefix.Masked()
+		if prefix.Bits() > 28 {
+			return &apiError{http.StatusBadRequest, "SUBNET_CIDR_INVALID", fmt.Sprintf("subnet %s: cidr must be /28 or larger", s.Name)}
+		}
 		if prefix.Bits() < vpc.Bits() || !vpc.Contains(prefix.Addr()) {
 			return &apiError{http.StatusBadRequest, "SUBNET_CIDR_OUTSIDE_VPC", fmt.Sprintf("subnet %s: cidr must be inside the vpc cidr", s.Name)}
 		}
@@ -78,7 +81,11 @@ func checkSubnetPlan(vpcCIDR string, subnets []subnetRequest) *apiError {
 			}
 		}
 		prefixes[i] = prefix
-		key := strings.ToLower(s.Name)
+		// Compare names as the IDs they become: "web_1" and "web-1" are the same subnet ID.
+		key := storepkg.ResourceKey(s.Name)
+		if key == "" {
+			return &apiError{http.StatusBadRequest, "INVALID_SUBNET_REQUEST", fmt.Sprintf("subnet %d: name needs a letter or digit", i+1)}
+		}
 		if other, ok := names[key]; ok {
 			return &apiError{http.StatusConflict, "SUBNET_NAME_TAKEN", fmt.Sprintf("subnet %s has the same name as %s", s.Name, other)}
 		}
@@ -87,8 +94,9 @@ func checkSubnetPlan(vpcCIDR string, subnets []subnetRequest) *apiError {
 	return nil
 }
 
-// createSubnet saves a subnet in network and creates its cluster resources, removing the record again if
-// that fails. The caller holds the VPC lock.
+// createSubnet saves a subnet in network and creates its cluster resources. If that fails it removes what
+// it made (the record, and any cluster resources the provisioner got to), even when the client has gone.
+// The caller holds the VPC lock.
 func createSubnet(ctx context.Context, store Store, provisioner NetworkProvisioner, network domain.Network, request subnetRequest) (domain.Subnet, *apiError) {
 	subnet, err := store.CreateSubnet(ctx, network.ProjectID, network.ID, request.Name, request.CIDR, request.Type, request.Gateway)
 	if err != nil {
@@ -101,6 +109,8 @@ func createSubnet(ctx context.Context, store Store, provisioner NetworkProvision
 			return domain.Subnet{}, &apiError{http.StatusBadRequest, "SUBNET_CIDR_OUTSIDE_VPC", "subnet cidr must be inside the vpc cidr"}
 		case errors.Is(err, storepkg.ErrSubnetCIDROverlap):
 			return domain.Subnet{}, &apiError{http.StatusConflict, "SUBNET_CIDR_OVERLAP", "subnet cidr overlaps an existing subnet in this vpc"}
+		case errors.Is(err, storepkg.ErrSubnetNameInvalid):
+			return domain.Subnet{}, &apiError{http.StatusBadRequest, "INVALID_SUBNET_REQUEST", "subnet name needs a letter or digit"}
 		case errors.Is(err, storepkg.ErrSubnetNameTaken):
 			return domain.Subnet{}, &apiError{http.StatusConflict, "SUBNET_NAME_TAKEN", "a subnet with this name already exists in this vpc"}
 		default:
@@ -108,14 +118,26 @@ func createSubnet(ctx context.Context, store Store, provisioner NetworkProvision
 			return domain.Subnet{}, &apiError{http.StatusInternalServerError, "SUBNET_CREATE_FAILED", "failed to create subnet"}
 		}
 	}
+	cleanup := context.WithoutCancel(ctx)
 	publicSubnets, err := publicSubnetsOf(ctx, store, subnet, "")
 	if err != nil {
-		rollbackSubnet(ctx, store, subnet)
+		rollbackSubnet(cleanup, store, subnet)
 		return domain.Subnet{}, &apiError{http.StatusInternalServerError, "SUBNET_CREATE_FAILED", "failed to create subnet"}
 	}
 	if err := provisioner.CreateSubnet(ctx, network.OVNVPCName, subnet, publicSubnets); err != nil {
 		log.Printf("provision subnet %s: %v", subnet.ID, err)
-		rollbackSubnet(ctx, store, subnet)
+		// The provisioner may have made the Subnet, NAD or an EIP before failing: remove them as a delete would,
+		// leaving the other public subnets' NAT gateway in place.
+		var otherPublic []domain.Subnet
+		for _, s := range publicSubnets {
+			if s.ID != subnet.ID {
+				otherPublic = append(otherPublic, s)
+			}
+		}
+		if err := provisioner.DeleteSubnet(cleanup, network.OVNVPCName, subnet, otherPublic); err != nil {
+			log.Printf("clean up subnet %s resources: %v", subnet.ID, err)
+		}
+		rollbackSubnet(cleanup, store, subnet)
 		return domain.Subnet{}, &apiError{http.StatusBadGateway, "SUBNET_PROVISION_FAILED", "failed to provision subnet"}
 	}
 	return subnet, nil

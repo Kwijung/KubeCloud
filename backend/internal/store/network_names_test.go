@@ -33,4 +33,15 @@ func TestPostgresRefusesTakenNetworkAndSubnetNames(t *testing.T) {
 	if _, err := db.CreateSubnet(ctx, "platform", network.ID, "Web", "10.31.2.0/24", "private", ""); !errors.Is(err, ErrSubnetNameTaken) {
 		t.Fatalf("expected ErrSubnetNameTaken, got %v", err)
 	}
+	if _, err := db.CreateSubnet(ctx, "platform", network.ID, "tiny", "10.31.3.0/29", "private", ""); !errors.Is(err, ErrSubnetCIDRInvalid) {
+		t.Fatalf("expected ErrSubnetCIDRInvalid for a /29, got %v", err)
+	}
+}
+
+func TestResourceKey(t *testing.T) {
+	for name, want := range map[string]string{"web_1": "web-1", " Web-1 ": "web-1", "웹": "", "a--b": "a--b"} {
+		if got := ResourceKey(name); got != want {
+			t.Errorf("ResourceKey(%q) = %q, want %q", name, got, want)
+		}
+	}
 }

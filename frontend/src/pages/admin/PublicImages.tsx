@@ -91,8 +91,11 @@ export function PublicImages() {
           error={create.error}
           onSubmit={(image, close) => create.mutate({ image, reset: close })}
           onClose={() => {
-            create.reset();
-            setRegistering(false);
+            // Closing while saving would let the save's success close a dialog opened again.
+            if (!create.isPending) {
+              create.reset();
+              setRegistering(false);
+            }
           }}
         />
       )}

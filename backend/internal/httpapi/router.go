@@ -666,18 +666,19 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			writeError(w, http.StatusInternalServerError, "NETWORK_CREATE_FAILED", "failed to create network")
 			return
 		}
-		if err := networkProvisioner.CreateNetwork(r.Context(), network); err != nil {
-			_, _ = store.DeleteNetwork(r.Context(), projectID, network.ID)
-			writeError(w, http.StatusBadGateway, "NETWORK_PROVISION_FAILED", "failed to provision network")
-			return
-		}
+		// Hold the VPC lock from the moment it exists, so no subnet request gets in before its subnets.
 		unlock, err := locks.lock(r.Context(), network.ID)
 		if err != nil {
-			rollbackNetwork(context.WithoutCancel(r.Context()), store, networkProvisioner, network, nil)
+			_, _ = store.DeleteNetwork(context.WithoutCancel(r.Context()), projectID, network.ID)
 			writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again")
 			return
 		}
 		defer unlock()
+		if err := networkProvisioner.CreateNetwork(r.Context(), network); err != nil {
+			_, _ = store.DeleteNetwork(context.WithoutCancel(r.Context()), projectID, network.ID)
+			writeError(w, http.StatusBadGateway, "NETWORK_PROVISION_FAILED", "failed to provision network")
+			return
+		}
 		subnets := []domain.Subnet{}
 		for _, subnetRequest := range request.Subnets {
 			subnet, apiErr := createSubnet(r.Context(), store, networkProvisioner, network, subnetRequest)

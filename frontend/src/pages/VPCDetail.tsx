@@ -103,7 +103,8 @@ export function VPCDetail() {
         subtitle={network.cidr ? `${network.cidr} · ${t.vpcIsolated}` : t.vpcLegacy}
         actions={
           <>
-            <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
+            {/* The dialog suggests a free range from the subnet list, so wait for it. */}
+            <Button variant="primary" icon={Plus} disabled={!subnets.isSuccess} onClick={() => setCreating(true)}>
               {t.subnetAdd}
             </Button>
             <Button variant="danger" icon={Trash2} loading={deleteVPC.isPending} onClick={removeVPC}>

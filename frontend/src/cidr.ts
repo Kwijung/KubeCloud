@@ -4,7 +4,9 @@ export type Range = { start: number; end: number; bits: number };
 
 // parseCidr reads "a.b.c.d/n" as the range it covers (masked, like the API), or undefined if it is not one.
 export function parseCidr(text: string): Range | undefined {
-  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(text.trim());
+  // No leading zeros, as the API's parser refuses them.
+  const octet = "(0|[1-9]\\d{0,2})";
+  const match = new RegExp(`^${octet}\\.${octet}\\.${octet}\\.${octet}\\/(\\d{1,2})$`).exec(text.trim());
   if (!match) {
     return undefined;
   }

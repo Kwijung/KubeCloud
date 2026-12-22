@@ -87,6 +87,9 @@ func TestCreateNetworkChecksSubnetsBeforeCreatingAnything(t *testing.T) {
 		{"bad type", `[{"name":"web","cidr":"10.20.1.0/24","type":"dmz"}]`, "SUBNET_TYPE_INVALID", http.StatusBadRequest},
 		{"no cidr", `[{"name":"web"}]`, "INVALID_SUBNET_REQUEST", http.StatusBadRequest},
 		{"bad cidr", `[{"name":"web","cidr":"10.20.1/24"}]`, "SUBNET_CIDR_INVALID", http.StatusBadRequest},
+		{"too small", `[{"name":"web","cidr":"10.20.1.0/29"}]`, "SUBNET_CIDR_INVALID", http.StatusBadRequest},
+		{"same id", `[{"name":"web_1","cidr":"10.20.1.0/24"},{"name":"web-1","cidr":"10.20.2.0/24"}]`, "SUBNET_NAME_TAKEN", http.StatusConflict},
+		{"no letters", `[{"name":"웹","cidr":"10.20.1.0/24"}]`, "INVALID_SUBNET_REQUEST", http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &fakeCatalogStore{}
@@ -118,15 +121,16 @@ func TestCreateNetworkRollsBackWhenASubnetFails(t *testing.T) {
 	if len(store.networks) != 0 || len(store.subnets) != 0 {
 		t.Fatalf("records left behind: %v %v", store.networks, store.subnets)
 	}
-	// Newest first, so the NAT gateway's public subnet goes last; each removal is told which public subnets remain.
-	if got := subnetIDs(np.deletedSubnets); !reflect.DeepEqual(got, []string{"platform-app-b", "platform-app-a"}) {
+	// The failed subnet's partial resources go first, then the others newest first, so the NAT gateway's
+	// public subnet goes last; each removal is told which public subnets remain.
+	if got := subnetIDs(np.deletedSubnets); !reflect.DeepEqual(got, []string{"platform-app-c", "platform-app-b", "platform-app-a"}) {
 		t.Fatalf("deleted subnets %v", got)
 	}
-	if got := subnetIDs(np.deletedPublic[0]); !reflect.DeepEqual(got, []string{"platform-app-a"}) {
+	if got := subnetIDs(np.deletedPublic[1]); !reflect.DeepEqual(got, []string{"platform-app-a"}) {
 		t.Fatalf("public subnets left after removing b: %v", got)
 	}
-	if len(np.deletedPublic[1]) != 0 || len(np.deletedNetworks) != 1 {
-		t.Fatalf("expected the NAT gateway and then the vpc removed: %v %v", np.deletedPublic[1], np.deletedNetworks)
+	if len(np.deletedPublic[2]) != 0 || len(np.deletedNetworks) != 1 {
+		t.Fatalf("expected the NAT gateway and then the vpc removed: %v %v", np.deletedPublic[2], np.deletedNetworks)
 	}
 }
 
@@ -148,3 +152,27 @@ func TestCreateSubnetNameTaken(t *testing.T) {
 }
 
 var errNameTakenForTest = storepkg.ErrSubnetNameTaken
+
+// A public subnet that fails after another public subnet exists keeps that subnet's NAT gateway.
+func TestFailedPublicSubnetKeepsOtherPublicSubnets(t *testing.T) {
+	store := &fakeCatalogStore{}
+	np := &failingSubnetProvisioner{failName: "b"}
+	router := NewRouterWithDependencies(Dependencies{Version: "test", Store: store, NetworkProvisioner: np})
+	if rec := createNetworkRequest(router, `{"name":"app","cidr":"10.20.0.0/16","subnets":[{"name":"a","cidr":"10.20.1.0/24","type":"public"}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/projects/platform/networks/platform-app/subnets", bytes.NewBufferString(`{"name":"b","cidr":"10.20.2.0/24","type":"public"}`)))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d %s", rec.Code, rec.Body.String())
+	}
+	if got := subnetIDs(np.deletedSubnets); !reflect.DeepEqual(got, []string{"platform-app-b"}) {
+		t.Fatalf("cleaned up %v", got)
+	}
+	if got := subnetIDs(np.deletedPublic[0]); !reflect.DeepEqual(got, []string{"platform-app-a"}) {
+		t.Fatalf("public subnets kept: %v", got)
+	}
+	if got := subnetIDs(store.subnets); !reflect.DeepEqual(got, []string{"platform-app-a"}) {
+		t.Fatalf("records left: %v", got)
+	}
+}

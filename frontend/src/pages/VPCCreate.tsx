@@ -230,6 +230,8 @@ function checkSubnet(row: SubnetRow, index: number, rows: SubnetRow[], ranges: A
   const range = ranges[index];
   if (!range) {
     errors.cidr = t.checkCidrFormat;
+  } else if (range.bits > 28) {
+    errors.cidr = t.checkSubnetSize;
   } else if (vpc && !contains(vpc, range)) {
     errors.cidr = t.checkOutsideVpc;
   } else if (ranges.some((other, j) => j !== index && other && overlaps(other, range))) {
