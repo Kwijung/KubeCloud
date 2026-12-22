@@ -1,43 +1,20 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Network, Plus, Search } from "lucide-react";
-import type { FormEvent } from "react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useAllSubnets, useNetworks, useVMs } from "../app/queries";
+import { useAllSubnets, useNetworks, useVMs } from "../app/queries";
 import { fill, formatDateTime } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import { Alert, Badge, Button, Card, Empty, Field, Input, PageHeader, Spinner } from "../ui";
+import { Alert, Badge, Button, Card, Empty, Input, PageHeader, Spinner } from "../ui";
 
 export function VPCList() {
   const { t, language, statusText, errorText } = useI18n();
   const { projectId, projectName } = useProject();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const networks = useNetworks(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
   const vms = useVMs(projectId);
   const [search, setSearch] = useState("");
-  const [name, setName] = useState("");
-  const [cidr, setCidr] = useState("");
-
-  const create = useMutation({
-    mutationFn: () => api.createNetwork(projectId, name.trim(), cidr.trim()),
-    onSuccess: (network) => {
-      setName("");
-      setCidr("");
-      void queryClient.invalidateQueries({ queryKey: keys.networks(projectId) });
-      navigate(projectPath(projectId, `vpcs/${network.id}`));
-    },
-  });
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (name.trim() && cidr.trim()) {
-      create.mutate();
-    }
-  }
 
   const query = search.trim().toLowerCase();
   const all = networks.data ?? [];
@@ -51,6 +28,11 @@ export function VPCList() {
         crumbs={[{ label: projectName, to: projectPath(projectId) }, { label: t.navVPCs }]}
         title={t.vpcTitle}
         subtitle={t.vpcSubtitle}
+        actions={
+          <Button variant="primary" icon={Plus} onClick={() => navigate(projectPath(projectId, "vpcs/new"))}>
+            {t.vpcCreate}
+          </Button>
+        }
       />
       <Card flush>
         <div className="toolbar">
@@ -107,24 +89,6 @@ export function VPCList() {
         )}
       </Card>
 
-      <Card title={t.vpcCreate} description={t.vpcCreateNote}>
-        <form onSubmit={submit} className="stack">
-          <div className="form-grid">
-            <Field label={t.vpcNameLabel}>
-              {(id) => <Input id={id} value={name} placeholder={t.vpcNamePlaceholder} onChange={(event) => setName(event.target.value)} />}
-            </Field>
-            <Field label={t.vpcCidrLabel} hint={t.vpcCidrHint}>
-              {(id) => <Input id={id} value={cidr} placeholder={t.vpcCidrPlaceholder} onChange={(event) => setCidr(event.target.value)} />}
-            </Field>
-          </div>
-          {create.isError && <Alert tone="error">{errorText(create.error)}</Alert>}
-          <div className="form-actions">
-            <Button type="submit" variant="primary" icon={Plus} disabled={!name.trim() || !cidr.trim()} loading={create.isPending}>
-              {t.vpcCreate}
-            </Button>
-          </div>
-        </form>
-      </Card>
     </>
   );
 }

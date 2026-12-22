@@ -1,18 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { api } from "../../api";
 import type { CreateImageRequest, Image } from "../../api";
 import { BUSY_REFRESH_MS, keys } from "../../app/queries";
 import { fill } from "../../format";
 import { useI18n } from "../../i18n";
-import { Alert, Card, Input, PageHeader } from "../../ui";
-import { ImageRegisterForm, ImageTable } from "../imageParts";
+import { Alert, Button, Card, Input, PageHeader } from "../../ui";
+import { ImageRegisterDialog, ImageTable } from "../imageParts";
 
 export function PublicImages() {
   const { t, errorText } = useI18n();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
+  const [registering, setRegistering] = useState(false);
   const images = useQuery({
     queryKey: keys.adminImages,
     queryFn: api.admin.images,
@@ -41,7 +42,15 @@ export function PublicImages() {
 
   return (
     <>
-      <PageHeader title={t.adminPublicTitle} subtitle={t.adminPublicSubtitle} />
+      <PageHeader
+        title={t.adminPublicTitle}
+        subtitle={t.adminPublicSubtitle}
+        actions={
+          <Button variant="primary" icon={Plus} onClick={() => setRegistering(true)}>
+            {t.imgRegisterPublic}
+          </Button>
+        }
+      />
       {images.isError && <Alert tone="error">{errorText(images.error)}</Alert>}
       <Card flush>
         <div className="toolbar">
@@ -73,14 +82,20 @@ export function PublicImages() {
           deleting={remove.isPending ? remove.variables?.id : undefined}
         />
       </Card>
-      <ImageRegisterForm
-        title={t.imgRegisterPublic}
-        description={t.imgRegisterPublicDesc}
-        submitLabel={t.imgRegisterPublic}
-        pending={create.isPending}
-        error={create.error}
-        onSubmit={(image, reset) => create.mutate({ image, reset })}
-      />
+      {registering && (
+        <ImageRegisterDialog
+          title={t.imgRegisterPublic}
+          description={t.imgRegisterPublicDesc}
+          submitLabel={t.imgRegisterPublic}
+          pending={create.isPending}
+          error={create.error}
+          onSubmit={(image, close) => create.mutate({ image, reset: close })}
+          onClose={() => {
+            create.reset();
+            setRegistering(false);
+          }}
+        />
+      )}
     </>
   );
 }

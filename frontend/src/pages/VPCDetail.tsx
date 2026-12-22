@@ -6,9 +6,10 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
 import { keys, useNetworks, useVMs } from "../app/queries";
+import { nextFreeBlock, parseCidr } from "../cidr";
 import { fill } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import { Alert, Badge, Button, Card, Empty, Field, IconButton, Input, Modal, PageHeader, Select, Spinner, useConfirm } from "../ui";
+import { Alert, Badge, Button, Card, Empty, Field, IconButton, Input, Modal, PageHeader, Segmented, Spinner, useConfirm } from "../ui";
 
 export function VPCDetail() {
   const { t, statusText, errorText } = useI18n();
@@ -103,7 +104,7 @@ export function VPCDetail() {
         actions={
           <>
             <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
-              {t.subnetCreate}
+              {t.subnetAdd}
             </Button>
             <Button variant="danger" icon={Trash2} loading={deleteVPC.isPending} onClick={removeVPC}>
               {t.vpcDelete}
@@ -233,6 +234,7 @@ export function VPCDetail() {
           projectId={projectId}
           networkId={networkId}
           vpcCidr={network.cidr}
+          takenCidrs={subnetList.map((subnet) => subnet.cidr)}
           onClose={() => setCreating(false)}
         />
       )}
@@ -244,17 +246,20 @@ function CreateSubnetDialog({
   projectId,
   networkId,
   vpcCidr,
+  takenCidrs,
   onClose,
 }: {
   projectId: string;
   networkId: string;
   vpcCidr: string;
+  takenCidrs: string[];
   onClose: () => void;
 }) {
   const { t, errorText } = useI18n();
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
-  const [cidr, setCidr] = useState("");
+  // Start at the next /24 no subnet uses yet.
+  const [cidr, setCidr] = useState(() => nextFreeBlock(parseCidr(vpcCidr), takenCidrs.map(parseCidr)));
   const [type, setType] = useState<"private" | "public">("private");
   const create = useMutation({
     mutationFn: () => api.createSubnet(projectId, networkId, { name: name.trim(), cidr: cidr.trim(), type }),
@@ -274,13 +279,13 @@ function CreateSubnetDialog({
 
   return (
     <Modal
-      title={t.subnetCreate}
+      title={t.subnetAdd}
       onClose={onClose}
       footer={
         <>
           <Button onClick={onClose}>{t.cancel}</Button>
           <Button type="submit" form="subnet-form" variant="primary" disabled={!valid} loading={create.isPending}>
-            {t.subnetCreate}
+            {t.subnetAdd}
           </Button>
         </>
       }
@@ -292,14 +297,20 @@ function CreateSubnetDialog({
         <Field label={t.vpcCidr} hint={vpcCidr ? fill(t.subnetWithin, { cidr: vpcCidr }) : undefined}>
           {(id) => <Input id={id} value={cidr} placeholder="10.40.1.0/24" onChange={(event) => setCidr(event.target.value)} />}
         </Field>
-        <Field label={t.subnetType} hint={type === "public" ? t.subnetPublicHint : t.subnetPrivateHint}>
-          {(id) => (
-            <Select id={id} value={type} onChange={(event) => setType(event.target.value as "private" | "public")}>
-              <option value="private">{t.subnetPrivate}</option>
-              <option value="public">{t.subnetPublic}</option>
-            </Select>
-          )}
-        </Field>
+        <div className="field">
+          <span className="field-label">{t.subnetType}</span>
+          <Segmented
+            label={t.subnetType}
+            name="subnet-type"
+            value={type}
+            onChange={setType}
+            options={[
+              { value: "public", label: t.subnetPublic },
+              { value: "private", label: t.subnetPrivate },
+            ]}
+          />
+          <span className="field-hint">{type === "public" ? t.subnetPublicHint : t.subnetPrivateHint}</span>
+        </div>
         {create.isError && <Alert tone="error">{errorText(create.error)}</Alert>}
       </form>
     </Modal>

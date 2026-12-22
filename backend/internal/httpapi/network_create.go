@@ -1,0 +1,152 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"net/netip"
+	"strings"
+
+	"github.com/kloudia/kloudia/backend/internal/domain"
+	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+)
+
+// apiError is a failure to answer with: the HTTP status and the error code and message of writeError.
+type apiError struct {
+	status  int
+	code    string
+	message string
+}
+
+func (e *apiError) write(w http.ResponseWriter) {
+	writeError(w, e.status, e.code, e.message)
+}
+
+// subnetRequest is one subnet to create, on its own or as part of a new VPC.
+type subnetRequest struct {
+	Name    string `json:"name"`
+	CIDR    string `json:"cidr"`
+	Type    string `json:"type"`
+	Gateway string `json:"gateway"`
+}
+
+// normalize trims the request and fills in the default type, or says what is wrong with it.
+func (s *subnetRequest) normalize() *apiError {
+	s.Name = strings.TrimSpace(s.Name)
+	s.CIDR = strings.TrimSpace(s.CIDR)
+	if s.Name == "" || s.CIDR == "" {
+		return &apiError{http.StatusBadRequest, "INVALID_SUBNET_REQUEST", "name and cidr are required"}
+	}
+	if s.Type == "" {
+		s.Type = "private"
+	}
+	if s.Type != "private" && s.Type != "public" {
+		return &apiError{http.StatusBadRequest, "SUBNET_TYPE_INVALID", "type must be private or public"}
+	}
+	return nil
+}
+
+// checkSubnetPlan checks the subnets of a new VPC against the VPC CIDR and each other before anything is
+// created, so a mistake in the third subnet does not create and then roll back the VPC and two subnets.
+// The store checks the same again when each subnet is saved.
+func checkSubnetPlan(vpcCIDR string, subnets []subnetRequest) *apiError {
+	vpc, err := netip.ParsePrefix(vpcCIDR)
+	if err != nil {
+		return &apiError{http.StatusBadRequest, "NETWORK_CIDR_INVALID", "vpc cidr is invalid"}
+	}
+	prefixes := make([]netip.Prefix, len(subnets))
+	names := map[string]string{}
+	for i := range subnets {
+		if apiErr := subnets[i].normalize(); apiErr != nil {
+			apiErr.message = fmt.Sprintf("subnet %d: %s", i+1, apiErr.message)
+			return apiErr
+		}
+		s := subnets[i]
+		prefix, err := netip.ParsePrefix(s.CIDR)
+		if err != nil || !prefix.Addr().Is4() {
+			return &apiError{http.StatusBadRequest, "SUBNET_CIDR_INVALID", fmt.Sprintf("subnet %s: cidr is invalid", s.Name)}
+		}
+		prefix = prefix.Masked()
+		if prefix.Bits() < vpc.Bits() || !vpc.Contains(prefix.Addr()) {
+			return &apiError{http.StatusBadRequest, "SUBNET_CIDR_OUTSIDE_VPC", fmt.Sprintf("subnet %s: cidr must be inside the vpc cidr", s.Name)}
+		}
+		for j := 0; j < i; j++ {
+			if prefixes[j].Overlaps(prefix) {
+				return &apiError{http.StatusConflict, "SUBNET_CIDR_OVERLAP", fmt.Sprintf("subnet %s overlaps subnet %s", s.Name, subnets[j].Name)}
+			}
+		}
+		prefixes[i] = prefix
+		key := strings.ToLower(s.Name)
+		if other, ok := names[key]; ok {
+			return &apiError{http.StatusConflict, "SUBNET_NAME_TAKEN", fmt.Sprintf("subnet %s has the same name as %s", s.Name, other)}
+		}
+		names[key] = s.Name
+	}
+	return nil
+}
+
+// createSubnet saves a subnet in network and creates its cluster resources, removing the record again if
+// that fails. The caller holds the VPC lock.
+func createSubnet(ctx context.Context, store Store, provisioner NetworkProvisioner, network domain.Network, request subnetRequest) (domain.Subnet, *apiError) {
+	subnet, err := store.CreateSubnet(ctx, network.ProjectID, network.ID, request.Name, request.CIDR, request.Type, request.Gateway)
+	if err != nil {
+		switch {
+		case errors.Is(err, storepkg.ErrNotFound):
+			return domain.Subnet{}, &apiError{http.StatusNotFound, "NETWORK_NOT_FOUND", "network was not found"}
+		case errors.Is(err, storepkg.ErrSubnetCIDRInvalid):
+			return domain.Subnet{}, &apiError{http.StatusBadRequest, "SUBNET_CIDR_INVALID", "subnet cidr is invalid"}
+		case errors.Is(err, storepkg.ErrSubnetCIDROutsideNetwork):
+			return domain.Subnet{}, &apiError{http.StatusBadRequest, "SUBNET_CIDR_OUTSIDE_VPC", "subnet cidr must be inside the vpc cidr"}
+		case errors.Is(err, storepkg.ErrSubnetCIDROverlap):
+			return domain.Subnet{}, &apiError{http.StatusConflict, "SUBNET_CIDR_OVERLAP", "subnet cidr overlaps an existing subnet in this vpc"}
+		case errors.Is(err, storepkg.ErrSubnetNameTaken):
+			return domain.Subnet{}, &apiError{http.StatusConflict, "SUBNET_NAME_TAKEN", "a subnet with this name already exists in this vpc"}
+		default:
+			log.Printf("create subnet %s in %s: %v", request.Name, network.ID, err)
+			return domain.Subnet{}, &apiError{http.StatusInternalServerError, "SUBNET_CREATE_FAILED", "failed to create subnet"}
+		}
+	}
+	publicSubnets, err := publicSubnetsOf(ctx, store, subnet, "")
+	if err != nil {
+		rollbackSubnet(ctx, store, subnet)
+		return domain.Subnet{}, &apiError{http.StatusInternalServerError, "SUBNET_CREATE_FAILED", "failed to create subnet"}
+	}
+	if err := provisioner.CreateSubnet(ctx, network.OVNVPCName, subnet, publicSubnets); err != nil {
+		log.Printf("provision subnet %s: %v", subnet.ID, err)
+		rollbackSubnet(ctx, store, subnet)
+		return domain.Subnet{}, &apiError{http.StatusBadGateway, "SUBNET_PROVISION_FAILED", "failed to provision subnet"}
+	}
+	return subnet, nil
+}
+
+// rollbackNetwork removes a VPC that could not be created whole: its subnets newest first (so the public
+// subnet hosting the NAT gateway goes last), then the VPC. It logs what it cannot remove and goes on.
+func rollbackNetwork(ctx context.Context, store Store, provisioner NetworkProvisioner, network domain.Network, created []domain.Subnet) {
+	for i := len(created) - 1; i >= 0; i-- {
+		subnet := created[i]
+		var remainingPublic []domain.Subnet
+		if subnet.Type == "public" {
+			for _, s := range created[:i] {
+				if s.Type == "public" {
+					remainingPublic = append(remainingPublic, s)
+				}
+			}
+		}
+		if _, err := store.DeleteSubnet(ctx, network.ProjectID, subnet.ID); err != nil {
+			log.Printf("roll back vpc %s: delete subnet %s: %v", network.ID, subnet.ID, err)
+			continue
+		}
+		if err := provisioner.DeleteSubnet(ctx, network.OVNVPCName, subnet, remainingPublic); err != nil {
+			log.Printf("roll back vpc %s: delete subnet %s resources: %v", network.ID, subnet.ID, err)
+		}
+	}
+	if _, err := store.DeleteNetwork(ctx, network.ProjectID, network.ID); err != nil {
+		log.Printf("roll back vpc %s: %v", network.ID, err)
+		return
+	}
+	if err := provisioner.DeleteNetwork(ctx, network); err != nil {
+		log.Printf("roll back vpc %s resources: %v", network.ID, err)
+	}
+}

@@ -25,6 +25,10 @@ var (
 	ErrSubnetHostsNATGateway = errors.New("subnet hosts the vpc nat gateway used by other public subnets")
 	// ErrNetworkInUse is returned when deleting a VPC that still has subnets.
 	ErrNetworkInUse = errors.New("network still has subnets")
+	// ErrNetworkNameTaken is returned when the project already has a VPC with the same name (compared as an ID).
+	ErrNetworkNameTaken = errors.New("a vpc with this name already exists")
+	// ErrSubnetNameTaken is returned when the VPC already has a subnet with the same name (compared as an ID).
+	ErrSubnetNameTaken = errors.New("a subnet with this name already exists in the vpc")
 	// ErrNotFound is returned when a network or subnet does not exist.
 	ErrNotFound = errors.New("not found")
 )
@@ -166,6 +170,9 @@ INSERT INTO networks (id, project_id, name, cidr, ovn_vpc_name, status)
 VALUES ($1, $2, $3, $4, $5, 'Ready')
 RETURNING id, project_id, name, cidr, ovn_vpc_name, status, created_at`, id, projectID, name, canonicalCIDR, ovnVPCName).
 		Scan(&n.ID, &n.ProjectID, &n.Name, &n.CIDR, &n.OVNVPCName, &n.Status, &n.CreatedAt)
+	if isUniqueViolation(err) {
+		return domain.Network{}, ErrNetworkNameTaken
+	}
 	return n, err
 }
 
@@ -276,6 +283,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Ready')
 RETURNING id, network_id, project_id, name, cidr, gateway, type, ovn_subnet_name, nad_name, status, created_at`,
 		id, networkID, projectID, name, canonicalCIDR, gateway, subnetType, ovnSubnetName, nadName).
 		Scan(&s.ID, &s.NetworkID, &s.ProjectID, &s.Name, &s.CIDR, &s.Gateway, &s.Type, &s.OVNSubnetName, &s.NADName, &s.Status, &s.CreatedAt)
+	if isUniqueViolation(err) {
+		return domain.Subnet{}, ErrSubnetNameTaken
+	}
 	if err != nil {
 		return domain.Subnet{}, err
 	}

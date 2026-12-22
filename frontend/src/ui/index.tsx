@@ -221,6 +221,32 @@ export function Empty({ icon: Icon, title, children }: { icon?: LucideIcon; titl
   );
 }
 
+// Segmented picks one of a few options; it is a radio group drawn as joined buttons.
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  label,
+  name,
+}: {
+  options: Array<{ value: T; label: string }>;
+  value: T;
+  onChange: (value: T) => void;
+  label: string;
+  name: string;
+}) {
+  return (
+    <div className="segmented" role="radiogroup" aria-label={label}>
+      {options.map((option) => (
+        <label key={option.value} className={option.value === value ? "segmented-item is-active" : "segmented-item"}>
+          <input type="radio" name={name} value={option.value} checked={option.value === value} onChange={() => onChange(option.value)} />
+          {option.label}
+        </label>
+      ))}
+    </div>
+  );
+}
+
 export function Tabs<T extends string>({
   tabs,
   value,

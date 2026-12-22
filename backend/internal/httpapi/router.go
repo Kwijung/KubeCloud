@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/netip"
@@ -169,8 +170,6 @@ func overlappingReservedCIDR(cidr string, reserved []netip.Prefix) (string, bool
 	return "", false
 }
 
-// publicSubnetsOf lists the public subnets in subnet's VPC, leaving out excludeID. Private subnets do not
-// touch the NAT gateway, so they get nil without a lookup.
 // rollbackSubnet removes a subnet record whose provisioning failed. The caller holds the VPC lock from
 // before the record was saved, so no later public subnet exists yet and the store does not refuse the
 // delete for hosting the NAT gateway.
@@ -180,6 +179,8 @@ func rollbackSubnet(ctx context.Context, store Store, subnet domain.Subnet) {
 	}
 }
 
+// publicSubnetsOf lists the public subnets in subnet's VPC, leaving out excludeID. Private subnets do not
+// touch the NAT gateway, so they get nil without a lookup.
 func publicSubnetsOf(ctx context.Context, store Store, subnet domain.Subnet, excludeID string) ([]domain.Subnet, error) {
 	if subnet.Type != "public" {
 		return nil, nil
@@ -631,11 +632,14 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 		var request struct {
 			Name string `json:"name"`
 			CIDR string `json:"cidr"`
+			// Subnets are created with the VPC: if one fails, the VPC and the subnets made before it are removed.
+			Subnets []subnetRequest `json:"subnets"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must be valid JSON")
 			return
 		}
+		request.Name = strings.TrimSpace(request.Name)
 		if request.Name == "" || request.CIDR == "" {
 			writeError(w, http.StatusBadRequest, "INVALID_NETWORK_REQUEST", "name and cidr are required")
 			return
@@ -649,8 +653,16 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			writeError(w, http.StatusBadRequest, "NETWORK_CIDR_RESERVED", "vpc cidr overlaps the cluster range "+reserved)
 			return
 		}
+		if apiErr := checkSubnetPlan(cidr, request.Subnets); apiErr != nil {
+			apiErr.write(w)
+			return
+		}
 		network, err := store.CreateNetwork(r.Context(), projectID, request.Name, cidr)
 		if err != nil {
+			if errors.Is(err, storepkg.ErrNetworkNameTaken) {
+				writeError(w, http.StatusConflict, "NETWORK_NAME_TAKEN", "a vpc with this name already exists")
+				return
+			}
 			writeError(w, http.StatusInternalServerError, "NETWORK_CREATE_FAILED", "failed to create network")
 			return
 		}
@@ -659,7 +671,29 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			writeError(w, http.StatusBadGateway, "NETWORK_PROVISION_FAILED", "failed to provision network")
 			return
 		}
-		writeJSON(w, http.StatusCreated, map[string]any{"data": network})
+		unlock, err := locks.lock(r.Context(), network.ID)
+		if err != nil {
+			rollbackNetwork(context.WithoutCancel(r.Context()), store, networkProvisioner, network, nil)
+			writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again")
+			return
+		}
+		defer unlock()
+		subnets := []domain.Subnet{}
+		for _, subnetRequest := range request.Subnets {
+			subnet, apiErr := createSubnet(r.Context(), store, networkProvisioner, network, subnetRequest)
+			if apiErr != nil {
+				// The client may be gone; finish removing what was made either way.
+				rollbackNetwork(context.WithoutCancel(r.Context()), store, networkProvisioner, network, subnets)
+				apiErr.message = fmt.Sprintf("subnet %s: %s; the vpc was not created", subnetRequest.Name, apiErr.message)
+				apiErr.write(w)
+				return
+			}
+			subnets = append(subnets, subnet)
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"data": struct {
+			domain.Network
+			Subnets []domain.Subnet `json:"subnets"`
+		}{network, subnets}})
 	})
 
 	router.Delete("/api/v1/projects/{projectID}/networks/{networkID}", func(w http.ResponseWriter, r *http.Request) {
@@ -710,25 +744,13 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 	router.Post("/api/v1/projects/{projectID}/networks/{networkID}/subnets", func(w http.ResponseWriter, r *http.Request) {
 		projectID := chi.URLParam(r, "projectID")
 		networkID := chi.URLParam(r, "networkID")
-		var request struct {
-			Name    string `json:"name"`
-			CIDR    string `json:"cidr"`
-			Type    string `json:"type"`
-			Gateway string `json:"gateway"`
-		}
+		var request subnetRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must be valid JSON")
 			return
 		}
-		if request.Name == "" || request.CIDR == "" {
-			writeError(w, http.StatusBadRequest, "INVALID_SUBNET_REQUEST", "name and cidr are required")
-			return
-		}
-		if request.Type == "" {
-			request.Type = "private"
-		}
-		if request.Type != "private" && request.Type != "public" {
-			writeError(w, http.StatusBadRequest, "SUBNET_TYPE_INVALID", "type must be private or public")
+		if apiErr := request.normalize(); apiErr != nil {
+			apiErr.write(w)
 			return
 		}
 		network, err := store.GetNetwork(r.Context(), projectID, networkID)
@@ -746,32 +768,9 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			return
 		}
 		defer unlock()
-		subnet, err := store.CreateSubnet(r.Context(), projectID, networkID, request.Name, request.CIDR, request.Type, request.Gateway)
-		if err != nil {
-			switch {
-			case errors.Is(err, storepkg.ErrNotFound):
-				writeError(w, http.StatusNotFound, "NETWORK_NOT_FOUND", "network was not found")
-			case errors.Is(err, storepkg.ErrSubnetCIDRInvalid):
-				writeError(w, http.StatusBadRequest, "SUBNET_CIDR_INVALID", "subnet cidr is invalid")
-			case errors.Is(err, storepkg.ErrSubnetCIDROutsideNetwork):
-				writeError(w, http.StatusBadRequest, "SUBNET_CIDR_OUTSIDE_VPC", "subnet cidr must be inside the vpc cidr")
-			case errors.Is(err, storepkg.ErrSubnetCIDROverlap):
-				writeError(w, http.StatusConflict, "SUBNET_CIDR_OVERLAP", "subnet cidr overlaps an existing subnet in this vpc")
-			default:
-				writeError(w, http.StatusInternalServerError, "SUBNET_CREATE_FAILED", "failed to create subnet")
-			}
-			return
-		}
-		publicSubnets, err := publicSubnetsOf(r.Context(), store, subnet, "")
-		if err != nil {
-			rollbackSubnet(r.Context(), store, subnet)
-			writeError(w, http.StatusInternalServerError, "SUBNET_CREATE_FAILED", "failed to create subnet")
-			return
-		}
-		if err := networkProvisioner.CreateSubnet(r.Context(), network.OVNVPCName, subnet, publicSubnets); err != nil {
-			log.Printf("provision subnet %s: %v", subnet.ID, err)
-			rollbackSubnet(r.Context(), store, subnet)
-			writeError(w, http.StatusBadGateway, "SUBNET_PROVISION_FAILED", "failed to provision subnet")
+		subnet, apiErr := createSubnet(r.Context(), store, networkProvisioner, network, request)
+		if apiErr != nil {
+			apiErr.write(w)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"data": subnet})
