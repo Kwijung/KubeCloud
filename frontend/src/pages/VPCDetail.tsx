@@ -1,15 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Network, Plus, Trash2 } from "lucide-react";
-import type { FormEvent } from "react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
 import { keys, useNetworks, useVMs } from "../app/queries";
-import { nextFreeBlock, parseCidr } from "../cidr";
 import { fill } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import { Alert, Badge, Button, Card, Empty, Field, IconButton, Input, Modal, PageHeader, Segmented, Spinner, useConfirm } from "../ui";
+import { Alert, Badge, Button, Card, Empty, IconButton, PageHeader, Spinner, useConfirm } from "../ui";
+import { SubnetAddDialog } from "./subnetParts";
 
 export function VPCDetail() {
   const { t, statusText, errorText } = useI18n();
@@ -231,89 +230,14 @@ export function VPCDetail() {
       </Card>
 
       {creating && (
-        <CreateSubnetDialog
+        <SubnetAddDialog
           projectId={projectId}
-          networkId={networkId}
-          vpcCidr={network.cidr}
-          takenCidrs={subnetList.map((subnet) => subnet.cidr)}
+          networks={[network]}
+          initialNetworkId={network.id}
+          subnetsOf={() => subnetList}
           onClose={() => setCreating(false)}
         />
       )}
     </>
-  );
-}
-
-function CreateSubnetDialog({
-  projectId,
-  networkId,
-  vpcCidr,
-  takenCidrs,
-  onClose,
-}: {
-  projectId: string;
-  networkId: string;
-  vpcCidr: string;
-  takenCidrs: string[];
-  onClose: () => void;
-}) {
-  const { t, errorText } = useI18n();
-  const queryClient = useQueryClient();
-  const [name, setName] = useState("");
-  // Start at the next /24 no subnet uses yet.
-  const [cidr, setCidr] = useState(() => nextFreeBlock(parseCidr(vpcCidr), takenCidrs.map(parseCidr)));
-  const [type, setType] = useState<"private" | "public">("private");
-  const create = useMutation({
-    mutationFn: () => api.createSubnet(projectId, networkId, { name: name.trim(), cidr: cidr.trim(), type }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: keys.subnets(projectId, networkId) });
-      onClose();
-    },
-  });
-  const valid = name.trim() !== "" && cidr.trim() !== "";
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (valid && !create.isPending) {
-      create.mutate();
-    }
-  }
-
-  return (
-    <Modal
-      title={t.subnetAdd}
-      onClose={onClose}
-      footer={
-        <>
-          <Button onClick={onClose}>{t.cancel}</Button>
-          <Button type="submit" form="subnet-form" variant="primary" disabled={!valid} loading={create.isPending}>
-            {t.subnetAdd}
-          </Button>
-        </>
-      }
-    >
-      <form id="subnet-form" onSubmit={submit} className="stack">
-        <Field label={t.subnetName}>
-          {(id) => <Input id={id} value={name} placeholder="pub" onChange={(event) => setName(event.target.value)} />}
-        </Field>
-        <Field label={t.vpcCidr} hint={vpcCidr ? fill(t.subnetWithin, { cidr: vpcCidr }) : undefined}>
-          {(id) => <Input id={id} value={cidr} placeholder="10.40.1.0/24" onChange={(event) => setCidr(event.target.value)} />}
-        </Field>
-        <div className="field">
-          <span className="field-label">{t.subnetType}</span>
-          <Segmented
-            label={t.subnetType}
-            name="subnet-type"
-            value={type}
-            onChange={setType}
-            options={[
-              { value: "public", label: t.subnetPublic },
-              { value: "private", label: t.subnetPrivate },
-            ]}
-          />
-          <span className="field-hint">{type === "public" ? t.subnetPublicHint : t.subnetPrivateHint}</span>
-        </div>
-        {create.isError && <Alert tone="error">{errorText(create.error)}</Alert>}
-      </form>
-    </Modal>
   );
 }
