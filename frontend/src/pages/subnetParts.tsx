@@ -14,19 +14,21 @@ function suggestCidr(network: Network | undefined, subnets: Subnet[]) {
   return nextFreeBlock(parseCidr(network?.cidr ?? ""), subnets.map((subnet) => parseCidr(subnet.cidr)));
 }
 
-// SubnetAddDialog adds a subnet to one of networks. With one network (the VPC detail) there is nothing to pick;
-// from the subnet list the user picks the VPC first, and the CIDR suggestion follows the pick.
+// SubnetAddDialog adds a subnet to one of networks. From the VPC detail the VPC is given; from the subnet list
+// (pickNetwork) the user picks it first, even when there is only one, and the CIDR suggestion follows the pick.
 export function SubnetAddDialog({
   projectId,
   networks,
   initialNetworkId,
   subnetsOf,
+  pickNetwork = false,
   onClose,
 }: {
   projectId: string;
   networks: Network[];
   initialNetworkId: string;
   subnetsOf: (networkId: string) => Subnet[];
+  pickNetwork?: boolean;
   onClose: () => void;
 }) {
   const { t, errorText } = useI18n();
@@ -45,7 +47,7 @@ export function SubnetAddDialog({
   });
   const valid = networkId !== "" && name.trim() !== "" && cidr.trim() !== "";
 
-  function pickNetwork(id: string) {
+  function changeNetwork(id: string) {
     setNetworkId(id);
     setCidr(suggestCidr(networks.find((candidate) => candidate.id === id), subnetsOf(id)));
     create.reset();
@@ -79,13 +81,13 @@ export function SubnetAddDialog({
       }
     >
       <form id="subnet-form" onSubmit={submit} className="stack">
-        {networks.length > 1 && (
+        {pickNetwork && (
           <Field
             label={t.navVPCs}
             hint={network ? fill(t.subnetVpcHint, { cidr: network.cidr || "-", n: subnetsOf(networkId).length }) : undefined}
           >
             {(id) => (
-              <Select id={id} value={networkId} onChange={(event) => pickNetwork(event.target.value)}>
+              <Select id={id} value={networkId} onChange={(event) => changeNetwork(event.target.value)}>
                 {networks.map((candidate) => (
                   <option key={candidate.id} value={candidate.id}>
                     {candidate.name}

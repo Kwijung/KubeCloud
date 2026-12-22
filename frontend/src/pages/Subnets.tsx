@@ -132,6 +132,7 @@ export function Subnets() {
           // Start on the VPC the list is filtered to.
           initialNetworkId={vpc || networkList[0].id}
           subnetsOf={(networkId) => subnets.byNetwork.get(networkId) ?? []}
+          pickNetwork
           onClose={() => setAdding(false)}
         />
       )}
