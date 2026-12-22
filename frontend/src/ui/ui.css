@@ -731,3 +731,11 @@ code,
   padding: 12px 20px;
   border-top: 1px solid var(--c-border);
 }
+
+/* A fieldset used only to disable a group of fields at once. */
+.fieldset-plain {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}

@@ -45,7 +45,7 @@ export function SubnetAddDialog({
       onClose();
     },
   });
-  const valid = networkId !== "" && name.trim() !== "" && cidr.trim() !== "";
+  const valid = network !== undefined && name.trim() !== "" && cidr.trim() !== "";
 
   function changeNetwork(id: string) {
     setNetworkId(id);
@@ -81,6 +81,8 @@ export function SubnetAddDialog({
       }
     >
       <form id="subnet-form" onSubmit={submit} className="stack">
+        {/* Nothing changes while saving: switching the VPC would drop the save in flight. */}
+        <fieldset className="stack fieldset-plain" disabled={create.isPending}>
         {pickNetwork && (
           <Field
             label={t.navVPCs}
@@ -117,6 +119,7 @@ export function SubnetAddDialog({
           />
           <span className="field-hint">{type === "public" ? t.subnetPublicHint : t.subnetPrivateHint}</span>
         </div>
+        </fieldset>
         {create.isError && <Alert tone="error">{errorText(create.error)}</Alert>}
       </form>
     </Modal>

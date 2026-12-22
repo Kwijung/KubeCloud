@@ -38,7 +38,7 @@ export function Subnets() {
           <Button
             variant="primary"
             icon={Plus}
-            disabled={!networks.isSuccess || networkList.length === 0 || subnets.loading}
+            disabled={!networks.isSuccess || networkList.length === 0 || subnets.loading || subnets.error !== undefined}
             title={networks.isSuccess && networkList.length === 0 ? t.subnetNeedsVpc : undefined}
             onClick={() => setAdding(true)}
           >
@@ -125,12 +125,12 @@ export function Subnets() {
         )}
       </Card>
 
-      {adding && (
+      {adding && networkList.length > 0 && (
         <SubnetAddDialog
           projectId={projectId}
           networks={networkList}
           // Start on the VPC the list is filtered to.
-          initialNetworkId={vpc || networkList[0].id}
+          initialNetworkId={networkList.some((network) => network.id === vpc) ? vpc : networkList[0].id}
           subnetsOf={(networkId) => subnets.byNetwork.get(networkId) ?? []}
           pickNetwork
           onClose={() => setAdding(false)}

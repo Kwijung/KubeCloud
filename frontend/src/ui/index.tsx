@@ -289,13 +289,16 @@ export function Modal({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  // Esc calls the latest onClose, which may refuse to close (while saving, say).
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const first = ref.current?.querySelector<HTMLElement>("input, select, textarea, button:not(.modal-close)");
     (first ?? ref.current)?.focus();
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
-        onClose();
+        closeRef.current();
       }
     };
     window.addEventListener("keydown", onKey);
