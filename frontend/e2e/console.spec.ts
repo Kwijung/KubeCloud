@@ -60,7 +60,7 @@ test("navigation and admin mode", async ({ page }) => {
 
 test("machine type management", async ({ page, request }) => {
   const name = `ui-${suffix}`;
-  test.info().annotations.push({ type: "flavor", description: name });
+  test.info().annotations.push({ type: "machine-type", description: name });
   await page.goto("/admin/machine-types");
   await page.getByRole("button", { name: "머신 타입 추가" }).click();
   const dialog = page.getByRole("dialog");
@@ -90,16 +90,55 @@ test("machine type management", async ({ page, request }) => {
     const renamed = page.getByRole("row", { name: new RegExp(`${name}-x`) });
     await renamed.getByRole("switch").uncheck({ force: true });
     await expect(renamed.getByText("숨김")).toBeVisible();
-    // Hidden flavors are no longer offered to projects.
+    // Hidden machine types are no longer offered to projects.
     await expect
-      .poll(async () => ((await (await request.get("/api/v1/flavors")).json()).data as Array<{ name: string }>).map((f) => f.name))
+      .poll(async () => ((await (await request.get("/api/v1/machine-types")).json()).data as Array<{ name: string }>).map((f) => f.name))
       .not.toContain(`${name}-x`);
 
     await renamed.getByRole("button", { name: `${name}-x 삭제` }).click();
     await confirmDialog(page, "삭제");
     await expect(renamed).toHaveCount(0);
   } finally {
-    await deleteFlavorsNamed(request, name);
+    await deleteMachineTypesNamed(request, name);
+  }
+});
+
+test("custom VM size", async ({ page, request }) => {
+  const original = (await (await request.get("/api/v1/machine-types/custom")).json()).data;
+  try {
+    // Off: the create page only offers the list.
+    await request.put("/api/v1/admin/machine-types/custom", { data: { ...original, enabled: false } });
+    await page.goto(`/projects/${project}/vms/new`);
+    await expect(page.getByRole("radiogroup", { name: "머신 타입" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "직접 입력" })).toHaveCount(0);
+
+    // An admin allows it with limits.
+    await page.goto("/admin/machine-types");
+    const form = page.getByRole("form", { name: "직접 입력" });
+    await form.getByLabel("vCPU 최대").fill("4");
+    await form.getByLabel("메모리 최대 (GiB)").fill("8");
+    await form.getByLabel("루트 디스크 최대 (GiB)").fill("50");
+    await page.getByRole("switch", { name: "허용" }).check({ force: true });
+    await expect(form.getByText("프로젝트 한도 기능이 생기기 전까지")).toBeVisible();
+    await form.getByRole("button", { name: "저장" }).click();
+    await expect(form.getByRole("button", { name: "저장" })).toBeDisabled();
+    await expect
+      .poll(async () => (await (await request.get("/api/v1/machine-types/custom")).json()).data)
+      .toEqual({ enabled: true, maxCpu: 4, maxMemoryBytes: 8 * 1024 ** 3, maxRootDiskBytes: 50 * 1024 ** 3 });
+
+    // The create page now lets users enter a size within the limits.
+    await page.goto(`/projects/${project}/vms/new`);
+    await page.getByLabel("가상 머신 이름").fill(`custom-${suffix}`);
+    await page.getByRole("tab", { name: "직접 입력" }).click();
+    await page.getByLabel("vCPU").fill("6");
+    await expect(page.getByText("허용 범위를 벗어났습니다")).toBeVisible();
+    await expect(page.getByRole("button", { name: "가상 머신 만들기" })).toBeDisabled();
+    await page.getByLabel("vCPU").fill("2");
+    await page.getByLabel("메모리 (GiB)").fill("1.5");
+    await expect(page.getByText("허용 범위를 벗어났습니다")).toHaveCount(0);
+    await expect(page.locator(".create-summary")).toContainText("직접 입력 · 2 vCPU · 1.5 GiB");
+  } finally {
+    await request.put("/api/v1/admin/machine-types/custom", { data: original });
   }
 });
 
@@ -251,11 +290,11 @@ async function login(page: Page) {
   await expect(terminal).toContainText("$");
 }
 
-async function deleteFlavorsNamed(request: APIRequestContext, prefix: string) {
-  const response = await request.get("/api/v1/admin/flavors");
-  const flavors = ((await response.json()).data ?? []) as Array<{ id: string; name: string }>;
-  for (const flavor of flavors.filter((f) => f.name.startsWith(prefix))) {
-    await request.delete(`/api/v1/admin/flavors/${flavor.id}`);
+async function deleteMachineTypesNamed(request: APIRequestContext, prefix: string) {
+  const response = await request.get("/api/v1/admin/machine-types");
+  const machineTypes = ((await response.json()).data ?? []) as Array<{ id: string; name: string }>;
+  for (const machineType of machineTypes.filter((f) => f.name.startsWith(prefix))) {
+    await request.delete(`/api/v1/admin/machine-types/${machineType.id}`);
   }
 }
 

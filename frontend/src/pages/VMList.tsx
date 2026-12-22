@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { flavorMap, keys, LIST_REFRESH_MS, useAllSubnets, useAllFlavors, useImages, useNetworks, useVMs } from "../app/queries";
+import { machineTypeMap, machineTypeName, keys, LIST_REFRESH_MS, useAllSubnets, useAllMachineTypes, useImages, useNetworks, useVMs } from "../app/queries";
 import { fill, formatBytes, formatDateTime } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, Empty, IconButton, Input, PageHeader, Select, Spinner, useConfirm } from "../ui";
@@ -21,7 +21,7 @@ export function VMList() {
   const images = useImages(projectId);
   const networks = useNetworks(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
-  const flavors = flavorMap(useAllFlavors().data);
+  const machineTypes = machineTypeMap(useAllMachineTypes().data);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [vpcFilter, setVpcFilter] = useState("");
@@ -215,14 +215,13 @@ export function VMList() {
                   <th>{t.name}</th>
                   <th>{t.status}</th>
                   <th>{t.vmImage}</th>
-                  <th>{t.vmFlavor}</th>
+                  <th>{t.vmMachineType}</th>
                   <th>{t.vmNetwork}</th>
                   <th>{t.created}</th>
                 </tr>
               </thead>
               <tbody>
                 {visible.map((vm) => {
-                  const flavor = flavors.get(vm.flavorId);
                   return (
                     <tr key={vm.id}>
                       <td className="col-check">
@@ -247,12 +246,10 @@ export function VMList() {
                       <td>{imageNames.get(vm.imageId) ?? vm.imageId}</td>
                       <td>
                         <div className="cell-main">
-                          <span>{flavor?.name ?? vm.flavorId}</span>
-                          {flavor && (
-                            <span className="cell-sub">
-                              {flavor.cpu} vCPU · {formatBytes(flavor.memoryBytes)} · {formatBytes(flavor.rootDiskBytes)}
-                            </span>
-                          )}
+                          <span>{machineTypeName(vm, machineTypes, t.vmCustomSize)}</span>
+                          <span className="cell-sub">
+                            {vm.cpu} vCPU · {formatBytes(vm.memoryBytes)} · {formatBytes(vm.rootDiskBytes)}
+                          </span>
                         </div>
                       </td>
                       <td>{networkLabel(vm.subnetId)}</td>

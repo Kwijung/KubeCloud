@@ -122,12 +122,12 @@ func TestRuntimeDetailExtractsFailureConditions(t *testing.T) {
 
 func testVirtualMachine() domain.VirtualMachine {
 	return domain.VirtualMachine{
-		ID:        "platform-portal-02",
-		ProjectID: "platform",
-		Name:      "portal-02",
-		ImageID:   "platform-cirros",
-		FlavorID:  "small",
-		Status:    "Provisioning",
+		ID:            "platform-portal-02",
+		ProjectID:     "platform",
+		Name:          "portal-02",
+		ImageID:       "platform-cirros",
+		MachineTypeID: "small",
+		Status:        "Provisioning",
 	}
 }
 

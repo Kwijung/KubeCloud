@@ -51,25 +51,25 @@ func TestPostgresAppliesSchemaAndSeedsCatalog(t *testing.T) {
 	if !platformFound {
 		t.Fatalf("expected platform project in seed data, got %#v", projects)
 	}
-	flavors, err := db.ListFlavors(ctx)
+	machineTypes, err := db.ListMachineTypes(ctx)
 	if err != nil {
-		t.Fatalf("list flavors: %v", err)
+		t.Fatalf("list machine types: %v", err)
 	}
-	if len(flavors) < 3 {
-		t.Fatalf("expected at least three seeded flavors, got %d", len(flavors))
+	if len(machineTypes) < 3 {
+		t.Fatalf("expected at least three seeded machine types, got %d", len(machineTypes))
 	}
-	var small domain.Flavor
-	for _, flavor := range flavors {
-		if flavor.ID == "small" {
-			small = flavor
+	var small domain.MachineType
+	for _, machineType := range machineTypes {
+		if machineType.ID == "small" {
+			small = machineType
 			break
 		}
 	}
 	if small.ID == "" {
-		t.Fatalf("expected small flavor in seed data, got %#v", flavors)
+		t.Fatalf("expected small machine type in seed data, got %#v", machineTypes)
 	}
 	if small.CPU != 1 || small.MemoryBytes != 512*1024*1024 || small.RootDiskBytes != 2*1024*1024*1024 {
-		t.Fatalf("unexpected small flavor sizing: %#v", small)
+		t.Fatalf("unexpected small machine type sizing: %#v", small)
 	}
 	images, err := db.ListImages(ctx, "platform")
 	if err != nil {
@@ -97,9 +97,9 @@ func TestPostgresCreatesVirtualMachineProvisioningPlan(t *testing.T) {
 	}
 
 	plan, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{
-		Name:     "web-01",
-		ImageID:  "platform-cirros",
-		FlavorID: "small",
+		Name:          "web-01",
+		ImageID:       "platform-cirros",
+		MachineTypeID: "small",
 	})
 	if err != nil {
 		t.Fatalf("create virtual machine: %v", err)
@@ -110,8 +110,8 @@ func TestPostgresCreatesVirtualMachineProvisioningPlan(t *testing.T) {
 	if plan.Image.ID != "platform-cirros" {
 		t.Fatalf("expected platform-cirros image, got %q", plan.Image.ID)
 	}
-	if plan.Flavor.ID != "small" {
-		t.Fatalf("expected small flavor, got %q", plan.Flavor.ID)
+	if vm := plan.VirtualMachine; vm.MachineTypeID != "small" || vm.CPU != 1 || vm.MemoryBytes != 512<<20 || vm.RootDiskBytes != 2<<30 {
+		t.Fatalf("expected the small machine type's size, got %+v", vm)
 	}
 	vms, err := db.ListVirtualMachines(ctx, "platform")
 	if err != nil {
@@ -145,9 +145,9 @@ func TestPostgresDeletesVirtualMachineRecord(t *testing.T) {
 		t.Fatalf("apply schema: %v", err)
 	}
 	plan, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{
-		Name:     "delete-me",
-		ImageID:  "platform-cirros",
-		FlavorID: "small",
+		Name:          "delete-me",
+		ImageID:       "platform-cirros",
+		MachineTypeID: "small",
 	})
 	if err != nil {
 		t.Fatalf("create virtual machine: %v", err)
@@ -287,10 +287,10 @@ ON CONFLICT (id) DO NOTHING`); err != nil {
 		input   domain.CreateVirtualMachineInput
 		want    error
 	}{
-		{"unknown image", "platform", domain.CreateVirtualMachineInput{Name: "x-1", ImageID: "nope", FlavorID: "small"}, ErrImageNotFound},
-		{"image of another project", "platform", domain.CreateVirtualMachineInput{Name: "x-1", ImageID: "data-ubuntu-22", FlavorID: "small"}, ErrImageNotFound},
-		{"importing image", "data", domain.CreateVirtualMachineInput{Name: "x-1", ImageID: "data-importing-fixture", FlavorID: "medium"}, ErrImageNotReady},
-		{"unknown flavor", "platform", domain.CreateVirtualMachineInput{Name: "x-1", ImageID: "platform-cirros", FlavorID: "nope"}, ErrFlavorNotFound},
+		{"unknown image", "platform", domain.CreateVirtualMachineInput{Name: "x-1", ImageID: "nope", MachineTypeID: "small"}, ErrImageNotFound},
+		{"image of another project", "platform", domain.CreateVirtualMachineInput{Name: "x-1", ImageID: "data-ubuntu-22", MachineTypeID: "small"}, ErrImageNotFound},
+		{"importing image", "data", domain.CreateVirtualMachineInput{Name: "x-1", ImageID: "data-importing-fixture", MachineTypeID: "medium"}, ErrImageNotReady},
+		{"unknown machine type", "platform", domain.CreateVirtualMachineInput{Name: "x-1", ImageID: "platform-cirros", MachineTypeID: "nope"}, ErrMachineTypeNotFound},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -336,7 +336,7 @@ func TestPostgresCreatesAndDeletesImages(t *testing.T) {
 		t.Fatalf("expected ErrImageOSTypeInvalid, got %v", err)
 	}
 
-	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "img-user", ImageID: image.ID, FlavorID: "medium"}); err != nil {
+	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "img-user", ImageID: image.ID, MachineTypeID: "medium"}); err != nil {
 		t.Fatalf("create vm on new image: %v", err)
 	}
 	if err := db.DeleteImage(ctx, "platform", image.ID); !errors.Is(err, ErrImageInUse) {
@@ -356,7 +356,7 @@ func TestPostgresCreatesAndDeletesImages(t *testing.T) {
 	}
 }
 
-func TestPostgresRejectsFlavorTooSmallForImage(t *testing.T) {
+func TestPostgresRejectsMachineTypeTooSmallForImage(t *testing.T) {
 	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
@@ -382,10 +382,10 @@ func TestPostgresRejectsFlavorTooSmallForImage(t *testing.T) {
 	}
 	defer func() { _ = db.DeleteImage(ctx, "platform", image.ID) }()
 
-	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "too-small", ImageID: image.ID, FlavorID: "small"}); !errors.Is(err, ErrFlavorDiskTooSmall) {
-		t.Fatalf("expected ErrFlavorDiskTooSmall, got %v", err)
+	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "too-small", ImageID: image.ID, MachineTypeID: "small"}); !errors.Is(err, ErrMachineTypeDiskTooSmall) {
+		t.Fatalf("expected ErrMachineTypeDiskTooSmall, got %v", err)
 	}
-	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "fits", ImageID: image.ID, FlavorID: "medium"}); err != nil {
+	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "fits", ImageID: image.ID, MachineTypeID: "medium"}); err != nil {
 		t.Fatalf("medium should fit: %v", err)
 	}
 	if err := db.DeleteVirtualMachine(ctx, "platform", "platform-fits"); err != nil {
@@ -474,10 +474,10 @@ func TestPostgresPublicImages(t *testing.T) {
 	}
 	defer func() { _ = db.DeleteImage(ctx, "platform", projectCopy.ID) }()
 
-	if _, err := db.CreateVirtualMachine(ctx, "data", domain.CreateVirtualMachineInput{Name: "pub-img-vm", ImageID: public.ID, FlavorID: "small"}); err != nil {
+	if _, err := db.CreateVirtualMachine(ctx, "data", domain.CreateVirtualMachineInput{Name: "pub-img-vm", ImageID: public.ID, MachineTypeID: "small"}); err != nil {
 		t.Fatalf("any project may use a public image: %v", err)
 	}
-	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "x-1", ImageID: "data-ubuntu-22", FlavorID: "medium"}); !errors.Is(err, ErrImageNotFound) {
+	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "x-1", ImageID: "data-ubuntu-22", MachineTypeID: "medium"}); !errors.Is(err, ErrImageNotFound) {
 		t.Fatalf("another project's image must stay hidden, got %v", err)
 	}
 
@@ -552,7 +552,7 @@ func TestPostgresSeedImagesAreReady(t *testing.T) {
 	}
 }
 
-func TestPostgresFlavorAdmin(t *testing.T) {
+func TestPostgresMachineTypeAdmin(t *testing.T) {
 	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
@@ -569,95 +569,95 @@ func TestPostgresFlavorAdmin(t *testing.T) {
 	}
 	const gib = int64(1) << 30
 
-	flavor, err := db.CreateFlavor(ctx, domain.FlavorInput{Name: "XLarge Test", CPU: 8, MemoryBytes: 8 * gib, RootDiskBytes: 40 * gib})
+	machineType, err := db.CreateMachineType(ctx, domain.MachineTypeInput{Name: "XLarge Test", CPU: 8, MemoryBytes: 8 * gib, RootDiskBytes: 40 * gib})
 	if err != nil {
-		t.Fatalf("create flavor: %v", err)
+		t.Fatalf("create machine type: %v", err)
 	}
-	defer func() { _ = db.DeleteFlavor(ctx, flavor.ID) }()
-	if !strings.HasPrefix(flavor.ID, "flv-") || flavor.Name != "XLarge Test" || !flavor.Enabled {
-		t.Fatalf("unexpected flavor: %#v", flavor)
+	defer func() { _ = db.DeleteMachineType(ctx, machineType.ID) }()
+	if !strings.HasPrefix(machineType.ID, "mt-") || machineType.Name != "XLarge Test" || !machineType.Enabled {
+		t.Fatalf("unexpected machine type: %#v", machineType)
 	}
-	// Names that slug to the same thing, or to nothing, are still distinct flavors.
+	// Names that slug to the same thing, or to nothing, are still distinct machine types.
 	for _, name := range []string{"XLarge Test+", "소형", "중형"} {
-		other, err := db.CreateFlavor(ctx, domain.FlavorInput{Name: name, CPU: 1, MemoryBytes: gib, RootDiskBytes: gib})
+		other, err := db.CreateMachineType(ctx, domain.MachineTypeInput{Name: name, CPU: 1, MemoryBytes: gib, RootDiskBytes: gib})
 		if err != nil {
-			t.Fatalf("create flavor %q: %v", name, err)
+			t.Fatalf("create machine type %q: %v", name, err)
 		}
-		defer func() { _ = db.DeleteFlavor(ctx, other.ID) }()
+		defer func() { _ = db.DeleteMachineType(ctx, other.ID) }()
 	}
-	if _, err := db.CreateFlavor(ctx, domain.FlavorInput{Name: "xlarge test", CPU: 1, MemoryBytes: gib, RootDiskBytes: gib}); !errors.Is(err, ErrFlavorNameTaken) {
-		t.Fatalf("expected ErrFlavorNameTaken, got %v", err)
+	if _, err := db.CreateMachineType(ctx, domain.MachineTypeInput{Name: "xlarge test", CPU: 1, MemoryBytes: gib, RootDiskBytes: gib}); !errors.Is(err, ErrMachineTypeNameTaken) {
+		t.Fatalf("expected ErrMachineTypeNameTaken, got %v", err)
 	}
-	if _, err := db.CreateFlavor(ctx, domain.FlavorInput{Name: "bad", CPU: 0, MemoryBytes: gib, RootDiskBytes: gib}); !errors.Is(err, ErrFlavorInvalid) {
-		t.Fatalf("expected ErrFlavorInvalid for 0 vCPU, got %v", err)
+	if _, err := db.CreateMachineType(ctx, domain.MachineTypeInput{Name: "bad", CPU: 0, MemoryBytes: gib, RootDiskBytes: gib}); !errors.Is(err, ErrMachineTypeInvalid) {
+		t.Fatalf("expected ErrMachineTypeInvalid for 0 vCPU, got %v", err)
 	}
 
-	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "flavor-user", ImageID: "platform-cirros", FlavorID: flavor.ID}); err != nil {
+	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "machine-type-user", ImageID: "platform-cirros", MachineTypeID: machineType.ID}); err != nil {
 		t.Fatalf("create vm: %v", err)
 	}
-	all, err := db.ListAllFlavors(ctx)
+	all, err := db.ListAllMachineTypes(ctx)
 	if err != nil {
-		t.Fatalf("list all flavors: %v", err)
+		t.Fatalf("list all machine types: %v", err)
 	}
-	var listed *domain.Flavor
+	var listed *domain.MachineType
 	for i := range all {
-		if all[i].ID == flavor.ID {
+		if all[i].ID == machineType.ID {
 			listed = &all[i]
 		}
 	}
 	if listed == nil || listed.VMCount == nil || *listed.VMCount != 1 {
-		t.Fatalf("expected the flavor with 1 VM, got %#v", listed)
+		t.Fatalf("expected the machine type with 1 VM, got %#v", listed)
 	}
 
 	sameCPU, sameMemory, sameDisk, newName := 8, 8*gib, 40*gib, "XLarge Renamed"
-	if _, err := db.UpdateFlavor(ctx, flavor.ID, domain.FlavorUpdate{Name: &newName, CPU: &sameCPU, MemoryBytes: &sameMemory, RootDiskBytes: &sameDisk}); err != nil {
-		t.Fatalf("an edit that resends unchanged sizes must rename a flavor in use: %v", err)
+	if _, err := db.UpdateMachineType(ctx, machineType.ID, domain.MachineTypeUpdate{Name: &newName, CPU: &sameCPU, MemoryBytes: &sameMemory, RootDiskBytes: &sameDisk}); err != nil {
+		t.Fatalf("an edit that resends unchanged sizes must rename a machine type in use: %v", err)
 	}
 	cpu := 16
-	if _, err := db.UpdateFlavor(ctx, flavor.ID, domain.FlavorUpdate{CPU: &cpu}); !errors.Is(err, ErrFlavorInUse) {
-		t.Fatalf("resizing a flavor in use must fail, got %v", err)
+	if _, err := db.UpdateMachineType(ctx, machineType.ID, domain.MachineTypeUpdate{CPU: &cpu}); !errors.Is(err, ErrMachineTypeInUse) {
+		t.Fatalf("resizing a machine type in use must fail, got %v", err)
 	}
-	if err := db.DeleteFlavor(ctx, flavor.ID); !errors.Is(err, ErrFlavorInUse) {
-		t.Fatalf("deleting a flavor in use must fail, got %v", err)
+	if err := db.DeleteMachineType(ctx, machineType.ID); !errors.Is(err, ErrMachineTypeInUse) {
+		t.Fatalf("deleting a machine type in use must fail, got %v", err)
 	}
 	name, disabled := "XLarge Old", false
-	updated, err := db.UpdateFlavor(ctx, flavor.ID, domain.FlavorUpdate{Name: &name, Enabled: &disabled})
+	updated, err := db.UpdateMachineType(ctx, machineType.ID, domain.MachineTypeUpdate{Name: &name, Enabled: &disabled})
 	if err != nil || updated.Name != name || updated.Enabled {
-		t.Fatalf("renaming and disabling a flavor in use should work, got %#v (%v)", updated, err)
+		t.Fatalf("renaming and disabling a machine type in use should work, got %#v (%v)", updated, err)
 	}
-	enabled, err := db.ListFlavors(ctx)
+	enabled, err := db.ListMachineTypes(ctx)
 	if err != nil {
-		t.Fatalf("list flavors: %v", err)
+		t.Fatalf("list machine types: %v", err)
 	}
 	for _, f := range enabled {
-		if f.ID == flavor.ID {
-			t.Fatal("a disabled flavor must not be offered")
+		if f.ID == machineType.ID {
+			t.Fatal("a disabled machine type must not be offered")
 		}
 	}
-	if err := db.DeleteVirtualMachine(ctx, "platform", "platform-flavor-user"); err != nil {
+	if err := db.DeleteVirtualMachine(ctx, "platform", "platform-machine-type-user"); err != nil {
 		t.Fatalf("delete vm: %v", err)
 	}
-	if _, err := db.UpdateFlavor(ctx, flavor.ID, domain.FlavorUpdate{CPU: &cpu}); err != nil {
-		t.Fatalf("resizing an unused flavor should work: %v", err)
+	if _, err := db.UpdateMachineType(ctx, machineType.ID, domain.MachineTypeUpdate{CPU: &cpu}); err != nil {
+		t.Fatalf("resizing an unused machine type should work: %v", err)
 	}
-	if err := db.DeleteFlavor(ctx, flavor.ID); err != nil {
-		t.Fatalf("delete flavor: %v", err)
+	if err := db.DeleteMachineType(ctx, machineType.ID); err != nil {
+		t.Fatalf("delete machine type: %v", err)
 	}
-	if err := db.DeleteFlavor(ctx, flavor.ID); !errors.Is(err, ErrFlavorNotFound) {
-		t.Fatalf("expected ErrFlavorNotFound after delete, got %v", err)
+	if err := db.DeleteMachineType(ctx, machineType.ID); !errors.Is(err, ErrMachineTypeNotFound) {
+		t.Fatalf("expected ErrMachineTypeNotFound after delete, got %v", err)
 	}
 
-	// Seeded flavors keep an admin's edits across restarts.
+	// Seeded machine types keep an admin's edits across restarts.
 	original := "Small"
 	renamed := "Small (edited)"
-	if _, err := db.UpdateFlavor(ctx, "small", domain.FlavorUpdate{Name: &renamed}); err != nil {
+	if _, err := db.UpdateMachineType(ctx, "small", domain.MachineTypeUpdate{Name: &renamed}); err != nil {
 		t.Fatalf("rename small: %v", err)
 	}
-	defer func() { _, _ = db.UpdateFlavor(ctx, "small", domain.FlavorUpdate{Name: &original}) }()
+	defer func() { _, _ = db.UpdateMachineType(ctx, "small", domain.MachineTypeUpdate{Name: &original}) }()
 	if err := db.ApplySchema(ctx); err != nil {
 		t.Fatalf("re-apply schema: %v", err)
 	}
-	all, _ = db.ListAllFlavors(ctx)
+	all, _ = db.ListAllMachineTypes(ctx)
 	for _, f := range all {
 		if f.ID == "small" && f.Name != renamed {
 			t.Fatalf("restart reverted the admin's edit: %q", f.Name)
@@ -665,7 +665,7 @@ func TestPostgresFlavorAdmin(t *testing.T) {
 	}
 }
 
-func TestPostgresDeletedSeedFlavorStaysDeleted(t *testing.T) {
+func TestPostgresDeletedSeedMachineTypeStaysDeleted(t *testing.T) {
 	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
@@ -680,23 +680,23 @@ func TestPostgresDeletedSeedFlavorStaysDeleted(t *testing.T) {
 	if err := db.ApplySchema(ctx); err != nil {
 		t.Fatalf("apply schema: %v", err)
 	}
-	if err := db.DeleteFlavor(ctx, "large"); err != nil && !errors.Is(err, ErrFlavorNotFound) {
+	if err := db.DeleteMachineType(ctx, "large"); err != nil && !errors.Is(err, ErrMachineTypeNotFound) {
 		t.Fatalf("delete large: %v", err)
 	}
 	defer func() {
-		_, _ = db.pool.Exec(ctx, `INSERT INTO flavors (id, name, cpu, memory_bytes, root_disk_bytes, enabled)
+		_, _ = db.pool.Exec(ctx, `INSERT INTO machine_types (id, name, cpu, memory_bytes, root_disk_bytes, enabled)
 VALUES ('large', 'Large', 4, 4294967296, 21474836480, true) ON CONFLICT DO NOTHING`)
 	}()
 	if err := db.ApplySchema(ctx); err != nil {
 		t.Fatalf("re-apply schema: %v", err)
 	}
-	all, err := db.ListAllFlavors(ctx)
+	all, err := db.ListAllMachineTypes(ctx)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
 	for _, f := range all {
 		if f.ID == "large" {
-			t.Fatal("a deleted default flavor came back after restart")
+			t.Fatal("a deleted default machine type came back after restart")
 		}
 	}
 }
@@ -736,7 +736,7 @@ func TestPostgresImageCacheStates(t *testing.T) {
 	}
 
 	// A VM cannot use the image until its cache is ready.
-	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "cache-early", ImageID: cached.ID, FlavorID: "small"}); !errors.Is(err, ErrImageNotReady) {
+	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "cache-early", ImageID: cached.ID, MachineTypeID: "small"}); !errors.Is(err, ErrImageNotReady) {
 		t.Fatalf("expected ErrImageNotReady while importing, got %v", err)
 	}
 
@@ -763,7 +763,7 @@ func TestPostgresImageCacheStates(t *testing.T) {
 	if err != nil || !owned[cached.CacheVolume] {
 		t.Fatalf("the image owns its cache volume, got %v (%v)", owned, err)
 	}
-	plan, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "cache-user", ImageID: cached.ID, FlavorID: "small"})
+	plan, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "cache-user", ImageID: cached.ID, MachineTypeID: "small"})
 	if err != nil {
 		t.Fatalf("create vm from a ready image: %v", err)
 	}
@@ -778,15 +778,15 @@ func TestPostgresImageCacheStates(t *testing.T) {
 		t.Fatalf("create image: %v", err)
 	}
 	defer func() { _ = db.DeletePublicImage(ctx, big.ID) }()
-	mid, err := db.CreateFlavor(ctx, domain.FlavorInput{Name: "mid-cache-test", CPU: 1, MemoryBytes: 256 << 20, RootDiskBytes: 1536 << 20})
+	mid, err := db.CreateMachineType(ctx, domain.MachineTypeInput{Name: "mid-cache-test", CPU: 1, MemoryBytes: 256 << 20, RootDiskBytes: 1536 << 20})
 	if err != nil {
-		t.Fatalf("create flavor: %v", err)
+		t.Fatalf("create machine type: %v", err)
 	}
-	defer func() { _ = db.DeleteFlavor(ctx, mid.ID) }()
+	defer func() { _ = db.DeleteMachineType(ctx, mid.ID) }()
 	if saved, err := db.SetImageCacheState(ctx, big.ID, domain.ImageCachePending, domain.ImageCacheState{CacheVolume: big.CacheVolume, CacheStatus: domain.ImageCacheReady, Status: "Ready"}); err != nil || !saved {
 		t.Fatalf("set cache state: %v %v", saved, err)
 	}
-	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "cache-mid", ImageID: big.ID, FlavorID: mid.ID}); !errors.Is(err, ErrFlavorDiskTooSmall) {
+	if _, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "cache-mid", ImageID: big.ID, MachineTypeID: mid.ID}); !errors.Is(err, ErrMachineTypeDiskTooSmall) {
 		t.Fatalf("a 1.5GiB disk cannot clone a 2GiB cache, got %v", err)
 	}
 }

@@ -209,6 +209,11 @@
   gap: 14px;
 }
 
+/* Tabs at the top of a flush card, e.g. machine type list / custom size. */
+.card-tabs {
+  padding: 0 16px;
+}
+
 .form-actions {
   display: flex;
   justify-content: flex-end;
@@ -429,15 +434,15 @@
   font-size: 12.5px;
 }
 
-.flavor-table tr.is-selected td {
+.machine-type-table tr.is-selected td {
   background: var(--c-primary-soft);
 }
 
-.flavor-table tr.is-disabled td {
+.machine-type-table tr.is-disabled td {
   color: var(--c-text-3);
 }
 
-.flavor-table label {
+.machine-type-table label {
   display: flex;
   align-items: center;
   gap: 8px;

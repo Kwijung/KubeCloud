@@ -30,7 +30,7 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 				"accessModes": []any{"ReadWriteOnce"},
 				"resources": map[string]any{
 					"requests": map[string]any{
-						"storage": formatBytes(plan.Flavor.RootDiskBytes),
+						"storage": formatBytes(plan.VirtualMachine.RootDiskBytes),
 					},
 				},
 				"storageClassName": storageClassName,
@@ -55,7 +55,7 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 				"spec": map[string]any{
 					"domain": map[string]any{
 						"cpu": map[string]any{
-							"cores": int64(plan.Flavor.CPU),
+							"cores": int64(plan.VirtualMachine.CPU),
 						},
 						"devices": map[string]any{
 							"disks": []any{
@@ -67,7 +67,7 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 						},
 						"resources": map[string]any{
 							"requests": map[string]any{
-								"memory": formatBytes(plan.Flavor.MemoryBytes),
+								"memory": formatBytes(plan.VirtualMachine.MemoryBytes),
 							},
 						},
 					},
@@ -222,14 +222,17 @@ func labels(plan domain.VirtualMachineProvisioningPlan) map[string]any {
 	}
 }
 
+// formatBytes writes a size as a Kubernetes quantity, never smaller than the size: whole GiB as Gi, anything
+// else rounded up to the next MiB. A VM must get at least the memory and disk it was created with, and a disk
+// cloned from an image cache cannot be smaller than the cache.
 func formatBytes(bytes int64) string {
-	if bytes < 1024*1024*1024 {
-		mib := bytes / 1024 / 1024
-		if mib < 1 {
-			mib = 1
-		}
-		return fmt.Sprintf("%dMi", mib)
+	const mib, gib = int64(1) << 20, int64(1) << 30
+	if bytes > 0 && bytes%gib == 0 {
+		return fmt.Sprintf("%dGi", bytes/gib)
 	}
-	gib := bytes / 1024 / 1024 / 1024
-	return fmt.Sprintf("%dGi", gib)
+	n := (bytes + mib - 1) / mib
+	if n < 1 {
+		n = 1
+	}
+	return fmt.Sprintf("%dMi", n)
 }

@@ -27,7 +27,7 @@ var (
 )
 
 // BuildImageCacheDataVolume imports an image once into the cluster. VMs then clone it instead of downloading
-// the URL. It is sized with domain.ImageCacheBytes; KubeVirt grows a VM's disk image to its flavor's size
+// the URL. It is sized with domain.ImageCacheBytes; KubeVirt grows a VM's disk image to its machine type's size
 // when the VM starts. Nothing ever runs on the cache, so it asks CDI to bind its volume immediately even on
 // storage classes that wait for a consumer.
 func BuildImageCacheDataVolume(namespace, storageClassName, accessMode string, image domain.Image) map[string]any {

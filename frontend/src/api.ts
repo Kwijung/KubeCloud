@@ -11,7 +11,7 @@ export type Project = {
   createdAt: string;
 };
 
-export type Flavor = {
+export type MachineType = {
   id: string;
   name: string;
   cpu: number;
@@ -21,7 +21,7 @@ export type Flavor = {
   vmCount?: number; // admin listing only
 };
 
-export type FlavorInput = {
+export type MachineTypeInput = {
   name: string;
   cpu: number;
   memoryBytes: number;
@@ -59,7 +59,7 @@ export type Image = {
   createdAt: string;
   scope: "public" | "project"; // public images come from an admin and every project can use them
   virtualSizeBytes?: number; // missing when the size could not be read (non-qcow2 image)
-  minRootDiskBytes?: number; // smallest flavor root disk that holds the image
+  minRootDiskBytes?: number; // smallest machine type root disk that holds the image
   vmCount?: number; // admin listing only
   cacheStatus?: string;
   statusMessage?: string; // why the import failed
@@ -70,10 +70,28 @@ export type VirtualMachine = {
   projectId: string;
   name: string;
   imageId: string;
-  flavorId: string;
+  machineTypeId?: string; // absent when the size was entered instead of picked
   status: string;
   createdAt: string;
   subnetId?: string;
+  // The VM's own size, saved at creation.
+  cpu: number;
+  memoryBytes: number;
+  rootDiskBytes: number;
+};
+
+export type MachineSize = {
+  cpu: number;
+  memoryBytes: number;
+  rootDiskBytes: number;
+};
+
+// Whether users may enter a VM size instead of picking a machine type, and the largest size allowed.
+export type CustomMachineTypeSettings = {
+  enabled: boolean;
+  maxCpu: number;
+  maxMemoryBytes: number;
+  maxRootDiskBytes: number;
 };
 
 export type RuntimeEvent = {
@@ -120,7 +138,9 @@ export type PreflightResult = {
 export type CreateVirtualMachineRequest = {
   name: string;
   imageId: string;
-  flavorId: string;
+  // Exactly one of the two.
+  machineTypeId?: string;
+  custom?: MachineSize;
   subnetId?: string;
   cloudInit?: {
     username?: string;
@@ -190,9 +210,10 @@ export const api = {
   health: () => request<HealthResponse>("GET", "/health"),
   preflight: () => data<PreflightResult>("GET", "/preflight"),
   projects: () => data<Project[]>("GET", "/projects"),
-  flavors: () => data<Flavor[]>("GET", "/flavors"),
-  // Includes hidden flavors, for showing the size of VMs created before a flavor was hidden.
-  allFlavors: () => data<Flavor[]>("GET", "/flavors?includeDisabled=true"),
+  machineTypes: () => data<MachineType[]>("GET", "/machine-types"),
+  // Includes hidden machine types, for showing the size of VMs created before a machine type was hidden.
+  allMachineTypes: () => data<MachineType[]>("GET", "/machine-types?includeDisabled=true"),
+  customMachineType: () => data<CustomMachineTypeSettings>("GET", "/machine-types/custom"),
 
   networks: (projectId: string) => data<Network[]>("GET", `/projects/${projectId}/networks`),
   createNetwork: (projectId: string, name: string, cidr: string) =>
@@ -222,11 +243,13 @@ export const api = {
   bootLog: (projectId: string, vmId: string) => data<{ log: string }>("GET", `${vmPath(projectId, vmId)}/console/log`),
 
   admin: {
-    flavors: () => data<Flavor[]>("GET", "/admin/flavors"),
-    createFlavor: (flavor: FlavorInput) => data<Flavor>("POST", "/admin/flavors", flavor),
-    updateFlavor: (id: string, update: Partial<FlavorInput> & { enabled?: boolean }) =>
-      data<Flavor>("PATCH", `/admin/flavors/${id}`, update),
-    deleteFlavor: (id: string) => request<void>("DELETE", `/admin/flavors/${id}`),
+    machineTypes: () => data<MachineType[]>("GET", "/admin/machine-types"),
+    createMachineType: (machineType: MachineTypeInput) => data<MachineType>("POST", "/admin/machine-types", machineType),
+    updateMachineType: (id: string, update: Partial<MachineTypeInput> & { enabled?: boolean }) =>
+      data<MachineType>("PATCH", `/admin/machine-types/${id}`, update),
+    deleteMachineType: (id: string) => request<void>("DELETE", `/admin/machine-types/${id}`),
+    updateCustomMachineType: (settings: CustomMachineTypeSettings) =>
+      data<CustomMachineTypeSettings>("PUT", "/admin/machine-types/custom", settings),
     images: () => data<Image[]>("GET", "/admin/images"),
     createImage: (image: CreateImageRequest) => data<Image>("POST", "/admin/images", image),
     deleteImage: (id: string) => request<void>("DELETE", `/admin/images/${id}`),

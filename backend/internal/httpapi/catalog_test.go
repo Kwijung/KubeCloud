@@ -16,7 +16,7 @@ import (
 
 type fakeCatalogStore struct {
 	projects        []domain.Project
-	flavors         []domain.Flavor
+	machineTypes    []domain.MachineType
 	images          []domain.Image
 	vms             []domain.VirtualMachine
 	createdPlan     domain.VirtualMachineProvisioningPlan
@@ -27,8 +27,21 @@ type fakeCatalogStore struct {
 	deleteSubnetErr error
 	createImageErr  error
 	deleteImageErr  error
-	flavorErr       error
+	machineTypeErr  error
 	lastImageInput  domain.CreateImageInput
+	customSettings  domain.CustomMachineTypeSettings
+}
+
+func (s *fakeCatalogStore) GetCustomMachineTypeSettings(context.Context) (domain.CustomMachineTypeSettings, error) {
+	return s.customSettings, nil
+}
+
+func (s *fakeCatalogStore) UpdateCustomMachineTypeSettings(_ context.Context, settings domain.CustomMachineTypeSettings) (domain.CustomMachineTypeSettings, error) {
+	if settings.MaxCPU < 1 {
+		return domain.CustomMachineTypeSettings{}, storepkg.ErrMachineTypeInvalid
+	}
+	s.customSettings = settings
+	return settings, nil
 }
 
 type fakeStatusReader struct {
@@ -86,9 +99,9 @@ func (s fakeCatalogStore) ListProjects(context.Context) ([]domain.Project, error
 	return s.projects, nil
 }
 
-func (s fakeCatalogStore) ListFlavors(context.Context) ([]domain.Flavor, error) {
-	var enabled []domain.Flavor
-	for _, f := range s.flavors {
+func (s fakeCatalogStore) ListMachineTypes(context.Context) ([]domain.MachineType, error) {
+	var enabled []domain.MachineType
+	for _, f := range s.machineTypes {
 		if f.Enabled {
 			enabled = append(enabled, f)
 		}
@@ -126,20 +139,24 @@ func (s *fakeCatalogStore) CreateVirtualMachine(_ context.Context, projectID str
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrImageNotFound
 	case input.ImageID == "importing":
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrImageNotReady
-	case input.FlavorID == "missing":
-		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrFlavorNotFound
-	case input.FlavorID == "tiny":
-		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrFlavorDiskTooSmall
+	case input.MachineTypeID == "missing":
+		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrMachineTypeNotFound
+	case input.MachineTypeID == "tiny":
+		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrMachineTypeDiskTooSmall
+	case input.Custom != nil && !s.customSettings.Enabled:
+		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrCustomMachineTypeDisabled
+	case input.Custom != nil && input.Custom.CPU > s.customSettings.MaxCPU:
+		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrCustomMachineTypeOutOfRange
 	}
 	plan := s.createdPlan
 	if plan.VirtualMachine.ID == "" {
 		plan.VirtualMachine = domain.VirtualMachine{
-			ID:        projectID + "-" + input.Name,
-			ProjectID: projectID,
-			Name:      input.Name,
-			ImageID:   input.ImageID,
-			FlavorID:  input.FlavorID,
-			Status:    "Provisioning",
+			ID:            projectID + "-" + input.Name,
+			ProjectID:     projectID,
+			Name:          input.Name,
+			ImageID:       input.ImageID,
+			MachineTypeID: input.MachineTypeID,
+			Status:        "Provisioning",
 		}
 	}
 	if plan.CloudInit == nil {
@@ -278,9 +295,9 @@ func TestListProjectsReturnsProjectCatalog(t *testing.T) {
 	}
 }
 
-func TestListFlavorsReturnsEnabledComputeOptions(t *testing.T) {
+func TestListMachineTypesReturnsEnabledComputeOptions(t *testing.T) {
 	router := NewRouter("test", &fakeCatalogStore{
-		flavors: []domain.Flavor{{
+		machineTypes: []domain.MachineType{{
 			ID:            "small",
 			Name:          "Small",
 			CPU:           2,
@@ -289,7 +306,7 @@ func TestListFlavorsReturnsEnabledComputeOptions(t *testing.T) {
 			Enabled:       true,
 		}},
 	})
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/flavors", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/machine-types", nil)
 	rec := httptest.NewRecorder()
 
 	router.ServeHTTP(rec, req)
@@ -298,13 +315,13 @@ func TestListFlavorsReturnsEnabledComputeOptions(t *testing.T) {
 		t.Fatalf("expected status 200, got %d", rec.Code)
 	}
 	var body struct {
-		Data []domain.Flavor `json:"data"`
+		Data []domain.MachineType `json:"data"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
 	if len(body.Data) != 1 {
-		t.Fatalf("expected one flavor, got %d", len(body.Data))
+		t.Fatalf("expected one machine type, got %d", len(body.Data))
 	}
 	if body.Data[0].CPU != 2 {
 		t.Fatalf("expected 2 vCPU, got %d", body.Data[0].CPU)
@@ -346,8 +363,8 @@ func TestListProjectImagesFiltersByProject(t *testing.T) {
 func TestListProjectVirtualMachinesFiltersByProject(t *testing.T) {
 	router := NewRouter("test", &fakeCatalogStore{
 		vms: []domain.VirtualMachine{
-			{ID: "vm-1", ProjectID: "platform", Name: "build-runner-01", ImageID: "ubuntu-22", FlavorID: "small", Status: "Running"},
-			{ID: "vm-2", ProjectID: "data", Name: "warehouse-01", ImageID: "debian-12", FlavorID: "medium", Status: "Stopped"},
+			{ID: "vm-1", ProjectID: "platform", Name: "build-runner-01", ImageID: "ubuntu-22", MachineTypeID: "small", Status: "Running"},
+			{ID: "vm-2", ProjectID: "data", Name: "warehouse-01", ImageID: "debian-12", MachineTypeID: "medium", Status: "Stopped"},
 		},
 	})
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/platform/vms", nil)
@@ -375,7 +392,7 @@ func TestListProjectVirtualMachinesFiltersByProject(t *testing.T) {
 func TestListProjectVirtualMachinesOverlaysRuntimeStatus(t *testing.T) {
 	router := NewRouterWithProvisionerAndStatusReader("test", &fakeCatalogStore{
 		vms: []domain.VirtualMachine{
-			{ID: "platform-portal-02", ProjectID: "platform", Name: "portal-02", ImageID: "platform-cirros", FlavorID: "small", Status: "Provisioning"},
+			{ID: "platform-portal-02", ProjectID: "platform", Name: "portal-02", ImageID: "platform-cirros", MachineTypeID: "small", Status: "Provisioning"},
 		},
 	}, noopProvisioner{}, fakeStatusReader{
 		statuses: map[string]string{"platform-portal-02": "Running"},
@@ -427,7 +444,7 @@ func TestGetPreflightReturnsClusterReadinessChecks(t *testing.T) {
 }
 
 func TestGetVirtualMachineReturnsRuntimeDetail(t *testing.T) {
-	vm := domain.VirtualMachine{ID: "platform-portal-02", ProjectID: "platform", Name: "portal-02", ImageID: "platform-cirros", FlavorID: "small", Status: "Provisioning"}
+	vm := domain.VirtualMachine{ID: "platform-portal-02", ProjectID: "platform", Name: "portal-02", ImageID: "platform-cirros", MachineTypeID: "small", Status: "Provisioning"}
 	router := NewRouterWithProvisionerAndStatusReader("test", &fakeCatalogStore{
 		vms: []domain.VirtualMachine{vm},
 	}, noopProvisioner{}, fakeStatusReader{
@@ -485,7 +502,7 @@ func TestGetVirtualMachineReturnsRuntimeDetail(t *testing.T) {
 }
 
 func TestStreamConsoleRejectsStoppedVirtualMachine(t *testing.T) {
-	vm := domain.VirtualMachine{ID: "platform-portal-02", ProjectID: "platform", Name: "portal-02", ImageID: "platform-cirros", FlavorID: "small", Status: "Stopped"}
+	vm := domain.VirtualMachine{ID: "platform-portal-02", ProjectID: "platform", Name: "portal-02", ImageID: "platform-cirros", MachineTypeID: "small", Status: "Stopped"}
 	streamer := &recordingConsoleStreamer{}
 	router := NewRouterWithProvisionerStatusReaderAndConsoleStreamer("test", &fakeCatalogStore{
 		vms: []domain.VirtualMachine{vm},
@@ -512,7 +529,7 @@ func TestStreamConsoleRejectsStoppedVirtualMachine(t *testing.T) {
 }
 
 func TestStreamConsoleDelegatesRunningVirtualMachine(t *testing.T) {
-	vm := domain.VirtualMachine{ID: "platform-portal-02", ProjectID: "platform", Name: "portal-02", ImageID: "platform-cirros", FlavorID: "small", Status: "Running"}
+	vm := domain.VirtualMachine{ID: "platform-portal-02", ProjectID: "platform", Name: "portal-02", ImageID: "platform-cirros", MachineTypeID: "small", Status: "Running"}
 	streamer := &recordingConsoleStreamer{}
 	router := NewRouterWithProvisionerStatusReaderAndConsoleStreamer("test", &fakeCatalogStore{
 		vms: []domain.VirtualMachine{vm},
@@ -589,8 +606,8 @@ func TestGetVirtualMachineWithoutSubnetOmitsNetwork(t *testing.T) {
 	}
 }
 
-func TestListFlavorsIncludesDisabledOnRequest(t *testing.T) {
-	router := NewRouter("test", &fakeCatalogStore{flavors: []domain.Flavor{
+func TestListMachineTypesIncludesDisabledOnRequest(t *testing.T) {
+	router := NewRouter("test", &fakeCatalogStore{machineTypes: []domain.MachineType{
 		{ID: "small", Name: "Small", CPU: 1, Enabled: true},
 		{ID: "old", Name: "Old", CPU: 2, Enabled: false},
 	}})
@@ -599,15 +616,15 @@ func TestListFlavorsIncludesDisabledOnRequest(t *testing.T) {
 		want  int
 	}{{"", 1}, {"?includeDisabled=true", 2}} {
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/flavors"+tc.query, nil))
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/machine-types"+tc.query, nil))
 		var body struct {
-			Data []domain.Flavor `json:"data"`
+			Data []domain.MachineType `json:"data"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK {
-			t.Fatalf("GET flavors%s: %d %v", tc.query, rec.Code, err)
+			t.Fatalf("GET machine types%s: %d %v", tc.query, rec.Code, err)
 		}
 		if len(body.Data) != tc.want {
-			t.Errorf("GET flavors%s returned %d flavors, want %d", tc.query, len(body.Data), tc.want)
+			t.Errorf("GET machine types%s returned %d machine types, want %d", tc.query, len(body.Data), tc.want)
 		}
 	}
 }

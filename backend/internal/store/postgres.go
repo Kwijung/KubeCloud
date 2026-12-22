@@ -48,6 +48,18 @@ func (p *Postgres) ApplySchema(ctx context.Context) error {
 		return errors.New("postgres pool is not configured")
 	}
 	_, err := p.pool.Exec(ctx, `
+-- Machine types were called flavors before the console glossary: rename the old table and column in place.
+DO $$ BEGIN
+  IF to_regclass('flavors') IS NOT NULL AND to_regclass('machine_types') IS NULL THEN
+    ALTER TABLE flavors RENAME TO machine_types;
+    ALTER INDEX IF EXISTS flavors_name_lower RENAME TO machine_types_name_lower;
+  END IF;
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'virtual_machines' AND column_name = 'flavor_id') THEN
+    ALTER TABLE virtual_machines RENAME COLUMN flavor_id TO machine_type_id;
+  END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS projects (
   id text PRIMARY KEY,
   name text NOT NULL,
@@ -55,7 +67,7 @@ CREATE TABLE IF NOT EXISTS projects (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS flavors (
+CREATE TABLE IF NOT EXISTS machine_types (
   id text PRIMARY KEY,
   name text NOT NULL,
   cpu integer NOT NULL CHECK (cpu > 0),
@@ -79,7 +91,7 @@ CREATE TABLE IF NOT EXISTS virtual_machines (
   project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   name text NOT NULL,
   image_id text NOT NULL REFERENCES images(id),
-  flavor_id text NOT NULL REFERENCES flavors(id),
+  machine_type_id text REFERENCES machine_types(id),
   status text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -111,6 +123,37 @@ CREATE TABLE IF NOT EXISTS subnets (
 
 ALTER TABLE virtual_machines
   ADD COLUMN IF NOT EXISTS subnet_id text REFERENCES subnets(id);
+
+-- A VM whose size the user entered has no machine type.
+ALTER TABLE virtual_machines
+  ALTER COLUMN machine_type_id DROP NOT NULL;
+-- A VM keeps its own size, so it stays right after its machine type is resized or deleted. VMs created
+-- before this take the size of their machine type.
+ALTER TABLE virtual_machines
+  ADD COLUMN IF NOT EXISTS cpu integer,
+  ADD COLUMN IF NOT EXISTS memory_bytes bigint,
+  ADD COLUMN IF NOT EXISTS root_disk_bytes bigint;
+UPDATE virtual_machines v
+SET cpu = m.cpu, memory_bytes = m.memory_bytes, root_disk_bytes = m.root_disk_bytes
+FROM machine_types m
+WHERE v.machine_type_id = m.id AND v.cpu IS NULL;
+ALTER TABLE virtual_machines
+  ALTER COLUMN cpu SET NOT NULL,
+  ALTER COLUMN memory_bytes SET NOT NULL,
+  ALTER COLUMN root_disk_bytes SET NOT NULL;
+
+-- One row: whether users may enter a VM size themselves (직접 입력), and the largest size they may enter.
+-- Off by default: projects have no quota yet, so an admin decides.
+CREATE TABLE IF NOT EXISTS custom_machine_type_settings (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  enabled boolean NOT NULL,
+  max_cpu integer NOT NULL,
+  max_memory_bytes bigint NOT NULL,
+  max_root_disk_bytes bigint NOT NULL
+);
+INSERT INTO custom_machine_type_settings (singleton, enabled, max_cpu, max_memory_bytes, max_root_disk_bytes)
+VALUES (true, false, 8, 17179869184, 107374182400)
+ON CONFLICT (singleton) DO NOTHING;
 
 -- NULL when the image is not qcow2 or could not be probed; VM creation then skips the disk size check.
 ALTER TABLE images
@@ -152,16 +195,16 @@ VALUES
   ('data', 'Data', 'Analytics and data engineering workspace')
 ON CONFLICT (id) DO NOTHING;
 
--- Admins manage flavors; the defaults go into an empty catalog only, so admin edits and deletions stick.
-INSERT INTO flavors (id, name, cpu, memory_bytes, root_disk_bytes, enabled)
+-- Admins manage machine types; the defaults go into an empty catalog only, so admin edits and deletions stick.
+INSERT INTO machine_types (id, name, cpu, memory_bytes, root_disk_bytes, enabled)
 SELECT * FROM (VALUES
   ('small', 'Small', 1, 536870912::bigint, 2147483648::bigint, true),
   ('medium', 'Medium', 2, 2147483648::bigint, 10737418240::bigint, true),
   ('large', 'Large', 4, 4294967296::bigint, 21474836480::bigint, true)
 ) AS defaults (id, name, cpu, memory_bytes, root_disk_bytes, enabled)
-WHERE NOT EXISTS (SELECT 1 FROM flavors);
+WHERE NOT EXISTS (SELECT 1 FROM machine_types);
 
-CREATE UNIQUE INDEX IF NOT EXISTS flavors_name_lower ON flavors (lower(name));
+CREATE UNIQUE INDEX IF NOT EXISTS machine_types_name_lower ON machine_types (lower(name));
 
 INSERT INTO images (id, project_id, name, os_type, source_url, status, scope)
 VALUES
@@ -193,10 +236,10 @@ ORDER BY name`)
 	return projects, rows.Err()
 }
 
-func (p *Postgres) ListFlavors(ctx context.Context) ([]domain.Flavor, error) {
+func (p *Postgres) ListMachineTypes(ctx context.Context) ([]domain.MachineType, error) {
 	rows, err := p.pool.Query(ctx, `
 SELECT id, name, cpu, memory_bytes, root_disk_bytes, enabled
-FROM flavors
+FROM machine_types
 WHERE enabled = true
 ORDER BY cpu, memory_bytes, root_disk_bytes`)
 	if err != nil {
@@ -204,15 +247,15 @@ ORDER BY cpu, memory_bytes, root_disk_bytes`)
 	}
 	defer rows.Close()
 
-	var flavors []domain.Flavor
+	var machineTypes []domain.MachineType
 	for rows.Next() {
-		var flavor domain.Flavor
-		if err := rows.Scan(&flavor.ID, &flavor.Name, &flavor.CPU, &flavor.MemoryBytes, &flavor.RootDiskBytes, &flavor.Enabled); err != nil {
+		var machineType domain.MachineType
+		if err := rows.Scan(&machineType.ID, &machineType.Name, &machineType.CPU, &machineType.MemoryBytes, &machineType.RootDiskBytes, &machineType.Enabled); err != nil {
 			return nil, err
 		}
-		flavors = append(flavors, flavor)
+		machineTypes = append(machineTypes, machineType)
 	}
-	return flavors, rows.Err()
+	return machineTypes, rows.Err()
 }
 
 func (p *Postgres) ListImages(ctx context.Context, projectID string) ([]domain.Image, error) {
@@ -239,7 +282,7 @@ ORDER BY scope = 'public', created_at DESC, name`, projectID)
 
 func (p *Postgres) ListVirtualMachines(ctx context.Context, projectID string) ([]domain.VirtualMachine, error) {
 	rows, err := p.pool.Query(ctx, `
-SELECT id, project_id, name, image_id, flavor_id, subnet_id, status, created_at
+SELECT `+vmSelectColumns+`
 FROM virtual_machines
 WHERE project_id = $1
 ORDER BY created_at DESC, name`, projectID)
@@ -250,31 +293,39 @@ ORDER BY created_at DESC, name`, projectID)
 
 	var vms []domain.VirtualMachine
 	for rows.Next() {
-		var vm domain.VirtualMachine
-		var subnetID *string
-		if err := rows.Scan(&vm.ID, &vm.ProjectID, &vm.Name, &vm.ImageID, &vm.FlavorID, &subnetID, &vm.Status, &vm.CreatedAt); err != nil {
+		vm, err := scanVirtualMachine(rows)
+		if err != nil {
 			return nil, err
-		}
-		if subnetID != nil {
-			vm.SubnetID = *subnetID
 		}
 		vms = append(vms, vm)
 	}
 	return vms, rows.Err()
 }
 
-func (p *Postgres) GetVirtualMachine(ctx context.Context, projectID string, vmID string) (domain.VirtualMachine, error) {
+const vmSelectColumns = "id, project_id, name, image_id, machine_type_id, subnet_id, status, created_at, cpu, memory_bytes, root_disk_bytes"
+
+// scanVirtualMachine reads a row selected with vmSelectColumns.
+func scanVirtualMachine(row pgx.Row) (domain.VirtualMachine, error) {
 	var vm domain.VirtualMachine
-	var subnetID *string
-	err := p.pool.QueryRow(ctx, `
-SELECT id, project_id, name, image_id, flavor_id, subnet_id, status, created_at
-FROM virtual_machines
-WHERE project_id = $1 AND id = $2`, projectID, vmID).
-		Scan(&vm.ID, &vm.ProjectID, &vm.Name, &vm.ImageID, &vm.FlavorID, &subnetID, &vm.Status, &vm.CreatedAt)
+	var machineTypeID, subnetID *string
+	if err := row.Scan(&vm.ID, &vm.ProjectID, &vm.Name, &vm.ImageID, &machineTypeID, &subnetID, &vm.Status, &vm.CreatedAt,
+		&vm.CPU, &vm.MemoryBytes, &vm.RootDiskBytes); err != nil {
+		return domain.VirtualMachine{}, err
+	}
+	if machineTypeID != nil {
+		vm.MachineTypeID = *machineTypeID
+	}
 	if subnetID != nil {
 		vm.SubnetID = *subnetID
 	}
-	return vm, err
+	return vm, nil
+}
+
+func (p *Postgres) GetVirtualMachine(ctx context.Context, projectID string, vmID string) (domain.VirtualMachine, error) {
+	return scanVirtualMachine(p.pool.QueryRow(ctx, `
+SELECT `+vmSelectColumns+`
+FROM virtual_machines
+WHERE project_id = $1 AND id = $2`, projectID, vmID))
 }
 
 func (p *Postgres) DeleteVirtualMachine(ctx context.Context, projectID string, vmID string) error {
@@ -295,18 +346,22 @@ var (
 	ErrImageNotFound = errors.New("image not found in this project")
 	// ErrImageNotReady is returned when the image exists but has not finished importing.
 	ErrImageNotReady = errors.New("image is not ready")
-	// ErrFlavorNotFound is returned when the flavor does not exist or is disabled.
-	ErrFlavorNotFound = errors.New("flavor not found")
-	// ErrFlavorDiskTooSmall is returned when the flavor's root disk cannot hold the image.
-	ErrFlavorDiskTooSmall = errors.New("flavor root disk is smaller than the image")
+	// ErrMachineTypeNotFound is returned when the machine type does not exist or is disabled.
+	ErrMachineTypeNotFound = errors.New("machine type not found")
+	// ErrMachineTypeDiskTooSmall is returned when the machine type's root disk cannot hold the image.
+	ErrMachineTypeDiskTooSmall = errors.New("machine type root disk is smaller than the image")
+	// ErrCustomMachineTypeDisabled is returned for an entered VM size while an admin has not allowed them.
+	ErrCustomMachineTypeDisabled = errors.New("entering a VM size is not allowed")
+	// ErrCustomMachineTypeOutOfRange is returned for an entered VM size outside the allowed range.
+	ErrCustomMachineTypeOutOfRange = errors.New("the entered VM size is out of the allowed range")
 )
 
 func (p *Postgres) CreateVirtualMachine(ctx context.Context, projectID string, input domain.CreateVirtualMachineInput) (domain.VirtualMachineProvisioningPlan, error) {
 	name := strings.TrimSpace(input.Name)
 	imageID := strings.TrimSpace(input.ImageID)
-	flavorID := strings.TrimSpace(input.FlavorID)
-	if name == "" || imageID == "" || flavorID == "" {
-		return domain.VirtualMachineProvisioningPlan{}, errors.New("name, image ID, and flavor ID are required")
+	machineTypeID := strings.TrimSpace(input.MachineTypeID)
+	if name == "" || imageID == "" || (machineTypeID == "") == (input.Custom == nil) {
+		return domain.VirtualMachineProvisioningPlan{}, errors.New("name, image ID, and either a machine type ID or a custom size are required")
 	}
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
@@ -330,18 +385,8 @@ WHERE id = $1 AND (project_id = $2 OR scope = 'public')`, imageID, projectID).
 		return domain.VirtualMachineProvisioningPlan{}, fmt.Errorf("image %s is %s: %w", image.ID, image.Status, ErrImageNotReady)
 	}
 
-	// FOR SHARE holds the flavor until the VM is saved, so an admin cannot resize or disable it in between
-	// (UpdateFlavor locks the row FOR UPDATE).
-	var flavor domain.Flavor
-	if err := tx.QueryRow(ctx, `
-SELECT id, name, cpu, memory_bytes, root_disk_bytes, enabled
-FROM flavors
-WHERE id = $1 AND enabled = true
-FOR SHARE`, flavorID).
-		Scan(&flavor.ID, &flavor.Name, &flavor.CPU, &flavor.MemoryBytes, &flavor.RootDiskBytes, &flavor.Enabled); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.VirtualMachineProvisioningPlan{}, ErrFlavorNotFound
-		}
+	size, err := resolveVirtualMachineSize(ctx, tx, machineTypeID, input.Custom)
+	if err != nil {
 		return domain.VirtualMachineProvisioningPlan{}, err
 	}
 	if image.MinRootDiskBytes != nil {
@@ -350,9 +395,9 @@ FOR SHARE`, flavorID).
 			// The disk is cloned from the cache, and a clone cannot be smaller than its source.
 			need = domain.ImageCacheBytes(need)
 		}
-		if flavor.RootDiskBytes < need {
-			return domain.VirtualMachineProvisioningPlan{}, fmt.Errorf("flavor %s root disk %d bytes, image %s needs %d: %w",
-				flavor.ID, flavor.RootDiskBytes, image.ID, need, ErrFlavorDiskTooSmall)
+		if size.RootDiskBytes < need {
+			return domain.VirtualMachineProvisioningPlan{}, fmt.Errorf("root disk %d bytes, image %s needs %d: %w",
+				size.RootDiskBytes, image.ID, need, ErrMachineTypeDiskTooSmall)
 		}
 	}
 
@@ -374,22 +419,21 @@ WHERE id = $1 AND project_id = $2`, subnetID, projectID).
 	}
 
 	vmID := makeVirtualMachineID(projectID, name)
-	var vm domain.VirtualMachine
-	var scannedSubnet *string
-	if err := tx.QueryRow(ctx, `
-INSERT INTO virtual_machines (id, project_id, name, image_id, flavor_id, subnet_id, status)
-VALUES ($1, $2, $3, $4, $5, $6, 'Provisioning')
+	vm, err := scanVirtualMachine(tx.QueryRow(ctx, `
+INSERT INTO virtual_machines (id, project_id, name, image_id, machine_type_id, subnet_id, status, cpu, memory_bytes, root_disk_bytes)
+VALUES ($1, $2, $3, $4, $5, $6, 'Provisioning', $7, $8, $9)
 ON CONFLICT (id) DO UPDATE
 SET image_id = EXCLUDED.image_id,
-    flavor_id = EXCLUDED.flavor_id,
+    machine_type_id = EXCLUDED.machine_type_id,
     subnet_id = EXCLUDED.subnet_id,
-    status = EXCLUDED.status
-RETURNING id, project_id, name, image_id, flavor_id, subnet_id, status, created_at`, vmID, projectID, name, imageID, flavorID, nullableString(subnetID)).
-		Scan(&vm.ID, &vm.ProjectID, &vm.Name, &vm.ImageID, &vm.FlavorID, &scannedSubnet, &vm.Status, &vm.CreatedAt); err != nil {
+    status = EXCLUDED.status,
+    cpu = EXCLUDED.cpu,
+    memory_bytes = EXCLUDED.memory_bytes,
+    root_disk_bytes = EXCLUDED.root_disk_bytes
+RETURNING `+vmSelectColumns, vmID, projectID, name, imageID, nullableString(machineTypeID), nullableString(subnetID),
+		size.CPU, size.MemoryBytes, size.RootDiskBytes))
+	if err != nil {
 		return domain.VirtualMachineProvisioningPlan{}, err
-	}
-	if scannedSubnet != nil {
-		vm.SubnetID = *scannedSubnet
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.VirtualMachineProvisioningPlan{}, err
@@ -397,7 +441,6 @@ RETURNING id, project_id, name, image_id, flavor_id, subnet_id, status, created_
 	return domain.VirtualMachineProvisioningPlan{
 		VirtualMachine: vm,
 		Image:          image,
-		Flavor:         flavor,
 		Subnet:         subnet,
 		CloudInit:      normalizeCloudInit(input.CloudInit),
 	}, nil

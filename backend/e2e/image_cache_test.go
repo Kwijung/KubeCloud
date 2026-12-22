@@ -55,7 +55,7 @@ func TestImageCache(t *testing.T) {
 
 	// The image cannot be used until its cache is ready.
 	if code := e.call(t, http.MethodPost, "/projects/"+project+"/vms", map[string]any{
-		"name": "cache-early-" + suffix, "imageId": imageID, "flavorId": "small",
+		"name": "cache-early-" + suffix, "imageId": imageID, "machineTypeId": "small",
 	}, nil); code != http.StatusConflict {
 		t.Fatalf("creating a VM from an importing image: expected 409, got %d", code)
 	}
@@ -85,7 +85,7 @@ func TestImageCache(t *testing.T) {
 		Data vmView `json:"data"`
 	}
 	e.mustCall(t, http.MethodPost, "/projects/"+project+"/vms", map[string]any{
-		"name": "cache-" + suffix, "imageId": imageID, "flavorId": "small",
+		"name": "cache-" + suffix, "imageId": imageID, "machineTypeId": "small",
 		"cloudInit": map[string]string{"username": "cirros", "password": "gocubsgo"},
 	}, http.StatusCreated, &vm)
 	vmID := vm.Data.ID
@@ -101,7 +101,7 @@ func TestImageCache(t *testing.T) {
 	}
 	e.waitRunning(t, project, vmID)
 
-	// The guest boots and sees the flavor's disk size (2GiB), not the smaller cache.
+	// The guest boots and sees the machine type's disk size (2GiB), not the smaller cache.
 	eventually(t, 4*time.Minute, "the guest to boot", func() (bool, string) {
 		var resp struct {
 			Data struct {
@@ -125,6 +125,6 @@ func TestImageCache(t *testing.T) {
 		}
 	}
 	if gib < 1.8 {
-		t.Errorf("the guest disk should be the flavor's 2GiB, not the cache's size; boot log reports %.2f GiB", gib)
+		t.Errorf("the guest disk should be the machine type's 2GiB, not the cache's size; boot log reports %.2f GiB", gib)
 	}
 }

@@ -54,7 +54,7 @@ export function fill(template: string, values: Record<string, string | number>):
   return template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
 }
 
-// GiB input helpers for the flavor form.
+// GiB input helpers for the machine type form.
 export function gibToBytes(value: string): number {
   return Math.round(Number(value) * GiB);
 }

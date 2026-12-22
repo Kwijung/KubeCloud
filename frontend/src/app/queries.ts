@@ -1,6 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
-import type { Flavor, Image, Network, Subnet, VirtualMachine } from "../api";
+import type { MachineType, Image, Network, Subnet, VirtualMachine } from "../api";
 
 // How often lists that reflect cluster state are refreshed.
 export const LIST_REFRESH_MS = 15000;
@@ -9,8 +9,9 @@ export const BUSY_REFRESH_MS = 4000;
 
 export const keys = {
   projects: ["projects"] as const,
-  flavors: ["flavors"] as const,
-  allFlavors: ["flavors", "all"] as const,
+  machineTypes: ["machine-types"] as const,
+  allMachineTypes: ["machine-types", "all"] as const,
+  customMachineType: ["machine-types", "custom"] as const,
   health: ["health"] as const,
   preflight: ["preflight"] as const,
   vms: (projectId: string) => ["vms", projectId] as const,
@@ -18,7 +19,7 @@ export const keys = {
   images: (projectId: string) => ["images", projectId] as const,
   networks: (projectId: string) => ["networks", projectId] as const,
   subnets: (projectId: string, networkId: string) => ["subnets", projectId, networkId] as const,
-  adminFlavors: ["admin", "flavors"] as const,
+  adminMachineTypes: ["admin", "machine-types"] as const,
   adminImages: ["admin", "images"] as const,
 };
 
@@ -32,13 +33,13 @@ export function useProjects() {
   return useQuery({ queryKey: keys.projects, queryFn: api.projects, staleTime: 60000 });
 }
 
-export function useFlavors() {
-  return useQuery({ queryKey: keys.flavors, queryFn: api.flavors, staleTime: 30000 });
+export function useMachineTypes() {
+  return useQuery({ queryKey: keys.machineTypes, queryFn: api.machineTypes, staleTime: 30000 });
 }
 
-// useAllFlavors includes hidden flavors: use it to describe existing VMs, and useFlavors to create new ones.
-export function useAllFlavors() {
-  return useQuery({ queryKey: keys.allFlavors, queryFn: api.allFlavors, staleTime: 30000 });
+// useAllMachineTypes includes hidden machine types: use it to describe existing VMs, and useMachineTypes to create new ones.
+export function useAllMachineTypes() {
+  return useQuery({ queryKey: keys.allMachineTypes, queryFn: api.allMachineTypes, staleTime: 30000 });
 }
 
 export function useVMs(projectId: string) {
@@ -88,6 +89,19 @@ export function useAllSubnets(projectId: string, networks: Network[] | undefined
   return { byNetwork, byId, loading: results.some((result) => result.isLoading), error: results.find((result) => result.isError)?.error };
 }
 
-export function flavorMap(flavors: Flavor[] | undefined) {
-  return new Map((flavors ?? []).map((flavor) => [flavor.id, flavor]));
+// useCustomMachineType says whether users may enter a VM size, and up to which size.
+export function useCustomMachineType() {
+  return useQuery({ queryKey: keys.customMachineType, queryFn: api.customMachineType, staleTime: 30000 });
+}
+
+// machineTypeName names a VM's machine type, or says the size was entered (customLabel).
+export function machineTypeName(vm: VirtualMachine, machineTypes: Map<string, MachineType>, customLabel: string) {
+  if (!vm.machineTypeId) {
+    return customLabel;
+  }
+  return machineTypes.get(vm.machineTypeId)?.name ?? vm.machineTypeId;
+}
+
+export function machineTypeMap(machineTypes: MachineType[] | undefined) {
+  return new Map((machineTypes ?? []).map((machineType) => [machineType.id, machineType]));
 }

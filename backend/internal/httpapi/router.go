@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
@@ -18,11 +19,13 @@ import (
 type Store interface {
 	Ping(ctx context.Context) error
 	ListProjects(ctx context.Context) ([]domain.Project, error)
-	ListFlavors(ctx context.Context) ([]domain.Flavor, error)
-	ListAllFlavors(ctx context.Context) ([]domain.Flavor, error)
-	CreateFlavor(ctx context.Context, input domain.FlavorInput) (domain.Flavor, error)
-	UpdateFlavor(ctx context.Context, id string, update domain.FlavorUpdate) (domain.Flavor, error)
-	DeleteFlavor(ctx context.Context, id string) error
+	ListMachineTypes(ctx context.Context) ([]domain.MachineType, error)
+	ListAllMachineTypes(ctx context.Context) ([]domain.MachineType, error)
+	CreateMachineType(ctx context.Context, input domain.MachineTypeInput) (domain.MachineType, error)
+	UpdateMachineType(ctx context.Context, id string, update domain.MachineTypeUpdate) (domain.MachineType, error)
+	DeleteMachineType(ctx context.Context, id string) error
+	GetCustomMachineTypeSettings(ctx context.Context) (domain.CustomMachineTypeSettings, error)
+	UpdateCustomMachineTypeSettings(ctx context.Context, settings domain.CustomMachineTypeSettings) (domain.CustomMachineTypeSettings, error)
 	ListImages(ctx context.Context, projectID string) ([]domain.Image, error)
 	CreateImage(ctx context.Context, projectID string, input domain.CreateImageInput) (domain.Image, error)
 	DeleteImage(ctx context.Context, projectID string, imageID string) error
@@ -295,19 +298,30 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"data": projects})
 	})
 
-	// Projects choose from enabled flavors. includeDisabled=true also returns hidden ones, so the console can
-	// still show the size of VMs created from a flavor that was later hidden.
-	router.Get("/api/v1/flavors", func(w http.ResponseWriter, r *http.Request) {
-		list := store.ListFlavors
+	// Projects choose from enabled machine types. includeDisabled=true also returns hidden ones, so the console can
+	// still show the size of VMs created from a machine type that was later hidden.
+	router.Get("/api/v1/machine-types", func(w http.ResponseWriter, r *http.Request) {
+		list := store.ListMachineTypes
 		if r.URL.Query().Get("includeDisabled") == "true" {
-			list = store.ListAllFlavors
+			list = store.ListAllMachineTypes
 		}
-		flavors, err := list(r.Context())
+		machineTypes, err := list(r.Context())
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "FLAVORS_UNAVAILABLE", "failed to list flavors")
+			writeError(w, http.StatusInternalServerError, "MACHINE_TYPES_UNAVAILABLE", "failed to list machine types")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"data": flavors})
+		writeJSON(w, http.StatusOK, map[string]any{"data": machineTypes})
+	})
+
+	// Whether users may enter a VM size instead of picking a machine type, and up to which size.
+	router.Get("/api/v1/machine-types/custom", func(w http.ResponseWriter, r *http.Request) {
+		settings, err := store.GetCustomMachineTypeSettings(r.Context())
+		if err != nil {
+			log.Printf("get custom machine type settings: %v", err)
+			writeError(w, http.StatusInternalServerError, "MACHINE_TYPES_UNAVAILABLE", "failed to read the custom machine type settings")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": settings})
 	})
 
 	router.Get("/api/v1/preflight", func(w http.ResponseWriter, r *http.Request) {
@@ -345,7 +359,7 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 
 	// Public images. These admin routes are unauthenticated until accounts and roles land; then only the
 	// admin role may call them.
-	registerFlavorRoutes(router, store)
+	registerMachineTypeRoutes(router, store)
 
 	router.Get("/api/v1/admin/images", func(w http.ResponseWriter, r *http.Request) {
 		images, err := store.ListPublicImages(r.Context())
@@ -400,18 +414,20 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 
 	router.Post("/api/v1/projects/{projectID}/vms", func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
-			Name      string                  `json:"name"`
-			ImageID   string                  `json:"imageId"`
-			FlavorID  string                  `json:"flavorId"`
-			SubnetID  string                  `json:"subnetId"`
-			CloudInit *domain.CloudInitConfig `json:"cloudInit"`
+			Name          string                  `json:"name"`
+			ImageID       string                  `json:"imageId"`
+			MachineTypeID string                  `json:"machineTypeId"`
+			Custom        *domain.MachineSize     `json:"custom"`
+			SubnetID      string                  `json:"subnetId"`
+			CloudInit     *domain.CloudInitConfig `json:"cloudInit"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must be valid JSON")
 			return
 		}
-		if request.Name == "" || request.ImageID == "" || request.FlavorID == "" {
-			writeError(w, http.StatusBadRequest, "INVALID_VM_REQUEST", "name, imageId, and flavorId are required")
+		request.MachineTypeID = strings.TrimSpace(request.MachineTypeID)
+		if request.Name == "" || request.ImageID == "" || (request.MachineTypeID == "") == (request.Custom == nil) {
+			writeError(w, http.StatusBadRequest, "INVALID_VM_REQUEST", "name, imageId, and either machineTypeId or custom are required")
 			return
 		}
 		if request.SubnetID != "" && deps.VPCNetworkingUnavailable {
@@ -419,11 +435,12 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			return
 		}
 		plan, err := store.CreateVirtualMachine(r.Context(), chi.URLParam(r, "projectID"), domain.CreateVirtualMachineInput{
-			Name:      request.Name,
-			ImageID:   request.ImageID,
-			FlavorID:  request.FlavorID,
-			SubnetID:  request.SubnetID,
-			CloudInit: request.CloudInit,
+			Name:          request.Name,
+			ImageID:       request.ImageID,
+			MachineTypeID: request.MachineTypeID,
+			Custom:        request.Custom,
+			SubnetID:      request.SubnetID,
+			CloudInit:     request.CloudInit,
 		})
 		if err != nil {
 			switch {
@@ -433,10 +450,14 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 				writeError(w, http.StatusBadRequest, "INVALID_IMAGE", "imageId not found in this project")
 			case errors.Is(err, storepkg.ErrImageNotReady):
 				writeError(w, http.StatusConflict, "IMAGE_NOT_READY", "image has not finished importing")
-			case errors.Is(err, storepkg.ErrFlavorNotFound):
-				writeError(w, http.StatusBadRequest, "INVALID_FLAVOR", "flavorId not found or disabled")
-			case errors.Is(err, storepkg.ErrFlavorDiskTooSmall):
-				writeError(w, http.StatusBadRequest, "FLAVOR_DISK_TOO_SMALL", "the flavor's root disk is smaller than the image; pick a larger flavor")
+			case errors.Is(err, storepkg.ErrMachineTypeNotFound):
+				writeError(w, http.StatusBadRequest, "INVALID_MACHINE_TYPE", "machineTypeId not found or disabled")
+			case errors.Is(err, storepkg.ErrMachineTypeDiskTooSmall):
+				writeError(w, http.StatusBadRequest, "MACHINE_TYPE_DISK_TOO_SMALL", "the root disk is smaller than the image; pick a larger machine type or disk")
+			case errors.Is(err, storepkg.ErrCustomMachineTypeDisabled):
+				writeError(w, http.StatusForbidden, "CUSTOM_MACHINE_TYPE_DISABLED", "entering a VM size is not allowed; pick a machine type")
+			case errors.Is(err, storepkg.ErrCustomMachineTypeOutOfRange):
+				writeError(w, http.StatusBadRequest, "CUSTOM_MACHINE_TYPE_OUT_OF_RANGE", err.Error())
 			default:
 				log.Printf("create virtual machine %q in project %s: %v", request.Name, chi.URLParam(r, "projectID"), err)
 				writeError(w, http.StatusInternalServerError, "VM_CREATE_FAILED", "failed to create virtual machine")

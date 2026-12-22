@@ -10,23 +10,20 @@ import (
 func TestBuildResourcesUsesRunStrategyAndDataVolumeSource(t *testing.T) {
 	plan := domain.VirtualMachineProvisioningPlan{
 		VirtualMachine: domain.VirtualMachine{
-			ID:        "platform-web-01",
-			ProjectID: "platform",
-			Name:      "web-01",
-			ImageID:   "platform-cirros",
-			FlavorID:  "small",
-			Status:    "Provisioning",
+			ID:            "platform-web-01",
+			ProjectID:     "platform",
+			Name:          "web-01",
+			ImageID:       "platform-cirros",
+			MachineTypeID: "small",
+			Status:        "Provisioning",
+			CPU:           1,
+			MemoryBytes:   512 * 1024 * 1024,
+			RootDiskBytes: 2 * 1024 * 1024 * 1024,
 		},
 		Image: domain.Image{
 			ID:        "platform-cirros",
 			ProjectID: "platform",
 			SourceURL: "https://example.invalid/cirros.img",
-		},
-		Flavor: domain.Flavor{
-			ID:            "small",
-			CPU:           1,
-			MemoryBytes:   512 * 1024 * 1024,
-			RootDiskBytes: 2 * 1024 * 1024 * 1024,
 		},
 	}
 
@@ -66,9 +63,8 @@ func TestBuildResourcesUsesRunStrategyAndDataVolumeSource(t *testing.T) {
 
 func TestBuildResourcesAddsCloudInitNoCloudWhenProvided(t *testing.T) {
 	plan := domain.VirtualMachineProvisioningPlan{
-		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01"},
+		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		Image:          domain.Image{ID: "platform-cirros", SourceURL: "https://example.invalid/cirros.img"},
-		Flavor:         domain.Flavor{ID: "small", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		CloudInit: &domain.CloudInitConfig{
 			Username:     "cloudia",
 			Password:     "cloudia",
@@ -108,9 +104,8 @@ func TestBuildResourcesAddsCloudInitNoCloudWhenProvided(t *testing.T) {
 
 func TestBuildResourcesUsesCirrOSDefaultUserWithoutDuplicateUserBlock(t *testing.T) {
 	plan := domain.VirtualMachineProvisioningPlan{
-		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01"},
+		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		Image:          domain.Image{ID: "platform-cirros", SourceURL: "https://example.invalid/cirros.img"},
-		Flavor:         domain.Flavor{ID: "small", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		CloudInit: &domain.CloudInitConfig{
 			Username: "cirros",
 			Password: "gocubsgo",
@@ -133,9 +128,8 @@ func TestBuildResourcesUsesCirrOSDefaultUserWithoutDuplicateUserBlock(t *testing
 
 func TestBuildResourcesAddsMultusNICWhenSubnetPresent(t *testing.T) {
 	plan := domain.VirtualMachineProvisioningPlan{
-		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01"},
+		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		Image:          domain.Image{ID: "platform-cirros", SourceURL: "https://example.invalid/cirros.img"},
-		Flavor:         domain.Flavor{ID: "small", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		Subnet:         &domain.Subnet{ID: "platform-app-web", NADName: "kloudia-net-platform-app-web"},
 	}
 
@@ -167,13 +161,27 @@ func TestBuildResourcesAddsMultusNICWhenSubnetPresent(t *testing.T) {
 
 func TestBuildResourcesOmitsNetworksWhenNoSubnet(t *testing.T) {
 	plan := domain.VirtualMachineProvisioningPlan{
-		VirtualMachine: domain.VirtualMachine{ID: "platform-web-02", ProjectID: "platform", Name: "web-02"},
+		VirtualMachine: domain.VirtualMachine{ID: "platform-web-02", ProjectID: "platform", Name: "web-02", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		Image:          domain.Image{ID: "platform-cirros", SourceURL: "https://example.invalid/cirros.img"},
-		Flavor:         domain.Flavor{ID: "small", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 	}
 	resources := BuildResources("kloudia-vms", "test-delete", plan)
 	templateSpec := resources.VirtualMachine["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	if _, hasNetworks := templateSpec["networks"]; hasNetworks {
 		t.Fatalf("expected no networks block when subnet is absent")
+	}
+}
+
+func TestFormatBytesNeverRoundsDown(t *testing.T) {
+	const mib, gib = int64(1) << 20, int64(1) << 30
+	for bytes, want := range map[int64]string{
+		512 * mib:   "512Mi",
+		2 * gib:     "2Gi",
+		gib + gib/2: "1536Mi", // 1.5 GiB entered as a custom size
+		10*gib + 1:  "10241Mi",
+		1:           "1Mi",
+	} {
+		if got := formatBytes(bytes); got != want {
+			t.Errorf("formatBytes(%d) = %s, want %s", bytes, got, want)
+		}
 	}
 }

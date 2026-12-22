@@ -9,28 +9,28 @@ type Project struct {
 	CreatedAt   time.Time `json:"createdAt"`
 }
 
-type Flavor struct {
+type MachineType struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
 	CPU           int    `json:"cpu"`
 	MemoryBytes   int64  `json:"memoryBytes"`
 	RootDiskBytes int64  `json:"rootDiskBytes"`
 	Enabled       bool   `json:"enabled"`
-	// VMCount is the number of VMs using the flavor; only the admin flavor list sets it.
+	// VMCount is the number of VMs using the machine type; only the admin machine type list sets it.
 	VMCount *int `json:"vmCount,omitempty"`
 }
 
-// FlavorInput defines a new flavor.
-type FlavorInput struct {
+// MachineTypeInput defines a new machine type.
+type MachineTypeInput struct {
 	Name          string `json:"name"`
 	CPU           int    `json:"cpu"`
 	MemoryBytes   int64  `json:"memoryBytes"`
 	RootDiskBytes int64  `json:"rootDiskBytes"`
 }
 
-// FlavorUpdate changes the fields that are set. CPU, memory and disk can only change while no VM uses the
-// flavor; the name and whether new VMs may use it can always change.
-type FlavorUpdate struct {
+// MachineTypeUpdate changes the fields that are set. CPU, memory and disk can only change while no VM uses the
+// machine type; the name and whether new VMs may use it can always change.
+type MachineTypeUpdate struct {
 	Name          *string `json:"name"`
 	CPU           *int    `json:"cpu"`
 	MemoryBytes   *int64  `json:"memoryBytes"`
@@ -48,7 +48,7 @@ type Image struct {
 	CreatedAt time.Time `json:"createdAt"`
 	// VirtualSizeBytes is the disk size the image expands to; nil when it could not be read (non-qcow2).
 	VirtualSizeBytes *int64 `json:"virtualSizeBytes,omitempty"`
-	// MinRootDiskBytes is the smallest flavor root disk that holds the image; nil when the size is unknown.
+	// MinRootDiskBytes is the smallest machine type root disk that holds the image; nil when the size is unknown.
 	MinRootDiskBytes *int64 `json:"minRootDiskBytes,omitempty"`
 	// Scope is "public" (registered by an admin, readable by every project; ProjectID is empty) or "project".
 	Scope string `json:"scope"`
@@ -124,22 +124,44 @@ func NATGatewayAnchor(subnets []Subnet) (Subnet, bool) {
 }
 
 type VirtualMachine struct {
-	ID        string    `json:"id"`
-	ProjectID string    `json:"projectId"`
-	Name      string    `json:"name"`
-	ImageID   string    `json:"imageId"`
-	FlavorID  string    `json:"flavorId"`
-	SubnetID  string    `json:"subnetId"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID        string `json:"id"`
+	ProjectID string `json:"projectId"`
+	Name      string `json:"name"`
+	ImageID   string `json:"imageId"`
+	// MachineTypeID is the machine type the VM was created from; empty when the user entered its size.
+	MachineTypeID string    `json:"machineTypeId,omitempty"`
+	SubnetID      string    `json:"subnetId"`
+	Status        string    `json:"status"`
+	CreatedAt     time.Time `json:"createdAt"`
+	// The VM's size, saved at creation so it stays right after its machine type is resized or deleted.
+	CPU           int   `json:"cpu"`
+	MemoryBytes   int64 `json:"memoryBytes"`
+	RootDiskBytes int64 `json:"rootDiskBytes"`
 }
 
 type CreateVirtualMachineInput struct {
-	Name      string
-	ImageID   string
-	FlavorID  string
+	Name          string
+	ImageID       string
+	MachineTypeID string
+	// Custom is the size the user entered instead of a machine type; set exactly one of the two.
+	Custom    *MachineSize
 	SubnetID  string
 	CloudInit *CloudInitConfig
+}
+
+// MachineSize is a VM size entered by the user (직접 입력) instead of picked from the machine types.
+type MachineSize struct {
+	CPU           int   `json:"cpu"`
+	MemoryBytes   int64 `json:"memoryBytes"`
+	RootDiskBytes int64 `json:"rootDiskBytes"`
+}
+
+// CustomMachineTypeSettings says whether users may enter a VM size themselves and up to which size.
+type CustomMachineTypeSettings struct {
+	Enabled          bool  `json:"enabled"`
+	MaxCPU           int   `json:"maxCpu"`
+	MaxMemoryBytes   int64 `json:"maxMemoryBytes"`
+	MaxRootDiskBytes int64 `json:"maxRootDiskBytes"`
 }
 
 type CloudInitConfig struct {
@@ -151,7 +173,6 @@ type CloudInitConfig struct {
 type VirtualMachineProvisioningPlan struct {
 	VirtualMachine VirtualMachine
 	Image          Image
-	Flavor         Flavor
 	Subnet         *Subnet
 	CloudInit      *CloudInitConfig
 }
