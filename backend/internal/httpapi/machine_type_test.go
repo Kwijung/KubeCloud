@@ -155,6 +155,7 @@ func TestCustomMachineTypeRoutes(t *testing.T) {
 	for _, body := range []string{
 		`{"name":"c2","imageId":"platform-cirros","machineTypeId":"small","custom":{"cpu":1,"memoryBytes":1073741824,"rootDiskBytes":2147483648}}`,
 		`{"name":"c3","imageId":"platform-cirros"}`,
+		`{"name":"c4","imageId":"platform-cirros","machineTypeId":" "}`,
 	} {
 		if rec := do(http.MethodPost, "/api/v1/projects/platform/vms", body); rec.Code != http.StatusBadRequest || errorCode(t, rec) != "INVALID_VM_REQUEST" {
 			t.Fatalf("%s: %d %s", body, rec.Code, rec.Body.String())

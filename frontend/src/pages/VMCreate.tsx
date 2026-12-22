@@ -30,6 +30,7 @@ export function VMCreate() {
   const [customCpu, setCustomCpu] = useState("2");
   const [customMemory, setCustomMemory] = useState("2");
   const [customDisk, setCustomDisk] = useState("");
+  const [customDiskEdited, setCustomDiskEdited] = useState(false);
   const [networkId, setNetworkId] = useState("");
   const [subnetId, setSubnetId] = useState("");
   const [username, setUsername] = useState("");
@@ -38,7 +39,10 @@ export function VMCreate() {
 
   const allImages = images.data ?? [];
   const image = allImages.find((item) => item.id === imageId && item.status === "Ready");
-  const minDisk = image?.minRootDiskBytes ?? 0;
+  // The smallest root disk that holds the image: a disk cloned from the image cache is at least the cache, a
+  // whole number of GiB (as the API checks).
+  const imageDisk = image?.minRootDiskBytes ?? 0;
+  const minDisk = image?.cacheStatus === "Ready" ? Math.ceil(imageDisk / GIB) * GIB : imageDisk;
   const fits = (machineType: MachineType) => machineType.rootDiskBytes >= minDisk;
   const machineTypeList = machineTypes.data ?? [];
   const machineType = machineTypeList.find((item) => item.id === machineTypeId);
@@ -77,10 +81,15 @@ export function VMCreate() {
     // fits only depends on minDisk.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [machineTypeList, machineType, machineTypeId, minDisk]);
-  // Start the entered disk at the smallest size that holds the image (and at least 10 GiB).
+  // Until the user types a disk size, suggest the smallest whole GiB that holds the image: 10 GiB, or the
+  // admin's limit when that is lower.
+  const maxDisk = customSettings?.maxRootDiskBytes;
   useEffect(() => {
-    setCustomDisk(bytesToGib(Math.max(Math.ceil(minDisk / GIB) * GIB, 10 * GIB)));
-  }, [minDisk]);
+    if (!customDiskEdited) {
+      const suggested = Math.max(Math.ceil(minDisk / GIB) * GIB, Math.min(10 * GIB, maxDisk ?? 10 * GIB));
+      setCustomDisk(bytesToGib(suggested));
+    }
+  }, [minDisk, maxDisk, customDiskEdited]);
 
   const create = useMutation({
     mutationFn: () =>
@@ -210,10 +219,13 @@ export function VMCreate() {
                   </Field>
                   <Field
                     label={t.adminMachineTypeDisk}
-                    hint={fill(t.createCustomRange, { min: bytesToGib(Math.max(minDisk, GIB)), max: bytesToGib(customSettings.maxRootDiskBytes) })}
+                    hint={fill(t.createCustomRange, { min: String(Math.ceil((Math.max(minDisk, GIB) / GIB) * 100) / 100), max: bytesToGib(customSettings.maxRootDiskBytes) })}
                     error={customErrors.disk}
                   >
-                    {(id) => <Input id={id} type="number" min={1} step={1} value={customDisk} onChange={(event) => setCustomDisk(event.target.value)} />}
+                    {(id) => <Input id={id} type="number" min={1} step={1} value={customDisk} onChange={(event) => {
+                          setCustomDisk(event.target.value);
+                          setCustomDiskEdited(true);
+                        }} />}
                   </Field>
                 </div>
                 <p className="muted small">{t.createCustomNote}</p>

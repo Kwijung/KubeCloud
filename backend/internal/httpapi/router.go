@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
@@ -424,6 +425,7 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must be valid JSON")
 			return
 		}
+		request.MachineTypeID = strings.TrimSpace(request.MachineTypeID)
 		if request.Name == "" || request.ImageID == "" || (request.MachineTypeID == "") == (request.Custom == nil) {
 			writeError(w, http.StatusBadRequest, "INVALID_VM_REQUEST", "name, imageId, and either machineTypeId or custom are required")
 			return

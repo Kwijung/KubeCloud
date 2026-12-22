@@ -222,14 +222,17 @@ func labels(plan domain.VirtualMachineProvisioningPlan) map[string]any {
 	}
 }
 
+// formatBytes writes a size as a Kubernetes quantity, never smaller than the size: whole GiB as Gi, anything
+// else rounded up to the next MiB. A VM must get at least the memory and disk it was created with, and a disk
+// cloned from an image cache cannot be smaller than the cache.
 func formatBytes(bytes int64) string {
-	if bytes < 1024*1024*1024 {
-		mib := bytes / 1024 / 1024
-		if mib < 1 {
-			mib = 1
-		}
-		return fmt.Sprintf("%dMi", mib)
+	const mib, gib = int64(1) << 20, int64(1) << 30
+	if bytes > 0 && bytes%gib == 0 {
+		return fmt.Sprintf("%dGi", bytes/gib)
 	}
-	gib := bytes / 1024 / 1024 / 1024
-	return fmt.Sprintf("%dGi", gib)
+	n := (bytes + mib - 1) / mib
+	if n < 1 {
+		n = 1
+	}
+	return fmt.Sprintf("%dMi", n)
 }

@@ -170,3 +170,18 @@ func TestBuildResourcesOmitsNetworksWhenNoSubnet(t *testing.T) {
 		t.Fatalf("expected no networks block when subnet is absent")
 	}
 }
+
+func TestFormatBytesNeverRoundsDown(t *testing.T) {
+	const mib, gib = int64(1) << 20, int64(1) << 30
+	for bytes, want := range map[int64]string{
+		512 * mib:   "512Mi",
+		2 * gib:     "2Gi",
+		gib + gib/2: "1536Mi", // 1.5 GiB entered as a custom size
+		10*gib + 1:  "10241Mi",
+		1:           "1Mi",
+	} {
+		if got := formatBytes(bytes); got != want {
+			t.Errorf("formatBytes(%d) = %s, want %s", bytes, got, want)
+		}
+	}
+}

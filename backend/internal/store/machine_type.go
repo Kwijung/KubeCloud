@@ -43,7 +43,7 @@ func machineTypeColumns(f *domain.MachineType) []any {
 	return []any{&f.ID, &f.Name, &f.CPU, &f.MemoryBytes, &f.RootDiskBytes, &f.Enabled}
 }
 
-// ListAllMachine types returns every machine type, disabled ones included, with how many VMs use each.
+// ListAllMachineTypes returns every machine type, disabled ones included, with how many VMs use each.
 func (p *Postgres) ListAllMachineTypes(ctx context.Context) ([]domain.MachineType, error) {
 	rows, err := p.pool.Query(ctx, `
 SELECT `+machineTypeSelectColumns+`, (SELECT count(*) FROM virtual_machines v WHERE v.machine_type_id = machine_types.id)

@@ -233,22 +233,25 @@ function CustomSizeForm({ initial, onSaved }: { initial: CustomMachineTypeSettin
   const [maxCpu, setMaxCpu] = useState(String(initial.maxCpu));
   const [maxMemory, setMaxMemory] = useState(bytesToGib(initial.maxMemoryBytes));
   const [maxDisk, setMaxDisk] = useState(bytesToGib(initial.maxRootDiskBytes));
-  const save = useMutation({
-    mutationFn: () =>
-      api.admin.updateCustomMachineType({
-        enabled,
-        maxCpu: Number(maxCpu),
-        maxMemoryBytes: gibToBytes(maxMemory),
-        maxRootDiskBytes: gibToBytes(maxDisk),
-      }),
-    onSuccess: onSaved,
-  });
-  const valid = Number.isInteger(Number(maxCpu)) && Number(maxCpu) >= 1 && Number(maxMemory) > 0 && Number(maxDisk) >= 1;
+  // A field left as shown keeps its stored bytes: the GiB text is rounded to 2 decimals.
+  const asBytes = (text: string, stored: number) => (text === bytesToGib(stored) ? stored : gibToBytes(text));
+  const next = {
+    enabled,
+    maxCpu: Number(maxCpu),
+    maxMemoryBytes: asBytes(maxMemory, initial.maxMemoryBytes),
+    maxRootDiskBytes: asBytes(maxDisk, initial.maxRootDiskBytes),
+  };
+  const save = useMutation({ mutationFn: () => api.admin.updateCustomMachineType(next), onSuccess: onSaved });
+  // The ranges the API accepts for any VM size.
+  const cpuOk = Number.isInteger(next.maxCpu) && next.maxCpu >= 1 && next.maxCpu <= 64;
+  const memoryOk = next.maxMemoryBytes >= 128 * 1024 ** 2 && next.maxMemoryBytes <= 512 * 1024 ** 3;
+  const diskOk = next.maxRootDiskBytes >= 1024 ** 3 && next.maxRootDiskBytes <= 4096 * 1024 ** 3;
+  const valid = cpuOk && memoryOk && diskOk;
   const changed =
-    enabled !== initial.enabled ||
-    Number(maxCpu) !== initial.maxCpu ||
-    gibToBytes(maxMemory) !== initial.maxMemoryBytes ||
-    gibToBytes(maxDisk) !== initial.maxRootDiskBytes;
+    next.enabled !== initial.enabled ||
+    next.maxCpu !== initial.maxCpu ||
+    next.maxMemoryBytes !== initial.maxMemoryBytes ||
+    next.maxRootDiskBytes !== initial.maxRootDiskBytes;
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -265,13 +268,13 @@ function CustomSizeForm({ initial, onSaved }: { initial: CustomMachineTypeSettin
     >
       <form className="stack" onSubmit={submit} aria-label={t.adminCustomTitle}>
         <div className="form-grid">
-          <Field label={t.adminCustomMaxCpu}>
+          <Field label={t.adminCustomMaxCpu} hint="1 ~ 64" error={cpuOk ? undefined : t.createCustomOutOfRange}>
             {(id) => <Input id={id} type="number" min={1} step={1} value={maxCpu} onChange={(event) => setMaxCpu(event.target.value)} />}
           </Field>
-          <Field label={t.adminCustomMaxMemory}>
+          <Field label={t.adminCustomMaxMemory} hint="0.125 ~ 512" error={memoryOk ? undefined : t.createCustomOutOfRange}>
             {(id) => <Input id={id} type="number" min={0.125} step={0.125} value={maxMemory} onChange={(event) => setMaxMemory(event.target.value)} />}
           </Field>
-          <Field label={t.adminCustomMaxDisk}>
+          <Field label={t.adminCustomMaxDisk} hint="1 ~ 4096" error={diskOk ? undefined : t.createCustomOutOfRange}>
             {(id) => <Input id={id} type="number" min={1} step={1} value={maxDisk} onChange={(event) => setMaxDisk(event.target.value)} />}
           </Field>
         </div>
