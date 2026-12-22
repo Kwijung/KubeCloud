@@ -89,6 +89,7 @@
   padding: 12px 10px;
   background: var(--c-surface);
   border-right: 1px solid var(--c-border);
+  overflow-y: auto;
 }
 
 .nav-section {
@@ -127,6 +128,22 @@
   color: var(--c-primary);
 }
 
+/* A menu entry for a feature that is not built yet: shown for orientation, not a link. */
+.nav-item-planned {
+  color: var(--c-text-3);
+  font-weight: 500;
+  cursor: default;
+}
+
+.nav-item-planned:hover {
+  background: none;
+  color: var(--c-text-3);
+}
+
+.nav-item-planned > span:nth-of-type(1) {
+  flex: 1;
+}
+
 .content {
   flex: 1;
   min-width: 0;
@@ -150,6 +167,10 @@
   }
 
   .nav-section {
+    display: none;
+  }
+
+  .nav-item-planned {
     display: none;
   }
 

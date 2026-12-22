@@ -1,5 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Gauge, Image as ImageIcon, LayoutDashboard, Network, Server, ShieldCheck } from "lucide-react";
+import {
+  Activity,
+  Archive,
+  Camera,
+  Gauge,
+  Globe,
+  HardDrive,
+  Image as ImageIcon,
+  KeyRound,
+  LayoutDashboard,
+  Network,
+  Rows3,
+  Server,
+  Shield,
+  ShieldCheck,
+  SlidersHorizontal,
+  Split,
+  Users,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { createContext, useContext, useEffect, useState } from "react";
@@ -152,10 +170,21 @@ export function Layout() {
                 <NavItem to={projectPath(projectId, "images")} icon={ImageIcon}>
                   {t.navImages}
                 </NavItem>
+                <PlannedItem icon={KeyRound}>{t.navKeyPairs}</PlannedItem>
                 <span className="nav-section">{t.navNetwork}</span>
                 <NavItem to={projectPath(projectId, "vpcs")} icon={Network}>
                   {t.navVPCs}
                 </NavItem>
+                <NavItem to={projectPath(projectId, "subnets")} icon={Rows3}>
+                  {t.navSubnets}
+                </NavItem>
+                <PlannedItem icon={Shield}>{t.navSecurityGroups}</PlannedItem>
+                <PlannedItem icon={Globe}>{t.navFloatingIps}</PlannedItem>
+                <PlannedItem icon={Split}>{t.navLoadBalancers}</PlannedItem>
+                <span className="nav-section">{t.navStorage}</span>
+                <PlannedItem icon={HardDrive}>{t.navVolumes}</PlannedItem>
+                <PlannedItem icon={Camera}>{t.navSnapshots}</PlannedItem>
+                <PlannedItem icon={Archive}>{t.navBackups}</PlannedItem>
               </>
             )}
             {adminMode && (
@@ -166,9 +195,13 @@ export function Layout() {
                 <NavItem to="/admin/cluster" icon={Gauge}>
                   {t.navCluster}
                 </NavItem>
+                <NavItem to="/admin/machine-types" icon={SlidersHorizontal}>
+                  {t.navMachineTypes}
+                </NavItem>
                 <NavItem to="/admin/images" icon={ImageIcon}>
                   {t.navPublicImages}
                 </NavItem>
+                <PlannedItem icon={Users}>{t.navProjectsUsers}</PlannedItem>
               </>
             )}
           </nav>
@@ -187,5 +220,17 @@ function NavItem({ to, icon: Icon, children, end }: { to: string; icon: LucideIc
       <Icon size={18} aria-hidden />
       <span>{children}</span>
     </NavLink>
+  );
+}
+
+// PlannedItem marks a menu entry for a feature that is not built yet. It is not a link.
+function PlannedItem({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  const { t } = useI18n();
+  return (
+    <span className="nav-item nav-item-planned" title={t.navPlannedHint}>
+      <Icon size={18} aria-hidden />
+      <span>{children}</span>
+      <Badge>{t.navPlanned}</Badge>
+    </span>
   );
 }
