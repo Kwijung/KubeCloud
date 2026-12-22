@@ -1,13 +1,14 @@
-import { Network, Search } from "lucide-react";
+import { Network, Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { projectPath, useProject } from "../app/Layout";
 import { useAllSubnets, useNetworks, useVMs } from "../app/queries";
 import { fill, formatDateTime } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import { Alert, Badge, Card, Empty, Input, PageHeader, Select, Spinner } from "../ui";
+import { Alert, Badge, Button, Card, Empty, Input, PageHeader, Select, Spinner } from "../ui";
+import { SubnetAddDialog } from "./subnetParts";
 
-// Subnets lists the subnets of every VPC of the project in one table. Subnets are created in the VPC detail.
+// Subnets lists the subnets of every VPC of the project in one table, and adds a subnet to a VPC the user picks.
 export function Subnets() {
   const { t, language, statusText, errorText } = useI18n();
   const { projectId, projectName } = useProject();
@@ -16,6 +17,7 @@ export function Subnets() {
   const vms = useVMs(projectId);
   const [search, setSearch] = useState("");
   const [vpc, setVpc] = useState("");
+  const [adding, setAdding] = useState(false);
 
   const networkList = networks.data ?? [];
   const all = networkList.flatMap((network) => (subnets.byNetwork.get(network.id) ?? []).map((subnet) => ({ subnet, network })));
@@ -31,6 +33,18 @@ export function Subnets() {
         crumbs={[{ label: projectName, to: projectPath(projectId) }, { label: t.navSubnets }]}
         title={t.subnetListTitle}
         subtitle={t.subnetListSubtitle}
+        actions={
+          // The dialog suggests a free range from the subnet lists, so wait for them.
+          <Button
+            variant="primary"
+            icon={Plus}
+            disabled={!networks.isSuccess || networkList.length === 0 || subnets.loading}
+            title={networks.isSuccess && networkList.length === 0 ? t.subnetNeedsVpc : undefined}
+            onClick={() => setAdding(true)}
+          >
+            {t.subnetAdd}
+          </Button>
+        }
       />
       <Card flush>
         <div className="toolbar">
@@ -63,7 +77,7 @@ export function Subnets() {
           </div>
         ) : all.length === 0 ? (
           <Empty icon={Network} title={t.subnetEmpty}>
-            <Link to={projectPath(projectId, "vpcs")}>{t.subnetListEmptyHint}</Link>
+            {networkList.length === 0 ? <Link to={projectPath(projectId, "vpcs/new")}>{t.subnetNeedsVpc}</Link> : t.subnetListEmptyHint}
           </Empty>
         ) : visible.length === 0 ? (
           <Empty title={t.noMatch} />
@@ -110,6 +124,17 @@ export function Subnets() {
           </div>
         )}
       </Card>
+
+      {adding && (
+        <SubnetAddDialog
+          projectId={projectId}
+          networks={networkList}
+          // Start on the VPC the list is filtered to.
+          initialNetworkId={vpc || networkList[0].id}
+          subnetsOf={(networkId) => subnets.byNetwork.get(networkId) ?? []}
+          onClose={() => setAdding(false)}
+        />
+      )}
     </>
   );
 }
