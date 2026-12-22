@@ -4,7 +4,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import type { VirtualMachineDetail } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { BUSY_REFRESH_MS, isVMBusy, keys, LIST_REFRESH_MS, useAllFlavors, useImages } from "../app/queries";
+import { BUSY_REFRESH_MS, isVMBusy, keys, LIST_REFRESH_MS, machineTypeMap, machineTypeName, useAllMachineTypes, useImages } from "../app/queries";
 import { fill, formatBytes, formatDateTime, formatRelative } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, DescriptionList, Empty, PageHeader, Spinner, Tabs, useConfirm } from "../ui";
@@ -22,7 +22,7 @@ export function VMDetail() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
-  const flavors = useAllFlavors();
+  const machineTypes = useAllMachineTypes();
   const images = useImages(projectId);
   const detail = useQuery({
     queryKey: keys.vm(projectId, vmId),
@@ -67,7 +67,7 @@ export function VMDetail() {
   const status = data.runtimeStatus || vm.status;
   const running = status === "Running";
   const stopped = status === "Stopped";
-  const flavor = flavors.data?.find((item) => item.id === vm.flavorId);
+  const machineTypeLabel = machineTypeName(vm, machineTypeMap(machineTypes.data), t.vmCustomSize);
   const image = images.data?.find((item) => item.id === vm.imageId);
   const setTab = (next: Tab) => navigate(projectPath(projectId, `vms/${vmId}${next === "overview" ? "" : `/${next}`}`), { replace: true });
 
@@ -164,10 +164,8 @@ export function VMDetail() {
                 { label: t.status, value: statusText(status) },
                 { label: t.detailImage, value: image?.name ?? vm.imageId },
                 {
-                  label: t.detailFlavor,
-                  value: flavor
-                    ? fill(t.detailFlavorValue, { name: flavor.name, cpu: flavor.cpu, mem: formatBytes(flavor.memoryBytes) })
-                    : vm.flavorId,
+                  label: t.detailMachineType,
+                  value: fill(t.detailMachineTypeValue, { name: machineTypeLabel, cpu: vm.cpu, mem: formatBytes(vm.memoryBytes) }),
                 },
                 { label: t.created, value: `${formatDateTime(vm.createdAt, language)} (${formatRelative(vm.createdAt, language)})` },
               ]}
@@ -192,7 +190,7 @@ export function VMDetail() {
         <Card title={t.detailTabDisk}>
           <DescriptionList
             items={[
-              { label: t.detailDiskSize, value: data.pvcCapacity || (flavor ? formatBytes(flavor.rootDiskBytes) : "") },
+              { label: t.detailDiskSize, value: data.pvcCapacity || formatBytes(vm.rootDiskBytes) },
               { label: t.detailImage, value: image ? `${image.name} (${image.sourceUrl})` : vm.imageId },
               { label: t.detailDiskImport, value: [data.dataVolumePhase, data.dataVolumeStatus].filter(Boolean).join(" · ") },
               { label: t.detailDiskVolume, value: [`${vm.id}-rootdisk`, data.pvcPhase].filter(Boolean).join(" · ") },

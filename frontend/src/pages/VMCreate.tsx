@@ -4,12 +4,12 @@ import type { FormEvent, ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
-import type { Flavor, Image } from "../api";
+import type { Image, MachineSize, MachineType } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useFlavors, useImages, useNetworks, useAllSubnets } from "../app/queries";
-import { fill, formatBytes } from "../format";
+import { keys, useAllSubnets, useCustomMachineType, useImages, useMachineTypes, useNetworks } from "../app/queries";
+import { bytesToGib, fill, formatBytes, gibToBytes } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import { Alert, Badge, Button, Card, DescriptionList, Field, Input, PageHeader, Select, Textarea } from "../ui";
+import { Alert, Badge, Button, Card, DescriptionList, Field, Input, PageHeader, Select, Tabs, Textarea } from "../ui";
 
 export function VMCreate() {
   const { t, statusText, errorText } = useI18n();
@@ -17,13 +17,19 @@ export function VMCreate() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const images = useImages(projectId);
-  const flavors = useFlavors();
+  const machineTypes = useMachineTypes();
+  const customSettings = useCustomMachineType().data;
   const networks = useNetworks(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
 
   const [name, setName] = useState("");
   const [imageId, setImageId] = useState("");
-  const [flavorId, setFlavorId] = useState("");
+  const [machineTypeId, setMachineTypeId] = useState("");
+  // "custom" enters the size instead of picking a machine type, when an admin allows it.
+  const [sizeMode, setSizeMode] = useState<"list" | "custom">("list");
+  const [customCpu, setCustomCpu] = useState("2");
+  const [customMemory, setCustomMemory] = useState("2");
+  const [customDisk, setCustomDisk] = useState("");
   const [networkId, setNetworkId] = useState("");
   const [subnetId, setSubnetId] = useState("");
   const [username, setUsername] = useState("");
@@ -33,14 +39,26 @@ export function VMCreate() {
   const allImages = images.data ?? [];
   const image = allImages.find((item) => item.id === imageId && item.status === "Ready");
   const minDisk = image?.minRootDiskBytes ?? 0;
-  const fits = (flavor: Flavor) => flavor.rootDiskBytes >= minDisk;
-  const flavorList = flavors.data ?? [];
-  const flavor = flavorList.find((item) => item.id === flavorId);
+  const fits = (machineType: MachineType) => machineType.rootDiskBytes >= minDisk;
+  const machineTypeList = machineTypes.data ?? [];
+  const machineType = machineTypeList.find((item) => item.id === machineTypeId);
+  const customAllowed = customSettings?.enabled === true;
+  const useCustom = customAllowed && sizeMode === "custom";
+  const customErrors = customSettings ? checkCustomSize(customCpu, customMemory, customDisk, minDisk, customSettings, t) : {};
+  const customSize: MachineSize = { cpu: Number(customCpu), memoryBytes: gibToBytes(customMemory), rootDiskBytes: gibToBytes(customDisk) };
+  // The size the VM gets: the picked machine type, or the entered size when it is valid.
+  const size: MachineSize | undefined = useCustom
+    ? Object.keys(customErrors).length === 0 && customDisk !== ""
+      ? customSize
+      : undefined
+    : machineType && fits(machineType)
+      ? machineType
+      : undefined;
   const network = networks.data?.find((item) => item.id === networkId);
   const vpcSubnets = networkId ? subnets.byNetwork.get(networkId) ?? [] : [];
   const subnet = vpcSubnets.find((item) => item.id === subnetId);
 
-  // Pick the first ready image, then keep the flavor one whose disk holds the image.
+  // Pick the first ready image, then keep the machine type one whose disk holds the image.
   useEffect(() => {
     if (!image) {
       const firstReady = allImages.find((item) => item.status === "Ready");
@@ -50,22 +68,26 @@ export function VMCreate() {
     }
   }, [allImages, image, imageId]);
   useEffect(() => {
-    if (flavorList.length > 0 && (!flavor || !fits(flavor))) {
-      const next = flavorList.find(fits);
-      if (next && next.id !== flavorId) {
-        setFlavorId(next.id);
+    if (machineTypeList.length > 0 && (!machineType || !fits(machineType))) {
+      const next = machineTypeList.find(fits);
+      if (next && next.id !== machineTypeId) {
+        setMachineTypeId(next.id);
       }
     }
     // fits only depends on minDisk.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flavorList, flavor, flavorId, minDisk]);
+  }, [machineTypeList, machineType, machineTypeId, minDisk]);
+  // Start the entered disk at the smallest size that holds the image (and at least 10 GiB).
+  useEffect(() => {
+    setCustomDisk(bytesToGib(Math.max(Math.ceil(minDisk / GIB) * GIB, 10 * GIB)));
+  }, [minDisk]);
 
   const create = useMutation({
     mutationFn: () =>
       api.createVM(projectId, {
         name: name.trim(),
         imageId,
-        flavorId,
+        ...(useCustom ? { custom: customSize } : { machineTypeId }),
         subnetId: subnetId || undefined,
         cloudInit: {
           username: username.trim() || undefined,
@@ -80,7 +102,7 @@ export function VMCreate() {
   });
 
   const subnetMissing = networkId !== "" && !subnet;
-  const canCreate = name.trim() !== "" && Boolean(image) && Boolean(flavor && fits(flavor)) && !subnetMissing;
+  const canCreate = name.trim() !== "" && Boolean(image) && Boolean(size) && !subnetMissing;
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -147,7 +169,7 @@ export function VMCreate() {
                           <span className="choice-sub">
                             {item.osType} ·{" "}
                             {item.minRootDiskBytes
-                              ? fill(t.createMinFlavor, { size: formatBytes(item.minRootDiskBytes) })
+                              ? fill(t.createMinMachineType, { size: formatBytes(item.minRootDiskBytes) })
                               : t.createSizeUnknown}
                           </span>
                         </label>
@@ -159,12 +181,49 @@ export function VMCreate() {
             {allImages.some((item) => item.status === "Importing") && <p className="muted small">{t.createImageImporting}</p>}
           </Card>
 
-          <Card title={<Step n={3}>{t.createStepFlavor}</Step>} flush>
-            <div className="table-wrap" role="radiogroup" aria-label={t.createStepFlavor}>
-              <table className="table flavor-table">
+          <Card title={<Step n={3}>{t.createStepMachineType}</Step>} flush>
+            {customAllowed && (
+              <div className="card-tabs">
+                <Tabs
+                  label={t.createStepMachineType}
+                  tabs={[
+                    { value: "list", label: t.createSizeList },
+                    { value: "custom", label: t.vmCustomSize },
+                  ]}
+                  value={sizeMode}
+                  onChange={setSizeMode}
+                />
+              </div>
+            )}
+            {useCustom && customSettings ? (
+              <div className="stack" style={{ padding: 16 }}>
+                <div className="form-grid">
+                  <Field label={t.adminMachineTypeCpu} hint={fill(t.createCustomRange, { min: "1", max: String(customSettings.maxCpu) })} error={customErrors.cpu}>
+                    {(id) => <Input id={id} type="number" min={1} max={customSettings.maxCpu} step={1} value={customCpu} onChange={(event) => setCustomCpu(event.target.value)} />}
+                  </Field>
+                  <Field
+                    label={t.adminMachineTypeMemory}
+                    hint={fill(t.createCustomRange, { min: "0.125", max: bytesToGib(customSettings.maxMemoryBytes) })}
+                    error={customErrors.memory}
+                  >
+                    {(id) => <Input id={id} type="number" min={0.125} step={0.125} value={customMemory} onChange={(event) => setCustomMemory(event.target.value)} />}
+                  </Field>
+                  <Field
+                    label={t.adminMachineTypeDisk}
+                    hint={fill(t.createCustomRange, { min: bytesToGib(Math.max(minDisk, GIB)), max: bytesToGib(customSettings.maxRootDiskBytes) })}
+                    error={customErrors.disk}
+                  >
+                    {(id) => <Input id={id} type="number" min={1} step={1} value={customDisk} onChange={(event) => setCustomDisk(event.target.value)} />}
+                  </Field>
+                </div>
+                <p className="muted small">{t.createCustomNote}</p>
+              </div>
+            ) : (
+            <div className="table-wrap" role="radiogroup" aria-label={t.createStepMachineType}>
+              <table className="table machine-type-table">
                 <thead>
                   <tr>
-                    <th>{t.vmFlavor}</th>
+                    <th>{t.vmMachineType}</th>
                     <th>{t.vcpu}</th>
                     <th>{t.memory}</th>
                     <th>{t.createRootDisk}</th>
@@ -172,19 +231,19 @@ export function VMCreate() {
                   </tr>
                 </thead>
                 <tbody>
-                  {flavorList.map((item) => {
+                  {machineTypeList.map((item) => {
                     const ok = fits(item);
                     return (
-                      <tr key={item.id} className={item.id === flavorId ? "is-selected" : ok ? "" : "is-disabled"}>
+                      <tr key={item.id} className={item.id === machineTypeId ? "is-selected" : ok ? "" : "is-disabled"}>
                         <td>
                           <label>
                             <input
                               type="radio"
-                              name="flavor"
+                              name="machine-type"
                               value={item.id}
-                              checked={item.id === flavorId}
+                              checked={item.id === machineTypeId}
                               disabled={!ok}
-                              onChange={() => setFlavorId(item.id)}
+                              onChange={() => setMachineTypeId(item.id)}
                             />
                             <strong>{item.name}</strong>
                           </label>
@@ -201,6 +260,7 @@ export function VMCreate() {
                 </tbody>
               </table>
             </div>
+            )}
           </Card>
 
           <Card title={<Step n={4}>{t.createStepNetwork}</Step>}>
@@ -301,17 +361,19 @@ export function VMCreate() {
                   { label: t.name, value: name.trim() || t.createNotChosen },
                   { label: t.vmImage, value: image?.name ?? t.createNotChosen },
                   {
-                    label: t.vmFlavor,
-                    value: flavor ? `${flavor.name} · ${flavor.cpu} vCPU · ${formatBytes(flavor.memoryBytes)}` : t.createNotChosen,
+                    label: t.vmMachineType,
+                    value: size
+                      ? `${useCustom ? t.vmCustomSize : machineType?.name} · ${size.cpu} vCPU · ${formatBytes(size.memoryBytes)}`
+                      : t.createNotChosen,
                   },
-                  { label: t.createRootDisk, value: flavor ? formatBytes(flavor.rootDiskBytes) : "" },
+                  { label: t.createRootDisk, value: size ? formatBytes(size.rootDiskBytes) : "" },
                   {
                     label: t.vmNetwork,
                     value: network ? `${network.name} / ${subnet?.name ?? "?"}` : t.vmDefaultNetwork,
                   },
                 ]}
               />
-              {flavor && (
+              {size && (
                 <div className="cell-main">
                   <span className="row">
                     <span className="small">{t.createUsage}</span>
@@ -319,9 +381,9 @@ export function VMCreate() {
                   </span>
                   <span className="cell-sub">
                     {fill(t.createUsageValue, {
-                      cpu: flavor.cpu,
-                      mem: formatBytes(flavor.memoryBytes),
-                      disk: formatBytes(flavor.rootDiskBytes),
+                      cpu: size.cpu,
+                      mem: formatBytes(size.memoryBytes),
+                      disk: formatBytes(size.rootDiskBytes),
                     })}
                   </span>
                 </div>
@@ -349,4 +411,35 @@ function Step({ n, children }: { n: number; children: ReactNode }) {
       {children}
     </span>
   );
+}
+
+const GIB = 1024 ** 3;
+
+// checkCustomSize returns an error message per field of an entered VM size, or none when it can be created:
+// the same limits the API applies (at least 1 vCPU, 128 MiB and 1 GiB, at most the admin's limits) plus a
+// disk that holds the image.
+function checkCustomSize(
+  cpu: string,
+  memory: string,
+  disk: string,
+  minDisk: number,
+  settings: { maxCpu: number; maxMemoryBytes: number; maxRootDiskBytes: number },
+  t: { createCustomOutOfRange: string; createCustomDiskSmall: string },
+) {
+  const errors: { cpu?: string; memory?: string; disk?: string } = {};
+  const cpuValue = Number(cpu);
+  if (!Number.isInteger(cpuValue) || cpuValue < 1 || cpuValue > settings.maxCpu) {
+    errors.cpu = t.createCustomOutOfRange;
+  }
+  const memoryBytes = gibToBytes(memory);
+  if (!(memoryBytes >= 128 * 1024 ** 2) || memoryBytes > settings.maxMemoryBytes) {
+    errors.memory = t.createCustomOutOfRange;
+  }
+  const diskBytes = gibToBytes(disk);
+  if (!(diskBytes >= GIB) || diskBytes > settings.maxRootDiskBytes) {
+    errors.disk = t.createCustomOutOfRange;
+  } else if (diskBytes < minDisk) {
+    errors.disk = t.createCustomDiskSmall;
+  }
+  return errors;
 }

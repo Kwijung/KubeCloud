@@ -3,8 +3,8 @@ import { Pencil, Plus, Trash2 } from "lucide-react";
 import type { FormEvent } from "react";
 import { useState } from "react";
 import { api } from "../../api";
-import type { Flavor } from "../../api";
-import { keys } from "../../app/queries";
+import type { CustomMachineTypeSettings, MachineType } from "../../api";
+import { keys, useCustomMachineType } from "../../app/queries";
 import { bytesToGib, fill, formatBytes, gibToBytes } from "../../format";
 import { useI18n } from "../../i18n";
 import { Alert, Button, Card, Empty, Field, IconButton, Input, Modal, PageHeader, Spinner, Switch, useConfirm } from "../../ui";
@@ -14,33 +14,33 @@ export function MachineTypes() {
   const { t, errorText } = useI18n();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
-  const flavors = useQuery({ queryKey: keys.adminFlavors, queryFn: api.admin.flavors });
-  const [editing, setEditing] = useState<Flavor | "new" | null>(null);
+  const machineTypes = useQuery({ queryKey: keys.adminMachineTypes, queryFn: api.admin.machineTypes });
+  const [editing, setEditing] = useState<MachineType | "new" | null>(null);
 
-  const invalidateFlavors = () =>
+  const invalidateMachineTypes = () =>
     Promise.all([
-      queryClient.invalidateQueries({ queryKey: keys.adminFlavors }),
-      queryClient.invalidateQueries({ queryKey: keys.flavors }),
+      queryClient.invalidateQueries({ queryKey: keys.adminMachineTypes }),
+      queryClient.invalidateQueries({ queryKey: keys.machineTypes }),
     ]);
   const toggle = useMutation({
-    mutationFn: (flavor: Flavor) => api.admin.updateFlavor(flavor.id, { enabled: !flavor.enabled }),
-    onSettled: invalidateFlavors,
+    mutationFn: (machineType: MachineType) => api.admin.updateMachineType(machineType.id, { enabled: !machineType.enabled }),
+    onSettled: invalidateMachineTypes,
   });
   const remove = useMutation({
-    mutationFn: (flavor: Flavor) => api.admin.deleteFlavor(flavor.id),
-    onSettled: invalidateFlavors,
+    mutationFn: (machineType: MachineType) => api.admin.deleteMachineType(machineType.id),
+    onSettled: invalidateMachineTypes,
   });
 
-  async function removeFlavor(flavor: Flavor) {
+  async function removeMachineType(machineType: MachineType) {
     const ok = await confirm({
-      title: fill(t.adminFlavorDelete, { name: flavor.name }),
-      message: fill(t.adminFlavorDeleteConfirm, { name: flavor.name }),
+      title: fill(t.adminMachineTypeDelete, { name: machineType.name }),
+      message: fill(t.adminMachineTypeDeleteConfirm, { name: machineType.name }),
       confirmLabel: t.delete,
       cancelLabel: t.cancel,
       danger: true,
     });
     if (ok) {
-      remove.mutate(flavor);
+      remove.mutate(machineType);
     }
   }
 
@@ -49,11 +49,11 @@ export function MachineTypes() {
   return (
     <>
       <PageHeader
-        title={t.adminFlavors}
-        subtitle={t.adminFlavorsDesc}
+        title={t.adminMachineTypes}
+        subtitle={t.adminMachineTypesDesc}
         actions={
           <Button icon={Plus} variant="primary" onClick={() => setEditing("new")}>
-            {t.adminFlavorAdd}
+            {t.adminMachineTypeAdd}
           </Button>
         }
       />
@@ -64,57 +64,57 @@ export function MachineTypes() {
             <Alert tone="error">{errorText(actionError)}</Alert>
           </div>
         )}
-        {flavors.isLoading ? (
+        {machineTypes.isLoading ? (
           <Empty title={<Spinner label={t.loading} />} />
-        ) : (flavors.data ?? []).length === 0 ? (
-          <Empty title={t.adminFlavorEmpty} />
+        ) : (machineTypes.data ?? []).length === 0 ? (
+          <Empty title={t.adminMachineTypeEmpty} />
         ) : (
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th>{t.adminFlavorName}</th>
+                  <th>{t.adminMachineTypeName}</th>
                   <th>{t.vcpu}</th>
                   <th>{t.memory}</th>
                   <th>{t.createRootDisk}</th>
-                  <th>{t.adminFlavorInUse}</th>
-                  <th>{t.adminFlavorToggle}</th>
+                  <th>{t.adminMachineTypeInUse}</th>
+                  <th>{t.adminMachineTypeToggle}</th>
                   <th className="col-actions">
                     <span className="muted">{t.actions}</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {(flavors.data ?? []).map((flavor) => {
+                {(machineTypes.data ?? []).map((machineType) => {
                   // Show the new visibility while the change is saved and the list reloads.
-                  const enabled = toggle.isPending && toggle.variables?.id === flavor.id ? !flavor.enabled : flavor.enabled;
+                  const enabled = toggle.isPending && toggle.variables?.id === machineType.id ? !machineType.enabled : machineType.enabled;
                   return (
-                  <tr key={flavor.id}>
+                  <tr key={machineType.id}>
                     <td>
                       <div className="cell-main">
-                        <span>{flavor.name}</span>
-                        <span className="cell-sub mono">{flavor.id}</span>
+                        <span>{machineType.name}</span>
+                        <span className="cell-sub mono">{machineType.id}</span>
                       </div>
                     </td>
-                    <td>{flavor.cpu}</td>
-                    <td>{formatBytes(flavor.memoryBytes)}</td>
-                    <td>{formatBytes(flavor.rootDiskBytes)}</td>
-                    <td>{flavor.vmCount ?? 0}</td>
+                    <td>{machineType.cpu}</td>
+                    <td>{formatBytes(machineType.memoryBytes)}</td>
+                    <td>{formatBytes(machineType.rootDiskBytes)}</td>
+                    <td>{machineType.vmCount ?? 0}</td>
                     <td>
                       <Switch
                         checked={enabled}
-                        onChange={() => !toggle.isPending && toggle.mutate(flavor)}
-                        label={enabled ? t.adminFlavorEnabled : t.adminFlavorDisabled}
+                        onChange={() => !toggle.isPending && toggle.mutate(machineType)}
+                        label={enabled ? t.adminMachineTypeEnabled : t.adminMachineTypeDisabled}
                       />
                     </td>
                     <td className="col-actions">
-                      <IconButton icon={Pencil} label={fill(t.adminFlavorEdit, { name: flavor.name })} onClick={() => setEditing(flavor)} />
+                      <IconButton icon={Pencil} label={fill(t.adminMachineTypeEdit, { name: machineType.name })} onClick={() => setEditing(machineType)} />
                       <IconButton
                         variant="danger"
                         icon={Trash2}
-                        label={fill(t.adminFlavorDelete, { name: flavor.name })}
-                        disabled={(flavor.vmCount ?? 0) > 0 || (remove.isPending && remove.variables?.id === flavor.id)}
-                        onClick={() => removeFlavor(flavor)}
+                        label={fill(t.adminMachineTypeDelete, { name: machineType.name })}
+                        disabled={(machineType.vmCount ?? 0) > 0 || (remove.isPending && remove.variables?.id === machineType.id)}
+                        onClick={() => removeMachineType(machineType)}
                       />
                     </td>
                   </tr>
@@ -126,13 +126,15 @@ export function MachineTypes() {
         )}
       </Card>
 
+      <CustomSizeCard />
+
       {editing && (
-        <FlavorDialog
-          flavor={editing === "new" ? undefined : editing}
+        <MachineTypeDialog
+          machineType={editing === "new" ? undefined : editing}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
-            void invalidateFlavors();
+            void invalidateMachineTypes();
           }}
         />
       )}
@@ -140,21 +142,21 @@ export function MachineTypes() {
   );
 }
 
-function FlavorDialog({ flavor, onClose, onSaved }: { flavor?: Flavor; onClose: () => void; onSaved: () => void }) {
+function MachineTypeDialog({ machineType, onClose, onSaved }: { machineType?: MachineType; onClose: () => void; onSaved: () => void }) {
   const { t, errorText } = useI18n();
-  const [name, setName] = useState(flavor?.name ?? "");
-  const [cpu, setCpu] = useState(String(flavor?.cpu ?? 1));
-  const [memory, setMemory] = useState(flavor ? bytesToGib(flavor.memoryBytes) : "1");
-  const [disk, setDisk] = useState(flavor ? bytesToGib(flavor.rootDiskBytes) : "10");
-  // A flavor in use keeps its size: running VMs were sized by it.
-  const locked = (flavor?.vmCount ?? 0) > 0;
+  const [name, setName] = useState(machineType?.name ?? "");
+  const [cpu, setCpu] = useState(String(machineType?.cpu ?? 1));
+  const [memory, setMemory] = useState(machineType ? bytesToGib(machineType.memoryBytes) : "1");
+  const [disk, setDisk] = useState(machineType ? bytesToGib(machineType.rootDiskBytes) : "10");
+  // A machine type in use keeps its size: running VMs were sized by it.
+  const locked = (machineType?.vmCount ?? 0) > 0;
   const save = useMutation({
     mutationFn: () => {
       const input = { name: name.trim(), cpu: Number(cpu), memoryBytes: gibToBytes(memory), rootDiskBytes: gibToBytes(disk) };
-      if (!flavor) {
-        return api.admin.createFlavor(input);
+      if (!machineType) {
+        return api.admin.createMachineType(input);
       }
-      return api.admin.updateFlavor(flavor.id, locked ? { name: input.name } : input);
+      return api.admin.updateMachineType(machineType.id, locked ? { name: input.name } : input);
     },
     onSuccess: onSaved,
   });
@@ -169,37 +171,118 @@ function FlavorDialog({ flavor, onClose, onSaved }: { flavor?: Flavor; onClose: 
 
   return (
     <Modal
-      title={flavor ? fill(t.adminFlavorEdit, { name: flavor.name }) : t.adminFlavorAdd}
+      title={machineType ? fill(t.adminMachineTypeEdit, { name: machineType.name }) : t.adminMachineTypeAdd}
       onClose={onClose}
       footer={
         <>
           <Button onClick={onClose}>{t.cancel}</Button>
-          <Button type="submit" form="flavor-form" variant="primary" disabled={!valid} loading={save.isPending}>
+          <Button type="submit" form="machine-type-form" variant="primary" disabled={!valid} loading={save.isPending}>
             {t.save}
           </Button>
         </>
       }
     >
-      <form id="flavor-form" className="stack" onSubmit={submit}>
-        {locked && <Alert tone="info">{t.adminFlavorInUseNote}</Alert>}
-        <Field label={t.adminFlavorName}>
+      <form id="machine-type-form" className="stack" onSubmit={submit}>
+        {locked && <Alert tone="info">{t.adminMachineTypeInUseNote}</Alert>}
+        <Field label={t.adminMachineTypeName}>
           {(id) => <Input id={id} value={name} placeholder="medium" onChange={(event) => setName(event.target.value)} />}
         </Field>
         <div className="form-grid">
-          <Field label={t.adminFlavorCpu}>
+          <Field label={t.adminMachineTypeCpu}>
             {(id) => <Input id={id} type="number" min={1} step={1} value={cpu} disabled={locked} onChange={(event) => setCpu(event.target.value)} />}
           </Field>
-          <Field label={t.adminFlavorMemory}>
+          <Field label={t.adminMachineTypeMemory}>
             {(id) => (
               <Input id={id} type="number" min={0.25} step={0.25} value={memory} disabled={locked} onChange={(event) => setMemory(event.target.value)} />
             )}
           </Field>
-          <Field label={t.adminFlavorDisk}>
+          <Field label={t.adminMachineTypeDisk}>
             {(id) => <Input id={id} type="number" min={1} step={1} value={disk} disabled={locked} onChange={(event) => setDisk(event.target.value)} />}
           </Field>
         </div>
         {save.isError && <Alert tone="error">{errorText(save.error)}</Alert>}
       </form>
     </Modal>
+  );
+}
+
+// CustomSizeCard sets whether users may enter a VM size instead of picking a machine type, and the limits.
+function CustomSizeCard() {
+  const { t, errorText } = useI18n();
+  const queryClient = useQueryClient();
+  const settings = useCustomMachineType();
+  if (!settings.data) {
+    return (
+      <Card title={t.adminCustomTitle} description={t.adminCustomDesc}>
+        {settings.isError ? <Alert tone="error">{errorText(settings.error)}</Alert> : <Spinner label={t.loading} />}
+      </Card>
+    );
+  }
+  return (
+    <CustomSizeForm
+      key={JSON.stringify(settings.data)}
+      initial={settings.data}
+      onSaved={() => queryClient.invalidateQueries({ queryKey: keys.customMachineType })}
+    />
+  );
+}
+
+function CustomSizeForm({ initial, onSaved }: { initial: CustomMachineTypeSettings; onSaved: () => void }) {
+  const { t, errorText } = useI18n();
+  const [enabled, setEnabled] = useState(initial.enabled);
+  const [maxCpu, setMaxCpu] = useState(String(initial.maxCpu));
+  const [maxMemory, setMaxMemory] = useState(bytesToGib(initial.maxMemoryBytes));
+  const [maxDisk, setMaxDisk] = useState(bytesToGib(initial.maxRootDiskBytes));
+  const save = useMutation({
+    mutationFn: () =>
+      api.admin.updateCustomMachineType({
+        enabled,
+        maxCpu: Number(maxCpu),
+        maxMemoryBytes: gibToBytes(maxMemory),
+        maxRootDiskBytes: gibToBytes(maxDisk),
+      }),
+    onSuccess: onSaved,
+  });
+  const valid = Number.isInteger(Number(maxCpu)) && Number(maxCpu) >= 1 && Number(maxMemory) > 0 && Number(maxDisk) >= 1;
+  const changed =
+    enabled !== initial.enabled ||
+    Number(maxCpu) !== initial.maxCpu ||
+    gibToBytes(maxMemory) !== initial.maxMemoryBytes ||
+    gibToBytes(maxDisk) !== initial.maxRootDiskBytes;
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (valid && changed && !save.isPending) {
+      save.mutate();
+    }
+  }
+
+  return (
+    <Card
+      title={t.adminCustomTitle}
+      description={t.adminCustomDesc}
+      actions={<Switch checked={enabled} onChange={setEnabled} label={t.adminCustomAllow} />}
+    >
+      <form className="stack" onSubmit={submit} aria-label={t.adminCustomTitle}>
+        <div className="form-grid">
+          <Field label={t.adminCustomMaxCpu}>
+            {(id) => <Input id={id} type="number" min={1} step={1} value={maxCpu} onChange={(event) => setMaxCpu(event.target.value)} />}
+          </Field>
+          <Field label={t.adminCustomMaxMemory}>
+            {(id) => <Input id={id} type="number" min={0.125} step={0.125} value={maxMemory} onChange={(event) => setMaxMemory(event.target.value)} />}
+          </Field>
+          <Field label={t.adminCustomMaxDisk}>
+            {(id) => <Input id={id} type="number" min={1} step={1} value={maxDisk} onChange={(event) => setMaxDisk(event.target.value)} />}
+          </Field>
+        </div>
+        {enabled && <Alert tone="warning">{t.adminCustomWarning}</Alert>}
+        {save.isError && <Alert tone="error">{errorText(save.error)}</Alert>}
+        <div className="form-actions">
+          <Button type="submit" variant="primary" disabled={!valid || !changed} loading={save.isPending}>
+            {t.save}
+          </Button>
+        </div>
+      </form>
+    </Card>
   );
 }

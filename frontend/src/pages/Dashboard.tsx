@@ -1,7 +1,7 @@
 import { AlertCircle, Image as ImageIcon, Loader, Network, Plus } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { projectPath, useProject } from "../app/Layout";
-import { flavorMap, isVMBusy, useAllFlavors, useImages, useNetworks, useAllSubnets, useVMs } from "../app/queries";
+import { machineTypeMap, machineTypeName, isVMBusy, useAllMachineTypes, useImages, useNetworks, useAllSubnets, useVMs } from "../app/queries";
 import { fill, formatBytes, formatRelative } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Badge, Button, Card, Empty, PageHeader } from "../ui";
@@ -14,16 +14,15 @@ export function Dashboard() {
   const images = useImages(projectId);
   const networks = useNetworks(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
-  const flavors = flavorMap(useAllFlavors().data);
+  const machineTypes = machineTypeMap(useAllMachineTypes().data);
 
   const list = vms.data ?? [];
   const running = list.filter((vm) => vm.status === "Running");
   const stopped = list.filter((vm) => vm.status === "Stopped");
   const attention = list.filter((vm) => vm.status === "Failed" || vm.status === "Missing" || isVMBusy(vm.status));
-  const runningFlavors = running.map((vm) => flavors.get(vm.flavorId)).filter((flavor) => flavor !== undefined);
-  const cpu = runningFlavors.reduce((sum, flavor) => sum + flavor.cpu, 0);
-  const memory = runningFlavors.reduce((sum, flavor) => sum + flavor.memoryBytes, 0);
-  const disk = list.reduce((sum, vm) => sum + (flavors.get(vm.flavorId)?.rootDiskBytes ?? 0), 0);
+  const cpu = running.reduce((sum, vm) => sum + vm.cpu, 0);
+  const memory = running.reduce((sum, vm) => sum + vm.memoryBytes, 0);
+  const disk = list.reduce((sum, vm) => sum + vm.rootDiskBytes, 0);
   const subnetCount = [...subnets.byNetwork.values()].reduce((sum, items) => sum + items.length, 0);
   const projectImages = (images.data ?? []).filter((image) => image.scope === "project");
   const imageNames = new Map((images.data ?? []).map((image) => [image.id, image.name]));
@@ -127,7 +126,7 @@ export function Dashboard() {
                         </Badge>
                       </span>
                       <span className="cell-sub">
-                        {imageNames.get(vm.imageId) ?? vm.imageId} · {flavors.get(vm.flavorId)?.name ?? vm.flavorId} · {formatRelative(vm.createdAt, language)}
+                        {imageNames.get(vm.imageId) ?? vm.imageId} · {machineTypeName(vm, machineTypes, t.vmCustomSize)} · {formatRelative(vm.createdAt, language)}
                       </span>
                     </div>
                   </li>
