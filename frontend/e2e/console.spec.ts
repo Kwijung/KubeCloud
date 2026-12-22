@@ -33,6 +33,11 @@ test("navigation and admin mode", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "공용 이미지" })).toBeVisible();
   await nav.getByRole("link", { name: "VPC" }).click();
   await expect(page.getByRole("heading", { name: "VPC", exact: true })).toBeVisible();
+  await nav.getByRole("link", { name: "서브넷" }).click();
+  await expect(page.getByRole("heading", { name: "서브넷", exact: true })).toBeVisible();
+  // Features not built yet are listed as planned, not as links.
+  await expect(nav.getByText("보안 그룹")).toBeVisible();
+  await expect(nav.getByRole("link", { name: "보안 그룹" })).toHaveCount(0);
 
   // Admin pages appear only in admin mode.
   await expect(nav.getByRole("link", { name: "클러스터" })).toHaveCount(0);
@@ -40,6 +45,8 @@ test("navigation and admin mode", async ({ page }) => {
   await nav.getByRole("link", { name: "클러스터" }).click();
   await expect(page.getByRole("heading", { name: "구성 요소 점검" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "kube-ovn-vpc" })).toBeVisible();
+  await nav.getByRole("link", { name: "머신 타입" }).click();
+  await expect(page.getByRole("button", { name: "머신 타입 추가" })).toBeVisible();
   await nav.getByRole("link", { name: "공용 이미지" }).click();
   await expect(page.getByRole("heading", { name: "공용 이미지 등록" })).toBeVisible();
   // Leaving admin mode on an admin page goes back to the project.
@@ -51,11 +58,11 @@ test("navigation and admin mode", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 });
 
-test("flavor management", async ({ page, request }) => {
+test("machine type management", async ({ page, request }) => {
   const name = `ui-${suffix}`;
   test.info().annotations.push({ type: "flavor", description: name });
-  await page.goto("/admin/cluster");
-  await page.getByRole("button", { name: "사양 추가" }).click();
+  await page.goto("/admin/machine-types");
+  await page.getByRole("button", { name: "머신 타입 추가" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("이름").fill(name);
   await dialog.getByLabel("vCPU").fill("1");
@@ -69,10 +76,10 @@ test("flavor management", async ({ page, request }) => {
     await expect(row).toContainText("3 GiB");
 
     // A duplicate name is refused with an explanation.
-    await page.getByRole("button", { name: "사양 추가" }).click();
+    await page.getByRole("button", { name: "머신 타입 추가" }).click();
     await dialog.getByLabel("이름").fill(name);
     await dialog.getByRole("button", { name: "저장" }).click();
-    await expect(dialog.getByText("같은 이름의 사양이 이미 있습니다")).toBeVisible();
+    await expect(dialog.getByText("같은 이름의 머신 타입이 이미 있습니다")).toBeVisible();
     await dialog.getByRole("button", { name: "취소" }).click();
 
     // Rename, then hide it from projects.
@@ -123,6 +130,14 @@ test("VPC and subnet lifecycle", async ({ page, request }) => {
     await expect(row).toContainText(`172.${octet}.1.1`);
     await expect(row).toContainText("아웃바운드 허용 (NAT)");
 
+    // The subnet list shows subnets of every VPC.
+    await page.goto(`/projects/${project}/subnets`);
+    const listed = page.getByRole("row", { name: new RegExp(`pub.*${name}`) });
+    await expect(listed).toContainText(`172.${octet}.1.0/24`);
+    await expect(listed).toContainText("퍼블릭");
+    await listed.getByRole("link", { name, exact: true }).click();
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+
     // A VPC with subnets cannot be deleted.
     await page.getByRole("button", { name: "VPC 삭제" }).click();
     await confirmDialog(page, "삭제");
@@ -147,7 +162,7 @@ test("VM lifecycle with console and boot log", async ({ page, browser, request }
   await page.goto(`/projects/${project}/vms/new`);
   await page.getByLabel("가상 머신 이름").fill(name);
   await page.getByRole("radiogroup", { name: /공용 이미지/ }).getByText("CirrOS", { exact: false }).first().click();
-  await page.getByRole("radiogroup", { name: "사양" }).getByRole("radio", { name: "Small" }).check();
+  await page.getByRole("radiogroup", { name: "머신 타입" }).getByRole("radio", { name: "Small" }).check();
   await page.getByLabel("사용자 이름").fill("cirros");
   await page.getByLabel("비밀번호").fill("gocubsgo");
   await page.getByRole("button", { name: "가상 머신 만들기" }).click();

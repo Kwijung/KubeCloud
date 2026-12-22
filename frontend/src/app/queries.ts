@@ -84,7 +84,8 @@ export function useAllSubnets(projectId: string, networks: Network[] | undefined
     byNetwork.set(network.id, subnets);
     subnets.forEach((subnet) => byId.set(subnet.id, subnet));
   });
-  return { byNetwork, byId, loading: results.some((result) => result.isLoading) };
+  // error is the first failed subnet request; its VPC then shows no subnets, so callers that list subnets say so.
+  return { byNetwork, byId, loading: results.some((result) => result.isLoading), error: results.find((result) => result.isError)?.error };
 }
 
 export function flavorMap(flavors: Flavor[] | undefined) {

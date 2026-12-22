@@ -3,9 +3,11 @@ import { lastProjectId, Layout, projectPath } from "./app/Layout";
 import { useProjects } from "./app/queries";
 import { useI18n } from "./i18n";
 import { Cluster } from "./pages/admin/Cluster";
+import { MachineTypes } from "./pages/admin/MachineTypes";
 import { PublicImages } from "./pages/admin/PublicImages";
 import { Dashboard } from "./pages/Dashboard";
 import { Images } from "./pages/Images";
+import { Subnets } from "./pages/Subnets";
 import { ConsoleWindow } from "./pages/VMConsole";
 import { VMCreate } from "./pages/VMCreate";
 import { VMDetail } from "./pages/VMDetail";
@@ -29,11 +31,13 @@ export function App() {
         <Route path="images" element={<Images />} />
         <Route path="vpcs" element={<VPCList />} />
         <Route path="vpcs/:networkId" element={<VPCDetail />} />
+        <Route path="subnets" element={<Subnets />} />
         <Route path="*" element={<NotFound />} />
       </Route>
       <Route path="/admin" element={<Layout />}>
         <Route index element={<Navigate to="cluster" replace />} />
         <Route path="cluster" element={<Cluster />} />
+        <Route path="machine-types" element={<MachineTypes />} />
         <Route path="images" element={<PublicImages />} />
         <Route path="*" element={<NotFound />} />
       </Route>
