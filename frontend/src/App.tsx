@@ -10,6 +10,7 @@ import { Images } from "./pages/Images";
 import { Subnets } from "./pages/Subnets";
 import { ConsoleWindow } from "./pages/VMConsole";
 import { VMCreate } from "./pages/VMCreate";
+import { VPCCreate } from "./pages/VPCCreate";
 import { VMDetail } from "./pages/VMDetail";
 import { VMList } from "./pages/VMList";
 import { VPCDetail } from "./pages/VPCDetail";
@@ -30,6 +31,7 @@ export function App() {
         <Route path="vms/:vmId/:tab" element={<VMDetail />} />
         <Route path="images" element={<Images />} />
         <Route path="vpcs" element={<VPCList />} />
+        <Route path="vpcs/new" element={<VPCCreate />} />
         <Route path="vpcs/:networkId" element={<VPCDetail />} />
         <Route path="subnets" element={<Subnets />} />
         <Route path="*" element={<NotFound />} />

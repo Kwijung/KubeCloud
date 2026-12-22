@@ -333,6 +333,40 @@
 }
 
 /* VM create */
+/* Subnet rows on the VPC create page: name, CIDR, type, remove. */
+.subnet-rows {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(150px, 1.2fr) auto 36px;
+  gap: 8px 12px;
+  align-items: start;
+}
+
+.subnet-row {
+  display: contents;
+}
+
+.subnet-rows-head {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--c-text-2);
+}
+
+.subnet-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .subnet-rows {
+    grid-template-columns: 1fr 1fr;
+  }
+  .subnet-rows-head {
+    display: none;
+  }
+}
+
 .create-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;

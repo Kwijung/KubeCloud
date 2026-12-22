@@ -44,6 +44,9 @@
 body {
   margin: 0;
   background: var(--c-bg);
+  /* Break Korean text between words, not inside them; a word longer than its box (a URL) still breaks. */
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 a {
@@ -395,7 +398,8 @@ code,
   min-width: 0;
 }
 
-.field > label {
+.field > label,
+.field-label {
   font-weight: 600;
   font-size: 13px;
 }
@@ -570,6 +574,46 @@ code,
 .tab-active {
   color: var(--c-primary);
   border-bottom-color: var(--c-primary);
+}
+
+/* Segmented: a radio group drawn as joined buttons */
+.segmented {
+  display: inline-flex;
+  height: 36px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--c-surface);
+}
+
+.segmented-item {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  font-weight: 600;
+  color: var(--c-text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.segmented-item + .segmented-item {
+  border-left: 1px solid var(--c-border-strong);
+}
+
+.segmented-item input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.segmented-item.is-active {
+  background: var(--c-primary-soft);
+  color: var(--c-primary);
+}
+
+.segmented-item:has(input:focus-visible) {
+  outline: 2px solid var(--c-primary);
+  outline-offset: -2px;
 }
 
 /* Tables */

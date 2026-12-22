@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { CreateImageRequest, Image } from "../api";
 import { fill, formatBytes } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import { Alert, Badge, Button, Card, Empty, Field, IconButton, Input, Select, Spinner, useConfirm } from "../ui";
+import { Alert, Badge, Button, Empty, Field, IconButton, Input, Modal, Select, Spinner, useConfirm } from "../ui";
 
 // Public cloud images that boot with cloud-init on KubeVirt.
 export const imagePresets = [
@@ -15,20 +15,24 @@ export const imagePresets = [
   { name: "Rocky Linux 9", url: "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base.latest.x86_64.qcow2" },
 ] as const;
 
-export function ImageRegisterForm({
+// ImageRegisterDialog asks for an image to register; onSubmit is called with a close function to call
+// once the image is saved.
+export function ImageRegisterDialog({
   title,
   description,
   submitLabel,
   pending,
   error,
   onSubmit,
+  onClose,
 }: {
   title: string;
   description: string;
   submitLabel: string;
   pending: boolean;
   error: unknown;
-  onSubmit: (image: CreateImageRequest, reset: () => void) => void;
+  onSubmit: (image: CreateImageRequest, close: () => void) => void;
+  onClose: () => void;
 }) {
   const { t, errorText } = useI18n();
   const [preset, setPreset] = useState("");
@@ -50,54 +54,57 @@ export function ImageRegisterForm({
   function submit(event: FormEvent) {
     event.preventDefault();
     if (valid && !pending) {
-      onSubmit({ name: name.trim(), sourceUrl: url.trim(), osType }, () => {
-        setPreset("");
-        setName("");
-        setUrl("");
-      });
+      onSubmit({ name: name.trim(), sourceUrl: url.trim(), osType }, onClose);
     }
   }
 
   return (
-    <Card title={title} description={description}>
-      <form className="stack" onSubmit={submit}>
-        <div className="form-grid">
-          <Field label={t.imgPreset}>
-            {(id) => (
-              <Select id={id} value={preset} onChange={(event) => choosePreset(event.target.value)}>
-                <option value="">{t.imgPresetCustom}</option>
-                {imagePresets.map((item) => (
-                  <option key={item.name} value={item.name}>
-                    {item.name}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-          <Field label={t.imgName}>
-            {(id) => <Input id={id} value={name} placeholder={t.imgNamePlaceholder} onChange={(event) => setName(event.target.value)} />}
-          </Field>
-          <Field label={t.imgOs}>
-            {(id) => (
-              <Select id={id} value={osType} onChange={(event) => setOsType(event.target.value)}>
-                <option value="linux">Linux</option>
-                <option value="windows">Windows</option>
-              </Select>
-            )}
-          </Field>
-        </div>
+    <Modal
+      title={title}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>{t.cancel}</Button>
+          <Button type="submit" form="image-form" variant="primary" icon={Plus} disabled={!valid} loading={pending}>
+            {submitLabel}
+          </Button>
+        </>
+      }
+    >
+      <form id="image-form" className="stack" onSubmit={submit}>
+        <p className="muted small" style={{ margin: 0 }}>
+          {description}
+        </p>
+        <Field label={t.imgPreset}>
+          {(id) => (
+            <Select id={id} value={preset} onChange={(event) => choosePreset(event.target.value)}>
+              <option value="">{t.imgPresetCustom}</option>
+              {imagePresets.map((item) => (
+                <option key={item.name} value={item.name}>
+                  {item.name}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <Field label={t.imgName}>
+          {(id) => <Input id={id} value={name} placeholder={t.imgNamePlaceholder} onChange={(event) => setName(event.target.value)} autoFocus />}
+        </Field>
         <Field label={t.imgUrl}>
           {(id) => <Input id={id} value={url} placeholder={t.imgUrlPlaceholder} onChange={(event) => setUrl(event.target.value)} />}
         </Field>
+        <Field label={t.imgOs}>
+          {(id) => (
+            <Select id={id} value={osType} onChange={(event) => setOsType(event.target.value)}>
+              <option value="linux">Linux</option>
+              <option value="windows">Windows</option>
+            </Select>
+          )}
+        </Field>
         <Alert tone="info">{t.imgRegisterNote}</Alert>
         {Boolean(error) && <Alert tone="error">{errorText(error)}</Alert>}
-        <div className="form-actions">
-          <Button type="submit" variant="primary" icon={Plus} disabled={!valid} loading={pending}>
-            {submitLabel}
-          </Button>
-        </div>
       </form>
-    </Card>
+    </Modal>
   );
 }
 

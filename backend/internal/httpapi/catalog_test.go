@@ -205,6 +205,11 @@ func (s *fakeCatalogStore) GetNetwork(_ context.Context, projectID string, netwo
 
 func (s *fakeCatalogStore) CreateNetwork(_ context.Context, projectID string, name string, cidr string) (domain.Network, error) {
 	n := domain.Network{ID: projectID + "-" + name, ProjectID: projectID, Name: name, CIDR: cidr, OVNVPCName: "kloudia-vpc-" + projectID + "-" + name, Status: "Ready"}
+	for _, existing := range s.networks {
+		if existing.ID == n.ID {
+			return domain.Network{}, storepkg.ErrNetworkNameTaken
+		}
+	}
 	s.networks = append(s.networks, n)
 	return n, nil
 }

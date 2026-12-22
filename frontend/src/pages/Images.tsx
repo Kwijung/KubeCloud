@@ -1,18 +1,21 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
+import { useState } from "react";
 import { api } from "../api";
 import type { CreateImageRequest, Image } from "../api";
 import { projectPath, useProject } from "../app/Layout";
 import { keys, useImages, useVMs } from "../app/queries";
 import { fill } from "../format";
 import { useI18n } from "../i18n";
-import { Alert, Badge, Card, PageHeader } from "../ui";
-import { ImageRegisterForm, ImageTable } from "./imageParts";
+import { Alert, Badge, Button, Card, PageHeader } from "../ui";
+import { ImageRegisterDialog, ImageTable } from "./imageParts";
 
 export function Images() {
   const { t, errorText } = useI18n();
   const { projectId, projectName } = useProject();
   const queryClient = useQueryClient();
   const images = useImages(projectId);
+  const [registering, setRegistering] = useState(false);
   const vms = useVMs(projectId);
   const invalidate = () => queryClient.invalidateQueries({ queryKey: keys.images(projectId) });
   const create = useMutation({
@@ -39,6 +42,11 @@ export function Images() {
         crumbs={[{ label: projectName, to: projectPath(projectId) }, { label: t.navImages }]}
         title={t.imgTitle}
         subtitle={t.imgSubtitle}
+        actions={
+          <Button variant="primary" icon={Plus} onClick={() => setRegistering(true)}>
+            {t.imgRegister}
+          </Button>
+        }
       />
       {images.isError && <Alert tone="error">{errorText(images.error)}</Alert>}
       <Card title={t.imgProject} description={fill(t.imgProjectDesc, { project: projectName, n: projectImages.length })} flush>
@@ -65,14 +73,23 @@ export function Images() {
       >
         <ImageTable images={publicImages} loading={images.isLoading} empty={t.imgPublicEmpty} usageLabel={t.imgInUse} usage={used} />
       </Card>
-      <ImageRegisterForm
-        title={t.imgRegisterProject}
-        description={fill(t.imgRegisterProjectDesc, { project: projectName })}
-        submitLabel={t.imgRegister}
-        pending={create.isPending}
-        error={create.error}
-        onSubmit={(image, reset) => create.mutate({ image, reset })}
-      />
+      {registering && (
+        <ImageRegisterDialog
+          title={t.imgRegisterProject}
+          description={fill(t.imgRegisterProjectDesc, { project: projectName })}
+          submitLabel={t.imgRegister}
+          pending={create.isPending}
+          error={create.error}
+          onSubmit={(image, close) => create.mutate({ image, reset: close })}
+          onClose={() => {
+            // Closing while saving would let the save's success close a dialog opened again.
+            if (!create.isPending) {
+              create.reset();
+              setRegistering(false);
+            }
+          }}
+        />
+      )}
     </>
   );
 }

@@ -49,6 +49,8 @@ export type Subnet = {
   createdAt: string;
 };
 
+export type SubnetInput = { name: string; cidr: string; type: "private" | "public" };
+
 export type Image = {
   id: string;
   projectId: string;
@@ -216,13 +218,14 @@ export const api = {
   customMachineType: () => data<CustomMachineTypeSettings>("GET", "/machine-types/custom"),
 
   networks: (projectId: string) => data<Network[]>("GET", `/projects/${projectId}/networks`),
-  createNetwork: (projectId: string, name: string, cidr: string) =>
-    data<Network>("POST", `/projects/${projectId}/networks`, { name, cidr }),
+  // The subnets are created with the VPC; if one fails, the API removes the VPC again.
+  createNetwork: (projectId: string, network: { name: string; cidr: string; subnets: SubnetInput[] }) =>
+    data<Network & { subnets: Subnet[] }>("POST", `/projects/${projectId}/networks`, network),
   deleteNetwork: (projectId: string, networkId: string) =>
     request<void>("DELETE", `/projects/${projectId}/networks/${networkId}`),
   subnets: (projectId: string, networkId: string) =>
     data<Subnet[]>("GET", `/projects/${projectId}/networks/${networkId}/subnets`),
-  createSubnet: (projectId: string, networkId: string, subnet: { name: string; cidr: string; type: string }) =>
+  createSubnet: (projectId: string, networkId: string, subnet: SubnetInput) =>
     data<Subnet>("POST", `/projects/${projectId}/networks/${networkId}/subnets`, subnet),
   deleteSubnet: (projectId: string, networkId: string, subnetId: string) =>
     request<void>("DELETE", `/projects/${projectId}/networks/${networkId}/subnets/${subnetId}`),

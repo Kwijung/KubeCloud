@@ -48,7 +48,9 @@ test("navigation and admin mode", async ({ page }) => {
   await nav.getByRole("link", { name: "머신 타입" }).click();
   await expect(page.getByRole("button", { name: "머신 타입 추가" })).toBeVisible();
   await nav.getByRole("link", { name: "공용 이미지" }).click();
-  await expect(page.getByRole("heading", { name: "공용 이미지 등록" })).toBeVisible();
+  await page.getByRole("button", { name: "공용 이미지 등록" }).click();
+  await expect(page.getByRole("dialog", { name: "공용 이미지 등록" })).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "취소" }).click();
   // Leaving admin mode on an admin page goes back to the project.
   await page.getByRole("switch", { name: "관리자 모드" }).uncheck({ force: true });
   await expect(page).toHaveURL(/\/projects\//);
@@ -147,27 +149,44 @@ test("VPC and subnet lifecycle", async ({ page, request }) => {
   // 172.20-29/16: private, and clear of the cluster ranges in KLOUDIA_RESERVED_CIDRS and the API e2e VPCs (10.60-89).
   const octet = 20 + (Number(suffix) % 10);
   await page.goto(`/projects/${project}/vpcs`);
+  await page.getByRole("button", { name: "VPC 만들기" }).click();
+  await expect(page).toHaveURL(new RegExp(`/projects/${project}/vpcs/new$`));
   await page.getByLabel("이름", { exact: true }).fill(name);
   await page.getByLabel("CIDR", { exact: true }).fill(`172.${octet}.0.0/16`);
-  await page.getByRole("button", { name: "VPC 만들기" }).click();
+  // The page starts with a public and a private subnet; keep one public subnet.
+  await page.getByLabel("1번째 서브넷 이름").fill("pub");
+  await page.getByRole("button", { name: "2번째 서브넷 빼기" }).click();
+  // A subnet outside the VPC range is caught before anything is sent.
+  await page.getByLabel("1번째 서브넷 CIDR").fill("10.250.1.0/24");
+  await expect(page.getByText("VPC 대역 밖입니다")).toBeVisible();
+  const submit = page.locator(".create-summary").getByRole("button", { name: "VPC 만들기" });
+  await expect(submit).toBeDisabled();
+  await page.getByLabel("1번째 서브넷 CIDR").fill(`172.${octet}.1.0/24`);
+  await expect(page.locator(".create-summary")).toContainText("1개 (퍼블릭 1 · 프라이빗 0)");
+  await submit.click();
   try {
-    await expect(page.getByRole("heading", { name })).toBeVisible();
+    await expect(page.getByRole("heading", { name })).toBeVisible({ timeout: 60000 });
     await expect(page.getByText(`172.${octet}.0.0/16 · 다른 VPC와 격리된 가상 라우터`)).toBeVisible();
-
-    // A subnet outside the VPC range is refused.
-    await page.getByRole("button", { name: "서브넷 만들기" }).click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByLabel("이름").fill("pub");
-    await dialog.getByLabel("CIDR").fill("10.250.1.0/24");
-    await dialog.getByLabel("유형").selectOption("public");
-    await dialog.getByRole("button", { name: "서브넷 만들기" }).click();
-    await expect(dialog.getByText("서브넷 CIDR이 VPC CIDR 밖에 있습니다")).toBeVisible();
-    await dialog.getByLabel("CIDR").fill(`172.${octet}.1.0/24`);
-    await dialog.getByRole("button", { name: "서브넷 만들기" }).click();
-    await expect(dialog).toBeHidden({ timeout: 60000 });
     const row = page.getByRole("row", { name: /pub/ });
     await expect(row).toContainText(`172.${octet}.1.1`);
     await expect(row).toContainText("아웃바운드 허용 (NAT)");
+
+    // Adding a subnet starts at the next free /24, and the API still refuses one outside the VPC.
+    await page.getByRole("button", { name: "서브넷 추가" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByLabel("CIDR")).toHaveValue(`172.${octet}.2.0/24`);
+    await dialog.getByLabel("이름").fill("priv");
+    await dialog.getByLabel("CIDR").fill("10.250.1.0/24");
+    await dialog.getByRole("button", { name: "서브넷 추가" }).click();
+    await expect(dialog.getByText("서브넷 CIDR이 VPC CIDR 밖에 있습니다")).toBeVisible();
+    await dialog.getByLabel("CIDR").fill(`172.${octet}.2.0/24`);
+    await dialog.getByRole("button", { name: "서브넷 추가" }).click();
+    await expect(dialog).toBeHidden({ timeout: 60000 });
+    const privRow = page.getByRole("row", { name: /priv/ });
+    await expect(privRow).toContainText("프라이빗");
+    await privRow.getByRole("button", { name: "priv 삭제" }).click();
+    await confirmDialog(page, "삭제");
+    await expect(privRow).toHaveCount(0, { timeout: 60000 });
 
     // The subnet list shows subnets of every VPC.
     await page.goto(`/projects/${project}/subnets`);

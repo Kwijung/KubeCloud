@@ -25,6 +25,12 @@ var (
 	ErrSubnetHostsNATGateway = errors.New("subnet hosts the vpc nat gateway used by other public subnets")
 	// ErrNetworkInUse is returned when deleting a VPC that still has subnets.
 	ErrNetworkInUse = errors.New("network still has subnets")
+	// ErrSubnetNameInvalid is returned when a subnet name has no letter or digit to make an ID from.
+	ErrSubnetNameInvalid = errors.New("subnet name needs a letter or digit")
+	// ErrNetworkNameTaken is returned when the project already has a VPC with the same name (compared as an ID).
+	ErrNetworkNameTaken = errors.New("a vpc with this name already exists")
+	// ErrSubnetNameTaken is returned when the VPC already has a subnet with the same name (compared as an ID).
+	ErrSubnetNameTaken = errors.New("a subnet with this name already exists in the vpc")
 	// ErrNotFound is returned when a network or subnet does not exist.
 	ErrNotFound = errors.New("not found")
 )
@@ -104,6 +110,17 @@ func cidrsOverlap(a, b string) bool {
 	return pa.Overlaps(pb)
 }
 
+// Subnet size limits: a /28 is the smallest that leaves room for the gateway, the NAT gateway and VMs.
+const maxSubnetPrefixBits = 28
+
+// ResourceKey is the part of a resource ID that a name becomes: two names with the same key cannot both be
+// used in one VPC or project. An empty key means the name has no letter or digit to make an ID from.
+func ResourceKey(name string) string {
+	id := strings.ToLower(strings.TrimSpace(name))
+	id = vmNameSanitizer.ReplaceAllString(id, "-")
+	return strings.Trim(id, "-")
+}
+
 func makeResourceID(parts ...string) string {
 	id := strings.ToLower(strings.TrimSpace(strings.Join(parts, "-")))
 	id = vmNameSanitizer.ReplaceAllString(id, "-")
@@ -166,6 +183,9 @@ INSERT INTO networks (id, project_id, name, cidr, ovn_vpc_name, status)
 VALUES ($1, $2, $3, $4, $5, 'Ready')
 RETURNING id, project_id, name, cidr, ovn_vpc_name, status, created_at`, id, projectID, name, canonicalCIDR, ovnVPCName).
 		Scan(&n.ID, &n.ProjectID, &n.Name, &n.CIDR, &n.OVNVPCName, &n.Status, &n.CreatedAt)
+	if isUniqueViolation(err) {
+		return domain.Network{}, ErrNetworkNameTaken
+	}
 	return n, err
 }
 
@@ -212,6 +232,12 @@ func (p *Postgres) CreateSubnet(ctx context.Context, projectID string, networkID
 	canonicalCIDR, err := normalizeCIDR(cidr)
 	if err != nil {
 		return domain.Subnet{}, err
+	}
+	if netip.MustParsePrefix(canonicalCIDR).Bits() > maxSubnetPrefixBits {
+		return domain.Subnet{}, ErrSubnetCIDRInvalid
+	}
+	if ResourceKey(name) == "" {
+		return domain.Subnet{}, ErrSubnetNameInvalid
 	}
 	if strings.TrimSpace(gateway) == "" {
 		gateway, err = defaultGateway(canonicalCIDR)
@@ -276,6 +302,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Ready')
 RETURNING id, network_id, project_id, name, cidr, gateway, type, ovn_subnet_name, nad_name, status, created_at`,
 		id, networkID, projectID, name, canonicalCIDR, gateway, subnetType, ovnSubnetName, nadName).
 		Scan(&s.ID, &s.NetworkID, &s.ProjectID, &s.Name, &s.CIDR, &s.Gateway, &s.Type, &s.OVNSubnetName, &s.NADName, &s.Status, &s.CreatedAt)
+	if isUniqueViolation(err) {
+		return domain.Subnet{}, ErrSubnetNameTaken
+	}
 	if err != nil {
 		return domain.Subnet{}, err
 	}
