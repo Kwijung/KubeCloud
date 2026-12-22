@@ -44,6 +44,9 @@
 body {
   margin: 0;
   background: var(--c-bg);
+  /* Break Korean text between words, not inside them; a word longer than its box (a URL) still breaks. */
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 a {
