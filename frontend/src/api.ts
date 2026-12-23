@@ -5,6 +5,8 @@ export type HealthResponse = {
   // False when the cluster has no VPC networking: VMs then only use the default pod network. Absent from
   // older APIs, which means true.
   vpcNetworking?: boolean;
+  // False when public subnets cannot get out (no external network for NAT): only private subnets then.
+  publicSubnets?: boolean;
 };
 
 export type Project = {

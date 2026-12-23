@@ -82,6 +82,8 @@ type StatusReader interface {
 type NetworkStatusReader interface {
 	GetNetworkStatus(ctx context.Context, network domain.Network) (status string, message string, err error)
 	GetSubnetStatus(ctx context.Context, subnet domain.Subnet) (status string, message string, err error)
+	// HasExternalNetwork says whether the kube-ovn external network that public subnets' NAT gateway uses exists.
+	HasExternalNetwork(ctx context.Context, name string) (bool, error)
 }
 
 type ConsoleStreamer interface {
@@ -218,6 +220,8 @@ type Dependencies struct {
 	ImageProber ImageProber
 	// NetworkStatusReader reports VPCs' and subnets' state in the cluster; nil keeps the stored status.
 	NetworkStatusReader NetworkStatusReader
+	// OVNExternalNetwork names the kube-ovn external network public subnets egress through.
+	OVNExternalNetwork string
 	// VPCNetworkingUnavailable is set when VMs are provisioned but VPC networking (kube-ovn) is not: a VM
 	// attached to a subnet would never start, so VM creation with a subnet is refused.
 	VPCNetworkingUnavailable bool
@@ -298,6 +302,8 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			"version": version,
 			// The console hides VPC and subnet creation when this is false.
 			"vpcNetworking": !deps.VPCNetworkingUnavailable,
+			// The console offers private subnets only when this is false.
+			"publicSubnets": publicSubnetsAvailable(r.Context(), deps),
 		})
 	})
 
@@ -674,6 +680,12 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			apiErr.write(w)
 			return
 		}
+		for _, s := range request.Subnets {
+			if s.Type == "public" && !publicSubnetsAvailable(r.Context(), deps) {
+				refusePublicSubnet(w)
+				return
+			}
+		}
 		network, err := store.CreateNetwork(r.Context(), projectID, request.Name, cidr)
 		if err != nil {
 			if errors.Is(err, storepkg.ErrNetworkNameTaken) {
@@ -775,6 +787,10 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 		}
 		if apiErr := request.normalize(); apiErr != nil {
 			apiErr.write(w)
+			return
+		}
+		if request.Type == "public" && !publicSubnetsAvailable(r.Context(), deps) {
+			refusePublicSubnet(w)
 			return
 		}
 		network, err := store.GetNetwork(r.Context(), projectID, networkID)

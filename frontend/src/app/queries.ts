@@ -122,6 +122,14 @@ export function machineTypeMap(machineTypes: MachineType[] | undefined) {
 // useVPCNetworking says whether this cluster can put VMs in VPCs. Until the API answers it says yes, as the API
 // still refuses what it cannot do.
 export function useVPCNetworking() {
-  const health = useQuery({ queryKey: keys.health, queryFn: api.health, refetchInterval: 30000, retry: 0 });
-  return health.data?.vpcNetworking !== false;
+  return useHealth().data?.vpcNetworking !== false;
+}
+
+// usePublicSubnets says whether public subnets can get out on this cluster, on the same terms.
+export function usePublicSubnets() {
+  return useHealth().data?.publicSubnets !== false;
+}
+
+function useHealth() {
+  return useQuery({ queryKey: keys.health, queryFn: api.health, refetchInterval: 30000, retry: 0 });
 }

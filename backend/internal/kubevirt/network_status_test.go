@@ -46,6 +46,12 @@ func TestNetworkAndSubnetStatus(t *testing.T) {
 	reader := NewStatusReader("kloudia-vms", "", client)
 	ctx := context.Background()
 
+	if ok, err := reader.HasExternalNetwork(ctx, "sub-ready"); !ok || err != nil {
+		t.Errorf("external network present: %v %v", ok, err)
+	}
+	if ok, err := reader.HasExternalNetwork(ctx, "ovn-vpc-external-network"); ok || err != nil {
+		t.Errorf("external network absent: %v %v", ok, err)
+	}
 	for name, want := range map[string]string{"vpc-ready": "Ready", "vpc-new": "Provisioning", "vpc-gone": "Missing"} {
 		got, _, err := reader.GetNetworkStatus(ctx, domain.Network{OVNVPCName: name})
 		if err != nil || got != want {

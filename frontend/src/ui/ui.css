@@ -611,6 +611,12 @@ code,
   color: var(--c-primary);
 }
 
+.segmented-item.is-disabled {
+  color: var(--c-text-3);
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .segmented-item:has(input:focus-visible) {
   outline: 2px solid var(--c-primary);
   outline-offset: -2px;

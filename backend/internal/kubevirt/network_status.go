@@ -76,3 +76,15 @@ func subnetStatus(subnet *unstructured.Unstructured) (string, string) {
 	}
 	return "Provisioning", ""
 }
+
+// HasExternalNetwork says whether the kube-ovn Subnet of the external network NAT gateways attach to exists.
+func (r *StatusReader) HasExternalNetwork(ctx context.Context, name string) (bool, error) {
+	if r == nil || r.client == nil {
+		return true, nil
+	}
+	_, err := r.client.Resource(ovnSubnets).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	return err == nil, err
+}

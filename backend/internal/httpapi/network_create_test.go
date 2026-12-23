@@ -211,6 +211,10 @@ func (fakeNetworkStatusReader) GetNetworkStatus(context.Context, domain.Network)
 	return "Provisioning", "", nil
 }
 
+func (fakeNetworkStatusReader) HasExternalNetwork(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func (fakeNetworkStatusReader) GetSubnetStatus(_ context.Context, s domain.Subnet) (string, string, error) {
 	if s.Name == "bad" {
 		return "Failed", "cidr conflict", nil
@@ -249,5 +253,31 @@ func TestListsShowClusterStatus(t *testing.T) {
 	}
 	if got := get(off, "/api/v1/projects/platform/networks/platform-app/subnets"); got[0]["status"] != "Unavailable" {
 		t.Fatalf("subnet without networking %v", got)
+	}
+}
+
+// Without the external network, health says public subnets are off and they are refused before anything is made.
+func TestPublicSubnetsNeedTheExternalNetwork(t *testing.T) {
+	store := &fakeCatalogStore{}
+	np := &recordingNetworkProvisioner{}
+	router := NewRouterWithDependencies(Dependencies{Version: "test", Store: store, NetworkProvisioner: np, NetworkStatusReader: fakeNetworkStatusReader{}, OVNExternalNetwork: "ovn-vpc-external-network"})
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/health", nil))
+	if !strings.Contains(rec.Body.String(), `"publicSubnets":false`) {
+		t.Fatalf("health %s", rec.Body.String())
+	}
+	if rec := createNetworkRequest(router, `{"name":"app","cidr":"10.20.0.0/16","subnets":[{"name":"a","cidr":"10.20.1.0/24","type":"public"}]}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "PUBLIC_SUBNETS_UNAVAILABLE") {
+		t.Fatalf("create vpc: %d %s", rec.Code, rec.Body.String())
+	}
+	if len(store.networks) != 0 {
+		t.Fatalf("stored %v", store.networks)
+	}
+	if rec := createNetworkRequest(router, `{"name":"app","cidr":"10.20.0.0/16","subnets":[{"name":"a","cidr":"10.20.1.0/24"}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("private vpc: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/projects/platform/networks/platform-app/subnets", bytes.NewBufferString(`{"name":"b","cidr":"10.20.2.0/24","type":"public"}`)))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("public subnet: %d %s", rec.Code, rec.Body.String())
 	}
 }

@@ -77,6 +77,7 @@ func main() {
 		if cfg.NetworkProvisioningEnabled {
 			deps.NetworkProvisioner = kubevirt.NewNetworkProvisioner(cfg.KubeVirtNamespace, cfg.OVNExternalNetwork, applier)
 			deps.NetworkStatusReader = statusReader
+			deps.OVNExternalNetwork = cfg.OVNExternalNetwork
 			log.Printf("network provisioning enabled: externalNetwork=%s", cfg.OVNExternalNetwork)
 		} else {
 			deps.VPCNetworkingUnavailable = true

@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { useState } from "react";
 import type { Network, Subnet } from "../api";
 import { api } from "../api";
-import { keys } from "../app/queries";
+import { keys, usePublicSubnets } from "../app/queries";
 import { nextFreeBlock, parseCidr } from "../cidr";
 import { fill } from "../format";
 import { statusTone, useI18n } from "../i18n";
@@ -38,6 +38,7 @@ export function SubnetAddDialog({
   const [name, setName] = useState("");
   const [cidr, setCidr] = useState(() => suggestCidr(network, subnetsOf(networkId)));
   const [type, setType] = useState<"private" | "public">("private");
+  const publicAllowed = usePublicSubnets();
   const create = useMutation({
     mutationFn: () => api.createSubnet(projectId, networkId, { name: name.trim(), cidr: cidr.trim(), type }),
     onSuccess: () => {
@@ -113,11 +114,11 @@ export function SubnetAddDialog({
             value={type}
             onChange={setType}
             options={[
-              { value: "public", label: t.subnetPublic },
+              { value: "public", label: t.subnetPublic, disabled: !publicAllowed, title: publicAllowed ? undefined : t.publicOffTitle },
               { value: "private", label: t.subnetPrivate },
             ]}
           />
-          <span className="field-hint">{type === "public" ? t.subnetPublicHint : t.subnetPrivateHint}</span>
+          <span className="field-hint">{!publicAllowed ? t.publicOff : type === "public" ? t.subnetPublicHint : t.subnetPrivateHint}</span>
         </div>
         </fieldset>
         {create.isError && <Alert tone="error">{errorText(create.error)}</Alert>}
