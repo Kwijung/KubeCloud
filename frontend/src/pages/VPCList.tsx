@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useAllSubnets, useNetworks, useVMs, useVPCNetworking } from "../app/queries";
+import { keys, useAllSubnets, useNetworks, useSecurityGroups, useVMs, useVPCNetworking } from "../app/queries";
 import { fill, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
 import { NetworkingOffNotice } from "./networkingOff";
@@ -20,6 +20,7 @@ export function VPCList() {
   const queryClient = useQueryClient();
   const failureText = useDeleteFailureText();
   const networks = useNetworks(projectId);
+  const groups = useSecurityGroups(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
   const vms = useVMs(projectId);
   const [search, setSearch] = useState("");
@@ -137,10 +138,11 @@ export function VPCList() {
           message={t.vpcDeleteMessage}
           picks={selection.picked.map((network) => {
             const left = subnets.byNetwork.get(network.id)?.length ?? 0;
+            const names = (groups.data ?? []).filter((group) => group.networkId === network.id && !group.isDefault).map((group) => group.name);
             return {
               id: network.id,
               name: network.name,
-              detail: network.cidr,
+              detail: [network.cidr, left === 0 && names.length > 0 && fill(t.vpcDeleteGroups, { names: names.join(", ") })].filter(Boolean).join(" · "),
               skip: left > 0 ? fill(t.vpcSkipSubnets, { n: left }) : undefined,
             };
           })}
@@ -153,6 +155,7 @@ export function VPCList() {
             setDeleteError(failureText(failures));
             selection.clear();
             void queryClient.invalidateQueries({ queryKey: keys.networks(projectId) });
+            void queryClient.invalidateQueries({ queryKey: keys.securityGroups(projectId) });
           }}
         />
       )}

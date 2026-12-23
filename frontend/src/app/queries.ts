@@ -1,6 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
-import type { MachineType, Image, Network, Subnet, VirtualMachine } from "../api";
+import type { MachineType, Image, Network, Subnet, VirtualMachine, Volume } from "../api";
 
 // How often lists that reflect cluster state are refreshed.
 export const LIST_REFRESH_MS = 15000;
@@ -22,6 +22,7 @@ export const keys = {
   securityGroups: (projectId: string) => ["security-groups", projectId] as const,
   securityGroup: (projectId: string, id: string) => ["security-groups", projectId, id] as const,
   floatingIps: (projectId: string) => ["floating-ips", projectId] as const,
+  volumes: (projectId: string) => ["volumes", projectId] as const,
   adminMachineTypes: ["admin", "machine-types"] as const,
   adminImages: ["admin", "images"] as const,
 };
@@ -52,6 +53,22 @@ export function useVMs(projectId: string) {
     enabled: projectId !== "",
     refetchInterval: (query) =>
       (query.state.data ?? []).some((vm: VirtualMachine) => isVMBusy(vm.status)) ? BUSY_REFRESH_MS : LIST_REFRESH_MS,
+  });
+}
+
+const busyVolumeStatuses = new Set(["Creating", "Attaching", "Detaching"]);
+
+export function isVolumeBusy(status: string) {
+  return busyVolumeStatuses.has(status);
+}
+
+export function useVolumes(projectId: string) {
+  return useQuery({
+    queryKey: keys.volumes(projectId),
+    queryFn: () => api.volumes(projectId),
+    enabled: projectId !== "",
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some((volume: Volume) => isVolumeBusy(volume.status)) ? BUSY_REFRESH_MS : LIST_REFRESH_MS,
   });
 }
 

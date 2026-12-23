@@ -1,15 +1,17 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Rocket } from "lucide-react";
+import { Plus, Rocket, X } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import type { Image, MachineSize, MachineType } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useAllSubnets, useCustomMachineType, useImages, useMachineTypes, useNetworks, useVPCNetworking } from "../app/queries";
+import { keys, useAllSubnets, useCustomMachineType, useImages, useMachineTypes, useNetworks, useVPCNetworking, useSecurityGroups } from "../app/queries";
 import { bytesToGib, fill, formatBytes, gibToBytes } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import { Alert, Badge, Button, Card, DescriptionList, Field, Input, PageHeader, Select, Tabs, Textarea } from "../ui";
+import { Alert, Badge, Button, Card, DescriptionList, Field, IconButton, Input, PageHeader, Select, Tabs, Textarea } from "../ui";
+import { MAX_VOLUMES_PER_VM, volumeNameError, volumeSizeError } from "./volumeParts";
+import { SecurityGroupPicker } from "./securityGroupParts";
 
 const unusable = (status: string) => ["Failed", "Missing", "Unavailable"].includes(status);
 
@@ -24,6 +26,7 @@ export function VMCreate() {
   const customSettings = useCustomMachineType().data;
   const networks = useNetworks(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
+  const securityGroups = useSecurityGroups(projectId);
 
   const [name, setName] = useState("");
   const [imageId, setImageId] = useState("");
@@ -36,9 +39,12 @@ export function VMCreate() {
   const [customDiskEdited, setCustomDiskEdited] = useState(false);
   const [networkId, setNetworkId] = useState("");
   const [subnetId, setSubnetId] = useState("");
+  // Undefined until the user changes the groups: the VPC's default group.
+  const [groupIds, setGroupIds] = useState<string[]>();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [sshKey, setSshKey] = useState("");
+  const [newVolumes, setNewVolumes] = useState<Array<{ key: number; name: string; size: string }>>([]);
 
   const allImages = images.data ?? [];
   const image = allImages.find((item) => item.id === imageId && item.status === "Ready");
@@ -65,6 +71,9 @@ export function VMCreate() {
   const network = networking ? networks.data?.find((item) => item.id === networkId) : undefined;
   const vpcSubnets = network ? subnets.byNetwork.get(network.id) ?? [] : [];
   const subnet = vpcSubnets.find((item) => item.id === subnetId && !unusable(item.status));
+
+  const vpcGroups = network ? (securityGroups.data ?? []).filter((group) => group.networkId === network.id) : [];
+  const pickedGroups = vpcGroups.filter((group) => (groupIds ? groupIds.includes(group.id) : group.isDefault));
 
   // Pick the first ready image, then keep the machine type one whose disk holds the image.
   useEffect(() => {
@@ -102,20 +111,31 @@ export function VMCreate() {
         imageId,
         ...(useCustom ? { custom: customSize } : { machineTypeId }),
         subnetId: subnet?.id,
+        securityGroupIds: subnet && groupIds ? pickedGroups.map((group) => group.id) : undefined,
         cloudInit: {
           username: username.trim() || undefined,
           password: password || undefined,
           sshPublicKey: sshKey.trim() || undefined,
         },
+        volumes: newVolumes.length ? newVolumes.map((v) => ({ name: v.name.trim(), sizeGiB: Number(v.size) })) : undefined,
       }),
     onSuccess: (vm) => {
       void queryClient.invalidateQueries({ queryKey: keys.vms(projectId) });
+      void queryClient.invalidateQueries({ queryKey: keys.securityGroups(projectId) });
       navigate(projectPath(projectId, `vms/${vm.id}`));
     },
   });
 
   const subnetMissing = network !== undefined && !subnet;
-  const canCreate = name.trim() !== "" && Boolean(image) && Boolean(size) && !subnetMissing;
+  const groupsMissing = network !== undefined && groupIds !== undefined && pickedGroups.length === 0;
+  const volumeNames = newVolumes.map((v) => v.name.trim());
+  const volumesValid = newVolumes.every(
+    (v, i) => v.name.trim() !== "" && !volumeNameError(t, v.name) && !volumeSizeError(t, v.size) && volumeNames.indexOf(v.name.trim()) === i,
+  );
+  const volumeGiB = newVolumes.reduce((sum, v) => sum + (Number(v.size) || 0), 0);
+  const canCreate = name.trim() !== "" && Boolean(image) && Boolean(size) && !subnetMissing && !groupsMissing && volumesValid;
+  const setVolume = (key: number, change: Partial<{ name: string; size: string }>) =>
+    setNewVolumes(newVolumes.map((v) => (v.key === key ? { ...v, ...change } : v)));
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -293,6 +313,7 @@ export function VMCreate() {
                         onChange={(event) => {
                           setNetworkId(event.target.value);
                           setSubnetId("");
+                          setGroupIds(undefined);
                         }}
                       >
                         <option value="">{t.createNoVpc}</option>
@@ -338,13 +359,68 @@ export function VMCreate() {
                       )}
                     </div>
                   )}
+                  {vpcGroups.length > 0 && (
+                    <div>
+                      <div className="choice-group-label">{t.navSecurityGroups}</div>
+                      <SecurityGroupPicker groups={vpcGroups} picked={pickedGroups.map((group) => group.id)} onChange={setGroupIds} />
+                    </div>
+                  )}
                   <Alert tone="info">{networkId ? t.createDnsNote : t.createPodNetworkNote}</Alert>
                 </>
               )}
             </div>
           </Card>
 
-          <Card title={<Step n={5}>{t.createStepAccess}</Step>}>
+          <Card
+            title={<Step n={5}>{t.createStepVolumes}</Step>}
+            description={t.createVolumesHint}
+            actions={
+              <Button
+                size="sm"
+                icon={Plus}
+                disabled={newVolumes.length >= MAX_VOLUMES_PER_VM}
+                onClick={() =>
+                  setNewVolumes([
+                    ...newVolumes,
+                    { key: Date.now(), name: `${name.trim() || "vm"}-data${newVolumes.length ? `-${newVolumes.length + 1}` : ""}`, size: "20" },
+                  ])
+                }
+              >
+                {t.createVolumeAdd}
+              </Button>
+            }
+          >
+            {newVolumes.length === 0 ? (
+              <p className="muted" style={{ margin: 0 }}>
+                {t.createVolumesNone}
+              </p>
+            ) : (
+              <div className="stack">
+                {newVolumes.map((v, i) => (
+                  <div key={v.key} className="volume-row">
+                    <Field
+                      label={t.name}
+                      error={volumeNameError(t, v.name) ?? (volumeNames.indexOf(v.name.trim()) !== i ? t.errorVOLUME_NAME_TAKEN : undefined)}
+                    >
+                      {(id) => <Input id={id} value={v.name} onChange={(event) => setVolume(v.key, { name: event.target.value })} autoComplete="off" />}
+                    </Field>
+                    <Field label={t.volSizeGiB} error={volumeSizeError(t, v.size)}>
+                      {(id) => (
+                        <Input id={id} type="number" min={1} max={1024} value={v.size} onChange={(event) => setVolume(v.key, { size: event.target.value })} />
+                      )}
+                    </Field>
+                    <IconButton
+                      icon={X}
+                      label={fill(t.createVolumeRemove, { name: v.name || t.nounVolume })}
+                      onClick={() => setNewVolumes(newVolumes.filter((x) => x.key !== v.key))}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card title={<Step n={6}>{t.createStepAccess}</Step>}>
             <div className="form-grid">
               <Field label={t.createUsername} hint={t.createUsernameHint}>
                 {(id) => <Input id={id} value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="off" />}
@@ -394,6 +470,15 @@ export function VMCreate() {
                   {
                     label: t.vmNetwork,
                     value: network ? `${network.name} / ${subnet?.name ?? "?"}` : t.vmDefaultNetwork,
+                  },
+                  ...(network
+                    ? [{ label: t.navSecurityGroups, value: pickedGroups.map((group) => group.name).join(", ") || t.createNotChosen }]
+                    : []),
+                  {
+                    label: t.navVolumes,
+                    value: newVolumes.length
+                      ? fill(t.createVolumesSummary, { n: newVolumes.length, size: formatBytes(volumeGiB * 1024 ** 3) })
+                      : t.none,
                   },
                 ]}
               />

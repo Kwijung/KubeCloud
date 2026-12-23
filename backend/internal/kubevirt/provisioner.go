@@ -29,6 +29,10 @@ type Applier interface {
 	SetVirtualMachineRunStrategy(ctx context.Context, namespace string, name string, runStrategy string) error
 	// RestartVirtualMachine reboots a running VM through KubeVirt's restart subresource.
 	RestartVirtualMachine(ctx context.Context, namespace string, name string) error
+	// MutateVirtualMachine reads a VirtualMachine, lets mutate edit it, and writes it back when mutate reports
+	// a change, retrying from a fresh read when another writer got there first. It returns
+	// ErrVirtualMachineNotFound when the VM does not exist.
+	MutateVirtualMachine(ctx context.Context, namespace string, name string, mutate func(vm map[string]any) bool) error
 }
 
 type Provisioner struct {

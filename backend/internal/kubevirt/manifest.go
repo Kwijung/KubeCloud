@@ -93,6 +93,9 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 	if plan.CloudInit != nil {
 		applyCloudInit(vm, *plan.CloudInit)
 	}
+	for _, v := range plan.Volumes {
+		AttachVolumeToSpec(vm, v)
+	}
 
 	return Resources{
 		DataVolume:     dataVolume,

@@ -21,6 +21,16 @@ type recordingApplier struct {
 	securityGroups   []string // what ListSecurityGroups returns
 	runStrategies    []string
 	restarted        []string
+	// vm is the VirtualMachine MutateVirtualMachine edits; nil means the VM does not exist.
+	vm map[string]any
+}
+
+func (a *recordingApplier) MutateVirtualMachine(_ context.Context, _ string, _ string, mutate func(map[string]any) bool) error {
+	if a.vm == nil {
+		return ErrVirtualMachineNotFound
+	}
+	mutate(a.vm)
+	return nil
 }
 
 func (a *recordingApplier) Apply(_ context.Context, resource map[string]any) error {

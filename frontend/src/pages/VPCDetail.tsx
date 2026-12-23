@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useNetworks, useVMs, useVPCNetworking, whileSettingUp } from "../app/queries";
+import { keys, useNetworks, useSecurityGroups, useVMs, useVPCNetworking, whileSettingUp } from "../app/queries";
 import { fill } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, Empty, IconButton, PageHeader, Spinner, useConfirm } from "../ui";
@@ -19,6 +19,7 @@ export function VPCDetail() {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const networks = useNetworks(projectId);
+  const groups = useSecurityGroups(projectId);
   const vms = useVMs(projectId);
   const subnets = useQuery({
     queryKey: keys.subnets(projectId, networkId),
@@ -31,6 +32,7 @@ export function VPCDetail() {
     mutationFn: () => api.deleteNetwork(projectId, networkId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: keys.networks(projectId) });
+      void queryClient.invalidateQueries({ queryKey: keys.securityGroups(projectId) });
       navigate(projectPath(projectId, "vpcs"));
     },
   });
@@ -58,9 +60,10 @@ export function VPCDetail() {
   const publicCount = subnetList.filter((subnet) => subnet.type === "public").length;
 
   async function removeVPC() {
+    const names = (groups.data ?? []).filter((group) => group.networkId === networkId && !group.isDefault).map((group) => group.name);
     const ok = await confirm({
       title: t.vpcDelete,
-      message: fill(t.vpcDeleteConfirm, { name: network!.name }),
+      message: fill(t.vpcDeleteConfirm, { name: network!.name }) + (names.length > 0 ? ` ${fill(t.vpcDeleteConfirmGroups, { names: names.join(", ") })}` : ""),
       confirmLabel: t.delete,
       cancelLabel: t.cancel,
       danger: true,

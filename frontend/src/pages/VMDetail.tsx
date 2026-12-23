@@ -1,16 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, Info, Play, RotateCw, Server, Square, Terminal, Trash2, TriangleAlert } from "lucide-react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import type { VirtualMachineDetail } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { BUSY_REFRESH_MS, isVMBusy, keys, LIST_REFRESH_MS, machineTypeMap, machineTypeName, useAllMachineTypes, useImages } from "../app/queries";
+import { BUSY_REFRESH_MS, isVMBusy, keys, LIST_REFRESH_MS, machineTypeMap, machineTypeName, useAllMachineTypes, useFloatingIPs, useFloatingIPsOn, useImages, useSecurityGroups, useVPCNetworking } from "../app/queries";
 import { fill, formatBytes, formatDateTime, formatRelative } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, DescriptionList, Empty, PageHeader, Spinner, Tabs, useConfirm } from "../ui";
+import { AttachToThisVMDialog, FloatingIPStatus, useDetachFloatingIP } from "./floatingIPParts";
+import { VMSecurityGroupsDialog } from "./securityGroupParts";
 import { BootLog, SerialConsole } from "./VMConsole";
+import { VolumesTab } from "./vmVolumesTab";
 
-const tabValues = ["overview", "network", "disk", "console", "events"] as const;
+const tabValues = ["overview", "network", "volumes", "console", "events"] as const;
 type Tab = (typeof tabValues)[number];
 
 export function VMDetail() {
@@ -18,7 +22,9 @@ export function VMDetail() {
   const { projectId, projectName } = useProject();
   const params = useParams();
   const vmId = params.vmId ?? "";
-  const tab: Tab = (tabValues as readonly string[]).includes(params.tab ?? "") ? (params.tab as Tab) : "overview";
+  // The volumes tab was called disk before volumes existed.
+  const tabParam = params.tab === "disk" ? "volumes" : params.tab ?? "";
+  const tab: Tab = (tabValues as readonly string[]).includes(tabParam) ? (tabParam as Tab) : "overview";
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
@@ -42,6 +48,8 @@ export function VMDetail() {
     onSuccess: (_, kind) => {
       if (kind === "delete") {
         void queryClient.invalidateQueries({ queryKey: keys.vms(projectId) });
+        void queryClient.invalidateQueries({ queryKey: keys.securityGroups(projectId) });
+        void queryClient.invalidateQueries({ queryKey: keys.floatingIps(projectId) });
         navigate(projectPath(projectId, "vms"));
         return;
       }
@@ -150,7 +158,7 @@ export function VMDetail() {
         tabs={[
           { value: "overview", label: t.detailTabOverview },
           { value: "network", label: t.detailTabNetwork },
-          { value: "disk", label: t.detailTabDisk },
+          { value: "volumes", label: t.detailTabVolumes },
           { value: "console", label: t.detailTabConsole },
           { value: "events", label: `${t.detailTabEvents}${events.length ? ` (${events.length})` : ""}` },
         ]}
@@ -177,6 +185,12 @@ export function VMDetail() {
                 { label: t.detailProject, value: projectName },
                 { label: t.vmNetwork, value: networkLabel },
                 { label: t.detailIp, value: data.vmiIp },
+                ...(data.network
+                  ? [
+                      { label: t.navFloatingIps, value: data.floatingIp?.address },
+                      { label: t.navSecurityGroups, value: (data.securityGroups ?? []).map((group) => group.name).join(", ") || t.sgNone },
+                    ]
+                  : []),
                 { label: t.detailNode, value: data.nodeName },
               ]}
             />
@@ -184,19 +198,16 @@ export function VMDetail() {
         </div>
       )}
 
-      {tab === "network" && <NetworkTab data={data} subnetLabel={subnetLabel} />}
+      {tab === "network" && <NetworkTab projectId={projectId} data={data} subnetLabel={subnetLabel} />}
 
-      {tab === "disk" && (
-        <Card title={t.detailTabDisk}>
-          <DescriptionList
-            items={[
-              { label: t.detailDiskSize, value: data.pvcCapacity || formatBytes(vm.rootDiskBytes) },
-              { label: t.detailImage, value: image ? `${image.name} (${image.sourceUrl})` : vm.imageId },
-              { label: t.detailDiskImport, value: [data.dataVolumePhase, data.dataVolumeStatus].filter(Boolean).join(" · ") },
-              { label: t.detailDiskVolume, value: [`${vm.id}-rootdisk`, data.pvcPhase].filter(Boolean).join(" · ") },
-            ]}
-          />
-        </Card>
+      {tab === "volumes" && (
+        <VolumesTab
+          projectId={projectId}
+          vm={vm}
+          rootSize={data.pvcCapacity || formatBytes(vm.rootDiskBytes)}
+          imageName={image?.name ?? vm.imageId}
+          rootImport={data.dataVolumePhase && data.dataVolumePhase !== "Succeeded" ? [data.dataVolumePhase, data.dataVolumeStatus].filter(Boolean).join(" · ") : ""}
+        />
       )}
 
       {tab === "console" && (
@@ -240,31 +251,96 @@ export function VMDetail() {
   );
 }
 
-function NetworkTab({ data, subnetLabel }: { data: VirtualMachineDetail; subnetLabel: string }) {
-  const { t } = useI18n();
-  const subnet = data.subnet;
+function NetworkTab({ projectId, data, subnetLabel }: { projectId: string; data: VirtualMachineDetail; subnetLabel: string }) {
+  const { t, errorText } = useI18n();
+  const networking = useVPCNetworking();
+  const floatingIpsOn = useFloatingIPsOn();
+  const groups = useSecurityGroups(projectId);
+  const ips = useFloatingIPs(projectId);
+  const { ask, detach } = useDetachFloatingIP(projectId);
+  const [dialog, setDialog] = useState<"groups" | "floatingIp">();
+  const { network, subnet, floatingIp, virtualMachine: vm } = data;
+  if (!network) {
+    return (
+      <Card title={t.detailTabNetwork}>
+        <DescriptionList
+          items={[
+            { label: t.detailVpc, value: t.vmDefaultNetwork },
+            { label: t.detailIp, value: data.vmiIp },
+            { label: t.detailEgress, value: t.detailEgressPod },
+          ]}
+        />
+      </Card>
+    );
+  }
+  const attached = data.securityGroups ?? [];
+  const vpcGroups = (groups.data ?? []).filter((group) => group.networkId === network.id);
+  const ipStatus = ips.data?.find((ip) => ip.id === floatingIp?.id)?.status;
+  // Why a floating IP cannot be attached now, if so.
+  const blocked = !floatingIpsOn ? t.fipOff : subnet?.type !== "public" ? t.fipNeedsPublic : !data.vmiIp ? t.errorTARGET_ADDRESS_UNKNOWN : undefined;
   return (
-    <Card title={t.detailTabNetwork}>
-      <DescriptionList
-        items={
-          data.network
-            ? [
-                { label: t.detailVpc, value: `${data.network.name}${data.network.cidr ? ` (${data.network.cidr})` : ""}` },
-                { label: t.detailSubnet, value: subnetLabel },
-                { label: t.detailGateway, value: subnet?.gateway ?? "" },
-                { label: t.detailIp, value: data.vmiIp },
-                {
-                  label: t.detailEgress,
-                  value: subnet?.type === "public" ? t.detailEgressPublic : t.detailEgressPrivate,
-                },
-              ]
-            : [
-                { label: t.detailVpc, value: t.vmDefaultNetwork },
-                { label: t.detailIp, value: data.vmiIp },
-                { label: t.detailEgress, value: t.detailEgressPod },
-              ]
+    <>
+      {detach.isError && <Alert tone="error">{errorText(detach.error)}</Alert>}
+      <Card
+        title={t.detailTabNetwork}
+        actions={
+          <>
+            <Button disabled={!networking || !groups.isSuccess} title={networking ? undefined : t.networkingOffTitle} onClick={() => setDialog("groups")}>
+              {t.sgChange}
+            </Button>
+            {floatingIp ? (
+              <Button loading={detach.isPending} onClick={() => ask(floatingIp, vm.name)}>
+                {t.fipDetachTitle}
+              </Button>
+            ) : (
+              <Button disabled={blocked !== undefined} title={blocked} onClick={() => setDialog("floatingIp")}>
+                {fill(t.fipAttachTitle, { address: t.nounFloatingIp })}
+              </Button>
+            )}
+          </>
         }
-      />
-    </Card>
+      >
+        <DescriptionList
+          items={[
+            { label: t.detailVpc, value: `${network.name}${network.cidr ? ` (${network.cidr})` : ""}` },
+            { label: t.detailSubnet, value: subnetLabel },
+            { label: t.detailGateway, value: subnet?.gateway ?? "" },
+            { label: t.detailIp, value: data.vmiIp },
+            {
+              label: t.navFloatingIps,
+              value: floatingIp && (
+                <span className="row">
+                  <span className="mono">{floatingIp.address}</span>
+                  {ipStatus && <FloatingIPStatus status={ipStatus} />}
+                </span>
+              ),
+            },
+            {
+              label: t.navSecurityGroups,
+              value:
+                attached.length === 0
+                  ? t.sgNone
+                  : attached.map((group, index) => (
+                      <span key={group.id}>
+                        {index > 0 && ", "}
+                        <Link to={projectPath(projectId, `security-groups/${group.id}`)}>{group.name}</Link>
+                      </span>
+                    )),
+            },
+            { label: t.detailEgress, value: subnet?.type === "public" ? t.detailEgressPublic : t.detailEgressPrivate },
+          ]}
+        />
+      </Card>
+      {dialog === "groups" && (
+        <VMSecurityGroupsDialog
+          projectId={projectId}
+          vmId={vm.id}
+          groups={vpcGroups}
+          current={attached.map((group) => group.id)}
+          onClose={() => setDialog(undefined)}
+        />
+      )}
+      {dialog === "floatingIp" && <AttachToThisVMDialog projectId={projectId} vmId={vm.id} onClose={() => setDialog(undefined)} />}
+    </>
   );
 }

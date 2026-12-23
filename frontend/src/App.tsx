@@ -18,6 +18,8 @@ import { VMDetail } from "./pages/VMDetail";
 import { VMList } from "./pages/VMList";
 import { VPCDetail } from "./pages/VPCDetail";
 import { VPCList } from "./pages/VPCList";
+import { VolumeDetail } from "./pages/VolumeDetail";
+import { VolumeList } from "./pages/VolumeList";
 import { Alert, Button, Empty, Spinner } from "./ui";
 
 export function App() {
@@ -40,6 +42,8 @@ export function App() {
         <Route path="security-groups" element={<SecurityGroups />} />
         <Route path="security-groups/:groupId" element={<SecurityGroupDetail />} />
         <Route path="floating-ips" element={<FloatingIPs />} />
+        <Route path="volumes" element={<VolumeList />} />
+        <Route path="volumes/:volumeId" element={<VolumeDetail />} />
         <Route path="*" element={<NotFound />} />
       </Route>
       <Route path="/admin" element={<Layout />}>

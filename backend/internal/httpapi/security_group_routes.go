@@ -220,10 +220,7 @@ func (s securityGroupRoutes) delete(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := changeContext(r)
 	defer cancel()
 	// A deleted VM runs on for a while as it shuts down. Without its group its ports would be open until then.
-	if vms, err := s.store.ListSecurityGroupVMs(ctx, group.ProjectID, group.ID); err != nil {
-		securityGroupError("list security group VMs", err).write(w)
-		return
-	} else if len(vms) == 0 && s.deps.NetworkStatusReader != nil {
+	if group.VMCount == 0 && s.deps.NetworkStatusReader != nil {
 		used, err := s.deps.NetworkStatusReader.SecurityGroupHasInstance(ctx, group.SecurityGroup)
 		if err != nil {
 			log.Printf("look for VM instances of security group %s: %v", group.ID, err)

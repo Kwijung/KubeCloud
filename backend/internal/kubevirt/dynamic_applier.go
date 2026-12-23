@@ -330,6 +330,27 @@ func (a *DynamicApplier) SetVirtualMachineRunStrategy(ctx context.Context, names
 	return err
 }
 
+func (a *DynamicApplier) MutateVirtualMachine(ctx context.Context, namespace string, name string, mutate func(vm map[string]any) bool) error {
+	if a == nil || a.client == nil {
+		return fmt.Errorf("dynamic client is not configured")
+	}
+	client := a.client.Resource(schema.GroupVersionResource{Group: "kubevirt.io", Version: "v1", Resource: "virtualmachines"}).Namespace(namespace)
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		vm, err := client.Get(ctx, name, v1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return fmt.Errorf("%s/%s: %w", namespace, name, ErrVirtualMachineNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		if !mutate(vm.Object) {
+			return nil
+		}
+		_, err = client.Update(ctx, vm, v1.UpdateOptions{})
+		return err
+	})
+}
+
 // ErrVirtualMachineNotRunning is returned when KubeVirt refuses a restart because the VM is not running.
 var ErrVirtualMachineNotRunning = errors.New("virtual machine is not running")
 

@@ -18,7 +18,10 @@
 | 정해 둔 vCPU·메모리·디스크 조합 | 머신 타입 | Machine type | 사양, 플레이버, 인스턴스 타입, 사이즈 |
 | 사용자가 직접 정한 vCPU·메모리 | 직접 입력 | Custom | 커스텀 사양 |
 | 가상 머신 부팅 디스크 | 루트 디스크 | Root disk | 부트 디스크 |
-| 추가로 붙이는 디스크 (예정) | 볼륨 | Volume | 블록 스토리지 |
+| 추가로 붙이는 디스크 | 볼륨 | Volume | 블록 스토리지, 데이터 디스크 |
+| 볼륨을 가상 머신에 연결 / 해제 | 붙이기 / 떼기 | Attach / Detach | 연결, 해제, 마운트 |
+| 볼륨 상태 | 만드는 중, 사용 가능, 붙이는 중, 사용 중, 떼는 중, 오류, 클러스터에 없음 | Creating, Available, Attaching, In use, Detaching, Error, Not in cluster | |
+| 게스트 안에서 볼륨이 보이는 경로 | 장치 경로 | Device path | 디바이스명 |
 | 디스크 이미지 | 이미지 | Image | 템플릿 |
 | 모든 프로젝트가 쓰는 이미지 | 공용 이미지 | Public image | 퍼블릭 이미지 |
 | 한 프로젝트만 쓰는 이미지 | 프로젝트 이미지 | Project image | 개인 이미지 |
@@ -28,8 +31,8 @@
 | VPC 안에서만 통신하는 서브넷 | 프라이빗 서브넷 | Private subnet | 비공개 서브넷 |
 | 퍼블릭 서브넷의 외부 출구 | NAT 게이트웨이 | NAT gateway | |
 | VPC 를 고르지 않았을 때 붙는 네트워크 | 기본 파드 네트워크 | Default pod network | Pod 네트워크 |
-| 방화벽 규칙 묶음 (예정) | 보안 그룹 | Security group | 보안그룹 |
-| 외부에서 들어오는 공인 주소 (예정) | 플로팅 IP | Floating IP | 공인 IP, EIP |
+| 방화벽 규칙 묶음 | 보안 그룹 | Security group | 보안그룹 |
+| 외부에서 들어오는 공인 주소 | 플로팅 IP | Floating IP | 공인 IP, EIP |
 | 로그인용 SSH 키 (예정) | 키 페어 | Key pair | 키페어 |
 | 부하 분산 (예정) | 로드 밸런서 | Load balancer | 로드밸런서 |
 | 시작·중지·다시 시작 | 시작, 중지, 다시 시작 | Start, Stop, Restart | 재시작, 재부팅 |
