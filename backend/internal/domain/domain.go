@@ -179,6 +179,8 @@ type VirtualMachineProvisioningPlan struct {
 	Image          Image
 	Subnet         *Subnet
 	CloudInit      *CloudInitConfig
+	// Volumes are attached from the start.
+	Volumes []Volume
 }
 
 type VirtualMachineDetail struct {
