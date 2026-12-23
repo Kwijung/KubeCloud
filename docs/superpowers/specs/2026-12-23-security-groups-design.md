@@ -49,7 +49,7 @@ VPC 서브넷에 붙은 VM으로 들어오고 나가는 트래픽을 보안 그�
 | 규칙 | 허용 규칙만 | 여러 그룹의 규칙이 합집합이 되어 순서를 따질 필요가 없다 |
 | 기존 VM | 그룹 없이 그대로 둔다. 사용자가 연결하면 그때부터 최소 1개를 유지한다 | 업그레이드만으로 통신이 끊기면 안 된다 |
 | 사용 중 삭제 | VM에 붙었거나 다른 그룹의 규칙이 가리키면 거절 | 앞은 OpenStack과 같다(같은 파일 `:266-271`). 뒤는 kube-ovn이 상대 그룹 없는 규칙의 동기화에 실패하기 때문이다 |
-| VPC 삭제 | `default`는 함께 지운다. 다른 그룹이 있으면 거절 | 서브넷이 남은 VPC 삭제를 거절하는 지금 동작과 맞춘다 |
+| VPC 삭제 | 보안 그룹을 모두 함께 지운다 | 서브넷이 남은 VPC는 지울 수 없으므로 이때 그룹을 쓰는 VM이 없고, 그룹은 다른 VPC로 옮길 수 없다. [AWS 콘솔](https://docs.aws.amazon.com/vpc/latest/userguide/delete-vpc.html)도 함께 지우고, CloudStack은 VPC의 ACL을 함께 지운다 (`cloudstack@a0c44ff:server/src/main/java/com/cloud/network/vpc/VpcManagerImpl.java:2802-2815`). 화면은 삭제 확인 창에 함께 지워질 그룹을 보여 준다 |
 
 기존 VM은 그룹이 없으므로 `default`의 "같은 그룹" 주소 목록에 들어가지 않는다. 같은 VPC에 새로 만든 VM은 기존 VM이 먼저 거는 접속을 받지 않는다. 기존 VM에도 `default`를 연결하면 풀린다.
 
@@ -107,7 +107,6 @@ VPC 서브넷에 붙은 VM으로 들어오고 나가는 트래픽을 보안 그�
 | `SECURITY_GROUP_IS_DEFAULT` | 409 | `default` 삭제 |
 | `SECURITY_GROUP_IN_USE` | 409 | VM에 붙어 있음 |
 | `SECURITY_GROUP_REFERENCED` | 409 | 다른 그룹의 규칙이 가리킴 |
-| `NETWORK_HAS_SECURITY_GROUPS` | 409 | VPC 삭제 시 `default` 아닌 그룹이 있음 |
 | `VPC_NETWORKING_UNAVAILABLE` | 409 | VPC 네트워킹이 없는 클러스터에서 만들거나 바꿈 |
 | `SECURITY_GROUP_PROVISION_FAILED` | 502 | 클러스터 반영 실패. DB는 되돌린다 |
 
@@ -146,7 +145,7 @@ virtual_machine_security_groups(vm_id → virtual_machines ON DELETE CASCADE,
 ## 7. 검증
 
 - 단위 테스트: 규칙 검증, 매니페스트, 어노테이션 patch 순서와 꺼진 VM, 라우터의 오류 코드와 되돌리기.
-- 저장소 테스트(Postgres): `default` 생성과 기존 VPC 채우기, 중복 규칙, 삭제 거절 세 가지, 스키마 두 번 적용.
+- 저장소 테스트(Postgres): `default` 생성과 기존 VPC 채우기, 중복 규칙, 삭제 거절 세 가지, 서로 참조하는 그룹이 있는 VPC 삭제, 스키마 두 번 적용.
 - e2e (140.99): VM 2대로
   1. 둘 다 `default`: 서로 통신된다.
   2. 한 대를 새 그룹으로 옮긴다: 인바운드가 막힌다.
