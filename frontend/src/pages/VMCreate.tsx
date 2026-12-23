@@ -11,6 +11,8 @@ import { bytesToGib, fill, formatBytes, gibToBytes } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, DescriptionList, Field, Input, PageHeader, Select, Tabs, Textarea } from "../ui";
 
+const unusable = (status: string) => ["Failed", "Missing", "Unavailable"].includes(status);
+
 export function VMCreate() {
   const { t, statusText, errorText } = useI18n();
   const { projectId, projectName } = useProject();
@@ -62,7 +64,7 @@ export function VMCreate() {
   // A VPC picked before the API said the cluster has no VPC networking no longer counts.
   const network = networking ? networks.data?.find((item) => item.id === networkId) : undefined;
   const vpcSubnets = network ? subnets.byNetwork.get(network.id) ?? [] : [];
-  const subnet = vpcSubnets.find((item) => item.id === subnetId);
+  const subnet = vpcSubnets.find((item) => item.id === subnetId && !unusable(item.status));
 
   // Pick the first ready image, then keep the machine type one whose disk holds the image.
   useEffect(() => {
@@ -317,6 +319,8 @@ export function VMCreate() {
                                 name="subnet"
                                 value={item.id}
                                 checked={item.id === subnetId}
+                                // A subnet the cluster failed to set up, or no longer has, cannot take a VM.
+                                disabled={unusable(item.status)}
                                 onChange={() => setSubnetId(item.id)}
                               />
                               <span className="row spread">
@@ -326,7 +330,7 @@ export function VMCreate() {
                                 </Badge>
                               </span>
                               <span className="choice-sub">
-                                {item.cidr} · {item.type === "public" ? t.subnetPublicHint : t.subnetPrivateHint}
+                                {item.cidr} · {unusable(item.status) ? statusText(item.status) : item.type === "public" ? t.subnetPublicHint : t.subnetPrivateHint}
                               </span>
                             </label>
                           ))}

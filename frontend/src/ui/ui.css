@@ -739,3 +739,10 @@ code,
   border: 0;
   min-width: 0;
 }
+
+.stack-xs {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}

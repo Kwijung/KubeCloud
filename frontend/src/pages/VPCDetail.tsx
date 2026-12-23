@@ -4,11 +4,11 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useNetworks, useVMs, useVPCNetworking } from "../app/queries";
+import { keys, useNetworks, useVMs, useVPCNetworking, whileSettingUp } from "../app/queries";
 import { fill } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, Empty, IconButton, PageHeader, Spinner, useConfirm } from "../ui";
-import { SubnetAddDialog } from "./subnetParts";
+import { NetworkStatus, SubnetAddDialog } from "./subnetParts";
 
 export function VPCDetail() {
   const { t, statusText, errorText } = useI18n();
@@ -23,6 +23,7 @@ export function VPCDetail() {
   const subnets = useQuery({
     queryKey: keys.subnets(projectId, networkId),
     queryFn: () => api.subnets(projectId, networkId),
+    refetchInterval: whileSettingUp,
   });
   const [creating, setCreating] = useState(false);
 
@@ -96,9 +97,7 @@ export function VPCDetail() {
           </span>
         }
         badge={
-          <Badge tone={statusTone(network.status)} dot>
-            {statusText(network.status)}
-          </Badge>
+          <NetworkStatus status={network.status} message={network.statusMessage} />
         }
         subtitle={network.cidr ? `${network.cidr} · ${t.vpcIsolated}` : t.vpcLegacy}
         actions={
@@ -157,6 +156,7 @@ export function VPCDetail() {
                 <tr>
                   <th>{t.subnetName}</th>
                   <th>{t.subnetType}</th>
+                  <th>{t.status}</th>
                   <th>{t.vpcCidr}</th>
                   <th>{t.subnetGateway}</th>
                   <th>{t.subnetEgress}</th>
@@ -176,6 +176,9 @@ export function VPCDetail() {
                       <Badge tone={subnet.type === "public" ? "info" : "neutral"}>
                         {subnet.type === "public" ? t.subnetPublic : t.subnetPrivate}
                       </Badge>
+                    </td>
+                    <td>
+                      <NetworkStatus status={subnet.status} message={subnet.statusMessage} />
                     </td>
                     <td className="mono">{subnet.cidr}</td>
                     <td className="mono">{subnet.gateway}</td>

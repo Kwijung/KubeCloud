@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
 	storepkg "github.com/kloudia/kloudia/backend/internal/store"
@@ -181,4 +182,49 @@ func refuseWithoutVPCNetworking(w http.ResponseWriter, deps Dependencies) bool {
 	}
 	writeError(w, http.StatusConflict, "VPC_NETWORKING_UNAVAILABLE", "this cluster has no VPC networking")
 	return true
+}
+
+// statusReadTimeout bounds each cluster read in a list, so a slow API server costs a stale status, not the list.
+const statusReadTimeout = 3 * time.Second
+
+// liveNetworkStatus replaces a VPC's stored status, which only says the record was saved, with what the cluster
+// reports. On a cluster without VPC networking nothing was made, so the VPC is Unavailable. If the cluster
+// cannot be read the stored status stays.
+func liveNetworkStatus(ctx context.Context, deps Dependencies, network domain.Network) domain.Network {
+	if deps.VPCNetworkingUnavailable {
+		network.Status = "Unavailable"
+		return network
+	}
+	if deps.NetworkStatusReader == nil {
+		return network
+	}
+	ctx, cancel := context.WithTimeout(ctx, statusReadTimeout)
+	defer cancel()
+	status, message, err := deps.NetworkStatusReader.GetNetworkStatus(ctx, network)
+	if err != nil {
+		log.Printf("read vpc %s status: %v", network.ID, err)
+		return network
+	}
+	network.Status, network.StatusMessage = status, message
+	return network
+}
+
+// liveSubnetStatus is liveNetworkStatus for a subnet.
+func liveSubnetStatus(ctx context.Context, deps Dependencies, subnet domain.Subnet) domain.Subnet {
+	if deps.VPCNetworkingUnavailable {
+		subnet.Status = "Unavailable"
+		return subnet
+	}
+	if deps.NetworkStatusReader == nil {
+		return subnet
+	}
+	ctx, cancel := context.WithTimeout(ctx, statusReadTimeout)
+	defer cancel()
+	status, message, err := deps.NetworkStatusReader.GetSubnetStatus(ctx, subnet)
+	if err != nil {
+		log.Printf("read subnet %s status: %v", subnet.ID, err)
+		return subnet
+	}
+	subnet.Status, subnet.StatusMessage = status, message
+	return subnet
 }

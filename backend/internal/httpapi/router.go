@@ -77,6 +77,13 @@ type StatusReader interface {
 	GetPreflight(ctx context.Context) (domain.PreflightResult, error)
 }
 
+// NetworkStatusReader reads how far the cluster has got with a VPC or subnet: Ready, Provisioning, Failed
+// (with a message) or Missing.
+type NetworkStatusReader interface {
+	GetNetworkStatus(ctx context.Context, network domain.Network) (status string, message string, err error)
+	GetSubnetStatus(ctx context.Context, subnet domain.Subnet) (status string, message string, err error)
+}
+
 type ConsoleStreamer interface {
 	StreamVirtualMachineConsole(w http.ResponseWriter, r *http.Request, vm domain.VirtualMachine) error
 	// ConsoleInUse reports whether a browser is connected to the VM's console; connecting again cuts it off.
@@ -209,6 +216,8 @@ type Dependencies struct {
 	ReservedCIDRs []netip.Prefix
 	// ImageProber reads image sizes at registration; nil skips it.
 	ImageProber ImageProber
+	// NetworkStatusReader reports VPCs' and subnets' state in the cluster; nil keeps the stored status.
+	NetworkStatusReader NetworkStatusReader
 	// VPCNetworkingUnavailable is set when VMs are provisioned but VPC networking (kube-ovn) is not: a VM
 	// attached to a subnet would never start, so VM creation with a subnet is refused.
 	VPCNetworkingUnavailable bool
@@ -626,6 +635,9 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			writeError(w, http.StatusInternalServerError, "NETWORKS_UNAVAILABLE", "failed to list networks")
 			return
 		}
+		for i := range networks {
+			networks[i] = liveNetworkStatus(r.Context(), deps, networks[i])
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"data": networks})
 	})
 
@@ -743,6 +755,9 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "SUBNETS_UNAVAILABLE", "failed to list subnets")
 			return
+		}
+		for i := range subnets {
+			subnets[i] = liveSubnetStatus(r.Context(), deps, subnets[i])
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"data": subnets})
 	})

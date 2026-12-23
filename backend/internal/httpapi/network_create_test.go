@@ -204,3 +204,50 @@ func TestVPCNetworkingOff(t *testing.T) {
 		t.Fatalf("stored %v %v", store.networks, store.subnets)
 	}
 }
+
+type fakeNetworkStatusReader struct{}
+
+func (fakeNetworkStatusReader) GetNetworkStatus(context.Context, domain.Network) (string, string, error) {
+	return "Provisioning", "", nil
+}
+
+func (fakeNetworkStatusReader) GetSubnetStatus(_ context.Context, s domain.Subnet) (string, string, error) {
+	if s.Name == "bad" {
+		return "Failed", "cidr conflict", nil
+	}
+	return "", "", errors.New("cluster unreachable")
+}
+
+// Listed VPCs and subnets show the cluster's state, keep the stored one when the cluster cannot be read, and
+// are Unavailable on a cluster without VPC networking.
+func TestListsShowClusterStatus(t *testing.T) {
+	store := &fakeCatalogStore{}
+	router := NewRouterWithDependencies(Dependencies{Version: "test", Store: store, NetworkProvisioner: &recordingNetworkProvisioner{}, NetworkStatusReader: fakeNetworkStatusReader{}})
+	if rec := createNetworkRequest(router, `{"name":"app","cidr":"10.20.0.0/16","subnets":[{"name":"bad","cidr":"10.20.1.0/24"},{"name":"ok","cidr":"10.20.2.0/24"}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	get := func(router http.Handler, path string) []map[string]any {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		var body struct{ Data []map[string]any }
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: %s", path, rec.Body.String())
+		}
+		return body.Data
+	}
+	if got := get(router, "/api/v1/projects/platform/networks"); got[0]["status"] != "Provisioning" {
+		t.Fatalf("vpc %v", got)
+	}
+	subnets := get(router, "/api/v1/projects/platform/networks/platform-app/subnets")
+	if subnets[0]["status"] != "Failed" || subnets[0]["statusMessage"] != "cidr conflict" || subnets[1]["status"] != "Ready" {
+		t.Fatalf("subnets %v", subnets)
+	}
+
+	off := NewRouterWithDependencies(Dependencies{Version: "test", Store: store, VPCNetworkingUnavailable: true})
+	if got := get(off, "/api/v1/projects/platform/networks"); got[0]["status"] != "Unavailable" {
+		t.Fatalf("vpc without networking %v", got)
+	}
+	if got := get(off, "/api/v1/projects/platform/networks/platform-app/subnets"); got[0]["status"] != "Unavailable" {
+		t.Fatalf("subnet without networking %v", got)
+	}
+}

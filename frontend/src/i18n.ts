@@ -77,6 +77,7 @@ const ko = {
   statusReady: "사용 가능",
   statusFailed: "실패",
   statusMissing: "리소스 없음",
+  statusUnavailable: "사용 불가",
   statusPending: "대기",
   statusOk: "정상",
   statusDegraded: "저하",
@@ -488,6 +489,7 @@ const en: Messages = {
   statusReady: "Available",
   statusFailed: "Failed",
   statusMissing: "Missing",
+  statusUnavailable: "Unavailable",
   statusPending: "Pending",
   statusOk: "OK",
   statusDegraded: "Degraded",
@@ -909,6 +911,7 @@ const statusKeys: Record<string, keyof Messages> = {
   available: "statusReady",
   failed: "statusFailed",
   missing: "statusMissing",
+  unavailable: "statusUnavailable",
   pending: "statusPending",
   ok: "statusOk",
   degraded: "statusDegraded",
@@ -939,6 +942,7 @@ export function statusTone(status: string): Tone {
     case "pending":
       return "info";
     case "degraded":
+    case "unavailable":
     case "warning":
     case "warn":
       return "warning";
