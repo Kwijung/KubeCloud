@@ -189,6 +189,18 @@ UPDATE images SET status = 'Ready' WHERE id = 'data-ubuntu-22' AND status = 'Imp
 ALTER TABLE networks
   ADD COLUMN IF NOT EXISTS cidr text;
 
+-- Volumes are extra disks. Deleting a VM detaches its volumes; they stay until deleted on their own.
+CREATE TABLE IF NOT EXISTS volumes (
+  id text PRIMARY KEY,
+  project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  size_bytes bigint NOT NULL CHECK (size_bytes > 0),
+  vm_id text REFERENCES virtual_machines(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (project_id, name)
+);
+CREATE INDEX IF NOT EXISTS volumes_vm_id ON volumes (vm_id);
+
 INSERT INTO projects (id, name, description)
 VALUES
   ('platform', 'Platform', 'Shared platform engineering workspace'),
