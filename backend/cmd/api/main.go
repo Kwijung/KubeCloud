@@ -101,6 +101,20 @@ func main() {
 				deps.OVNExternalNetwork = cfg.OVNExternalNetwork
 				log.Printf("network provisioning enabled: externalNetwork=%s", cfg.OVNExternalNetwork)
 			}
+			deps.FloatingIPRanges, err = cfg.FloatingIPRanges()
+			if err != nil {
+				log.Fatalf("config: %v", err)
+			}
+			deps.FloatingIPNetwork = cfg.OVNExternalNetwork
+			networkProvisioner.UseFloatingIPs(db.ListNetworkFloatingIPs)
+			// After the egress mode is set, which decides the gateway. Without a range there may still be
+			// attached addresses from before it was removed.
+			syncCtx, cancelSync = context.WithTimeout(context.Background(), time.Minute)
+			if err := networkProvisioner.SyncFloatingIPs(syncCtx, db.ListFloatingIPNetworks); err != nil {
+				log.Printf("sync floating ips: %v", err)
+			}
+			cancelSync()
+			log.Printf("floating ips: range=%q", cfg.FloatingIPRange)
 		} else {
 			deps.VPCNetworkingUnavailable = true
 			log.Printf("network provisioning disabled: VPCs and subnets cannot be created, and VMs use the default pod network")

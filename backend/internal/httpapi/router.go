@@ -56,6 +56,13 @@ type Store interface {
 	ListSecurityGroupVMs(ctx context.Context, projectID, groupID string) ([]domain.SecurityGroupVM, error)
 	ListVirtualMachineSecurityGroups(ctx context.Context, projectID, vmID string) ([]domain.SecurityGroupRef, error)
 	SetVirtualMachineSecurityGroups(ctx context.Context, projectID, vmID string, groupIDs []string) ([]domain.SecurityGroupRef, error)
+	ListFloatingIPs(ctx context.Context, projectID string) ([]domain.FloatingIP, error)
+	GetFloatingIP(ctx context.Context, projectID, id string) (domain.FloatingIP, error)
+	GetFloatingIPOfTarget(ctx context.Context, projectID, targetType, targetID string) (domain.FloatingIP, error)
+	AllocateFloatingIP(ctx context.Context, projectID string, ranges []domain.IPRange) (domain.FloatingIP, error)
+	ReleaseFloatingIP(ctx context.Context, projectID, id string) error
+	AttachFloatingIP(ctx context.Context, projectID, id string, target domain.FloatingIPTarget) (domain.FloatingIP, error)
+	DetachFloatingIP(ctx context.Context, projectID, id string) (domain.FloatingIP, error)
 }
 
 // ImageProber reads an image's virtual disk size from its URL.
@@ -97,6 +104,8 @@ type NetworkStatusReader interface {
 	HasExternalNetwork(ctx context.Context, name string) (bool, error)
 	// VirtualMachineIPs returns the address of each running VM of a project by VM ID.
 	VirtualMachineIPs(ctx context.Context, projectID string) (map[string]string, error)
+	// ReadyFloatingIPs returns the cluster names of the floating IP attachments that work.
+	ReadyFloatingIPs(ctx context.Context) (map[string]bool, error)
 }
 
 type ConsoleStreamer interface {
@@ -170,6 +179,10 @@ type NetworkProvisioner interface {
 	DeleteSecurityGroup(ctx context.Context, group domain.SecurityGroup) error
 	// SetVirtualMachineSecurityGroups replaces the groups of a VM, running or not, without restarting it.
 	SetVirtualMachineSecurityGroups(ctx context.Context, vm domain.VirtualMachine, subnet domain.Subnet, groups []domain.SecurityGroupRef) error
+	// AttachFloatingIP and DetachFloatingIP follow the database, which is changed first. publicSubnets are the
+	// VPC's public subnets.
+	AttachFloatingIP(ctx context.Context, ovnVPCName string, ip domain.FloatingIP, publicSubnets []domain.Subnet) error
+	DetachFloatingIP(ctx context.Context, ovnVPCName string, ip domain.FloatingIP, publicSubnets []domain.Subnet) error
 }
 
 type noopNetworkProvisioner struct{}
@@ -183,6 +196,12 @@ func (noopNetworkProvisioner) DeleteSecurityGroup(context.Context, domain.Securi
 	return nil
 }
 func (noopNetworkProvisioner) SetVirtualMachineSecurityGroups(context.Context, domain.VirtualMachine, domain.Subnet, []domain.SecurityGroupRef) error {
+	return nil
+}
+func (noopNetworkProvisioner) AttachFloatingIP(context.Context, string, domain.FloatingIP, []domain.Subnet) error {
+	return nil
+}
+func (noopNetworkProvisioner) DetachFloatingIP(context.Context, string, domain.FloatingIP, []domain.Subnet) error {
 	return nil
 }
 func (noopNetworkProvisioner) CreateSubnet(context.Context, string, domain.Subnet, []domain.Subnet) error {
@@ -249,6 +268,10 @@ type Dependencies struct {
 	NetworkStatusReader NetworkStatusReader
 	// OVNExternalNetwork names the kube-ovn external network public subnets egress through.
 	OVNExternalNetwork string
+	// FloatingIPRanges are the addresses floating IPs are allocated from; none turns them off.
+	FloatingIPRanges []domain.IPRange
+	// FloatingIPNetwork names the kube-ovn external network those addresses are on.
+	FloatingIPNetwork string
 	// VPCNetworkingUnavailable is set when VMs are provisioned but VPC networking (kube-ovn) is not: a VM
 	// attached to a subnet would never start, so VM creation with a subnet is refused.
 	VPCNetworkingUnavailable bool
@@ -300,6 +323,7 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 		networkProvisioner = noopNetworkProvisioner{}
 	}
 	locks := &vpcLocks{}
+	floatingIPs := floatingIPRoutes{deps, store, networkProvisioner, locks}
 	router := chi.NewRouter()
 	router.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"http://localhost:5173", "http://localhost:5174", "http://127.0.0.1:5173", "http://127.0.0.1:5174"},
@@ -331,6 +355,8 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			"vpcNetworking": !deps.VPCNetworkingUnavailable,
 			// The console offers private subnets only when this is false.
 			"publicSubnets": publicSubnetsAvailable(r.Context(), deps),
+			// The console hides floating IPs when this is false.
+			"floatingIps": floatingIPsAvailable(r.Context(), deps),
 		})
 	})
 
@@ -461,6 +487,11 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			writeError(w, http.StatusInternalServerError, "VM_DETAIL_UNAVAILABLE", "failed to read virtual machine detail")
 			return
 		}
+		if f, err := store.GetFloatingIPOfTarget(r.Context(), vm.ProjectID, domain.FloatingIPTargetVM, vm.ID); err == nil {
+			detail.FloatingIP = &domain.FloatingIPRef{ID: f.ID, Address: f.Address}
+		} else if !errors.Is(err, storepkg.ErrNotFound) {
+			log.Printf("vm %s: read floating ip: %v", vm.ID, err)
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"data": detail})
 	})
 
@@ -561,6 +592,12 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
 			return
 		}
+		unlock, apiErr := floatingIPs.lockForDelete(r.Context(), vm)
+		if apiErr != nil {
+			apiErr.write(w)
+			return
+		}
+		defer unlock()
 		if provisioner != nil {
 			if err := provisioner.DeleteVirtualMachine(r.Context(), vm); err != nil {
 				writeError(w, http.StatusBadGateway, "VM_DELETE_FAILED", "failed to delete virtual machine resources")
@@ -953,6 +990,7 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 	})
 
 	securityGroupRoutes{deps, store, networkProvisioner, locks}.register(router)
+	floatingIPs.register(router)
 
 	return router
 }

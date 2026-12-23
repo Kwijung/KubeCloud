@@ -14,6 +14,8 @@ type recordingApplier struct {
 	patchErr         error
 	patchErrs        map[string]error // by kind
 	patchedPods      []podPatch
+	ensured          []map[string]any
+	floatingIPs      []string // what ListFloatingIPs returns
 	securityGroups   []string // what ListSecurityGroups returns
 	runStrategies    []string
 	restarted        []string
@@ -22,6 +24,15 @@ type recordingApplier struct {
 func (a *recordingApplier) Apply(_ context.Context, resource map[string]any) error {
 	a.resources = append(a.resources, resource)
 	return nil
+}
+
+func (a *recordingApplier) Ensure(_ context.Context, resource map[string]any) error {
+	a.ensured = append(a.ensured, resource)
+	return nil
+}
+
+func (a *recordingApplier) ListFloatingIPs(context.Context) ([]string, error) {
+	return a.floatingIPs, nil
 }
 
 func (a *recordingApplier) Delete(_ context.Context, resource map[string]any) error {

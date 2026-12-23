@@ -16,6 +16,8 @@ type NetworkProvisioner struct {
 	// nodeEgress is set in the node egress mode: public subnets leave through a gateway pod instead of a
 	// kube-ovn NAT gateway with EIPs.
 	nodeEgress *nodeEgress
+	// floatingIPs lists a VPC's attached floating IPs; nil when there are none to keep.
+	floatingIPs FloatingIPLookup
 }
 
 type nodeEgress struct {
@@ -54,6 +56,9 @@ func (p *NetworkProvisioner) DeleteNetwork(ctx context.Context, network domain.N
 	// left behind by a failed subnet deletion.
 	if p.nodeEgress != nil {
 		if err := p.applier.Delete(ctx, egressGatewayRef(p.namespace, network.OVNVPCName)); err != nil {
+			return err
+		}
+		if err := p.applier.Delete(ctx, kubeOVNReference("VpcNatGateway", floatingIPGatewayName(network.OVNVPCName))); err != nil {
 			return err
 		}
 	} else if err := p.applier.Delete(ctx, natGatewayRef(network.OVNVPCName)); err != nil {
@@ -176,5 +181,11 @@ func (p *NetworkProvisioner) patchEgressRoutes(ctx context.Context, ovnVPCName s
 	for _, s := range publicSubnets {
 		cidrs = append(cidrs, s.CIDR)
 	}
-	return p.applier.Patch(ctx, BuildVPCEgressRoutePatch(ovnVPCName, lanIP, cidrs))
+	patch := BuildVPCEgressRoutePatch(ovnVPCName, lanIP, cidrs)
+	if p.nodeEgress != nil {
+		if err := p.addFloatingIPRoutes(ctx, patch, ovnVPCName, anchor); err != nil {
+			return err
+		}
+	}
+	return p.applier.Patch(ctx, patch)
 }

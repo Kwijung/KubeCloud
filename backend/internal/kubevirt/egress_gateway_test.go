@@ -127,7 +127,7 @@ func TestNodeEgressDeleteNetworkRemovesGatewayThenVpc(t *testing.T) {
 	if err := p.DeleteNetwork(context.Background(), domain.Network{OVNVPCName: "kloudia-vpc-x"}); err != nil {
 		t.Fatalf("DeleteNetwork: %v", err)
 	}
-	assertKinds(t, "deleted", applier.deletedResources, []string{"Deployment", "Vpc"})
+	assertKinds(t, "deleted", applier.deletedResources, []string{"Deployment", "VpcNatGateway", "Vpc"})
 	if ns := applier.deletedResources[0]["metadata"].(map[string]any)["namespace"]; ns != "kloudia-vms" {
 		t.Fatalf("gateway namespace = %v", ns)
 	}
@@ -146,7 +146,7 @@ func TestEgressGatewayMACIsStableAndLocal(t *testing.T) {
 func TestPublicSubnetExcludesGatewayAddress(t *testing.T) {
 	public := BuildSubnetResource("kloudia-vms", "kloudia-vpc-x", publicSubnet("a", "10.0.0.0/24", 0))
 	excluded := public["spec"].(map[string]any)["excludeIps"]
-	if ips, ok := excluded.([]any); !ok || len(ips) != 1 || ips[0] != "10.0.0.254" {
+	if ips, ok := excluded.([]any); !ok || len(ips) != 2 || ips[0] != "10.0.0.254" || ips[1] != "10.0.0.253" {
 		t.Fatalf("public excludeIps = %#v", excluded)
 	}
 	private := publicSubnet("b", "10.0.1.0/24", 0)

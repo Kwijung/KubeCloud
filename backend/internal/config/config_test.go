@@ -118,3 +118,20 @@ func TestEgressBlocksPrivateRangesByDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestFloatingIPRanges(t *testing.T) {
+	if got, err := Load().FloatingIPRanges(); err != nil || len(got) != 0 {
+		t.Fatalf("default: %v %v", got, err)
+	}
+	t.Setenv("KLOUDIA_FLOATING_IP_RANGE", "172.31.50.243-172.31.50.249, 172.31.50.200")
+	got, err := Load().FloatingIPRanges()
+	if err != nil || len(got) != 2 || got[0].First.String() != "172.31.50.243" || got[0].Last.String() != "172.31.50.249" || got[1].First != got[1].Last {
+		t.Fatalf("got %v %v", got, err)
+	}
+	for _, bad := range []string{"172.31.50.249-172.31.50.243", "172.31.50.0/24", "x", "::1"} {
+		t.Setenv("KLOUDIA_FLOATING_IP_RANGE", bad)
+		if _, err := Load().FloatingIPRanges(); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}

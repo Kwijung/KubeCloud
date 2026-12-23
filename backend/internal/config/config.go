@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+
+	"github.com/kloudia/kloudia/backend/internal/domain"
 )
 
 type Config struct {
@@ -27,6 +29,10 @@ type Config struct {
 	// egress gateway, on top of ReservedCIDRs and link-local. The default is every private and shared range,
 	// which covers the node network and anything else the nodes can reach privately.
 	EgressBlockedCIDRs string
+	// FloatingIPRange is a comma-separated list of the addresses given out as floating IPs, each one address
+	// or a "first-last" range. They must be on OVNExternalNetwork and in its excludeIps, so kube-ovn does not
+	// hand them out itself. Empty turns floating IPs off.
+	FloatingIPRange string
 	// ReservedCIDRs is a comma-separated list of ranges VPC CIDRs must not overlap: the cluster's pod,
 	// service and kube-ovn internal ranges, plus the node network when NAT egress uses it.
 	ReservedCIDRs string
@@ -51,11 +57,33 @@ func Load() Config {
 		EgressMode:                 env("KLOUDIA_EGRESS_MODE", "eip"),
 		EgressGatewayImage:         env("KLOUDIA_EGRESS_GATEWAY_IMAGE", "docker.io/kubeovn/kube-ovn:v1.16.14"),
 		EgressBlockedCIDRs:         env("KLOUDIA_EGRESS_BLOCKED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"),
+		FloatingIPRange:            env("KLOUDIA_FLOATING_IP_RANGE", ""),
 		// Defaults: Cilium pod CIDR, Kubernetes service CIDR, kube-ovn default and join subnets.
 		VMDNSServers:           env("KLOUDIA_VM_DNS_SERVERS", ""),
 		KubeVirtDiskAccessMode: env("KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE", "ReadWriteOnce"),
 		ReservedCIDRs:          env("KLOUDIA_RESERVED_CIDRS", "10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16"),
 	}
+}
+
+// FloatingIPRanges parses FloatingIPRange.
+func (c Config) FloatingIPRanges() ([]domain.IPRange, error) {
+	var ranges []domain.IPRange
+	for _, raw := range strings.Split(c.FloatingIPRange, ",") {
+		if raw = strings.TrimSpace(raw); raw == "" {
+			continue
+		}
+		first, last, isRange := strings.Cut(raw, "-")
+		if !isRange {
+			last = first
+		}
+		a, errA := netip.ParseAddr(strings.TrimSpace(first))
+		b, errB := netip.ParseAddr(strings.TrimSpace(last))
+		if errA != nil || errB != nil || !a.Is4() || !b.Is4() || b.Less(a) {
+			return nil, fmt.Errorf("KLOUDIA_FLOATING_IP_RANGE: %q must be an ipv4 address or first-last", raw)
+		}
+		ranges = append(ranges, domain.IPRange{First: a, Last: b})
+	}
+	return ranges, nil
 }
 
 // ReservedPrefixes parses ReservedCIDRs.

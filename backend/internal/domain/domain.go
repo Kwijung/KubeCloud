@@ -203,6 +203,7 @@ type VirtualMachineDetail struct {
 	Network *Network `json:"network,omitempty"`
 	// SecurityGroups is empty for a VM on the pod network and for one created before security groups existed.
 	SecurityGroups []SecurityGroupRef `json:"securityGroups"`
+	FloatingIP     *FloatingIPRef     `json:"floatingIp,omitempty"`
 }
 
 type RuntimeEvent struct {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -88,6 +89,48 @@ func (a *DynamicApplier) Apply(ctx context.Context, resource map[string]any) err
 		_, err = resourceClient.Update(ctx, obj, v1.UpdateOptions{})
 		return err
 	})
+}
+
+func (a *DynamicApplier) Ensure(ctx context.Context, resource map[string]any) error {
+	if a == nil || a.client == nil {
+		return fmt.Errorf("dynamic client is not configured")
+	}
+	gvr, namespaced, err := resourceMapping(resource)
+	if err != nil {
+		return err
+	}
+	obj := &unstructured.Unstructured{Object: resource}
+	var resourceClient dynamic.ResourceInterface = a.client.Resource(gvr)
+	if namespaced {
+		resourceClient = a.client.Resource(gvr).Namespace(obj.GetNamespace())
+	}
+	_, err = resourceClient.Create(ctx, obj, v1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		return nil
+	}
+	return err
+}
+
+func (a *DynamicApplier) ListFloatingIPs(ctx context.Context) ([]string, error) {
+	if a == nil || a.client == nil {
+		return nil, fmt.Errorf("dynamic client is not configured")
+	}
+	var names []string
+	seen := map[string]bool{}
+	for _, gvr := range []schema.GroupVersionResource{ovnIptablesEIPs, ovnIptablesFIPRules} {
+		list, err := a.client.Resource(gvr).List(ctx, v1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		for i := range list.Items {
+			// By name, not label: kube-ovn writes its own labels on these.
+			if name := list.Items[i].GetName(); strings.HasPrefix(name, floatingIPPrefix) && !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	return names, nil
 }
 
 func (a *DynamicApplier) Delete(ctx context.Context, resource map[string]any) error {
@@ -252,7 +295,9 @@ func resourceMapping(resource map[string]any) (schema.GroupVersionResource, bool
 	case apiVersion == "kubeovn.io/v1" && kind == "VpcNatGateway":
 		return schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "vpc-nat-gateways"}, false, nil
 	case apiVersion == "kubeovn.io/v1" && kind == "IptablesEIP":
-		return schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "iptables-eips"}, false, nil
+		return ovnIptablesEIPs, false, nil
+	case apiVersion == "kubeovn.io/v1" && kind == "IptablesFIPRule":
+		return ovnIptablesFIPRules, false, nil
 	case apiVersion == "apps/v1" && kind == "Deployment":
 		return schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}, true, nil
 	case apiVersion == "kubeovn.io/v1" && kind == "IptablesSnatRule":
