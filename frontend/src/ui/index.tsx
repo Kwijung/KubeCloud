@@ -3,8 +3,10 @@ import { AlertCircle, CheckCircle2, Info, Loader2, TriangleAlert, X } from "luci
 import type { LucideIcon } from "lucide-react";
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Breadcrumbs } from "./list";
 import "./ui.css";
+
+export * from "./list";
 
 export type Tone = "neutral" | "success" | "warning" | "error" | "info";
 
@@ -106,15 +108,7 @@ export function PageHeader({
 }) {
   return (
     <div className="page-header">
-      {crumbs && crumbs.length > 0 && (
-        <nav className="crumbs" aria-label="breadcrumb">
-          {crumbs.map((crumb, index) => (
-            <span key={`${crumb.label}-${index}`}>
-              {crumb.to ? <Link to={crumb.to}>{crumb.label}</Link> : <span aria-current="page">{crumb.label}</span>}
-            </span>
-          ))}
-        </nav>
-      )}
+      {crumbs && crumbs.length > 0 && <Breadcrumbs crumbs={crumbs} />}
       <div className="page-header-row">
         <div className="page-header-text">
           <div className="page-title-row">

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Play, Plus, RefreshCw, Search, Server, Square, Trash2 } from "lucide-react";
+import { Play, Plus, RefreshCw, RotateCw, Search, Server, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
@@ -7,9 +7,10 @@ import { projectPath, useProject } from "../app/Layout";
 import { machineTypeMap, machineTypeName, keys, LIST_REFRESH_MS, useAllSubnets, useAllMachineTypes, useImages, useNetworks, useVMs } from "../app/queries";
 import { fill, formatBytes, formatDateTime } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import { Alert, Badge, Button, Card, Empty, IconButton, Input, PageHeader, Select, Spinner, useConfirm } from "../ui";
+import { ActionMenu, Alert, Badge, Breadcrumbs, Button, Empty, IconButton, Input, ListCard, Select, Spinner, useConfirm, useSelection } from "../ui";
+import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
 
-type BulkAction = "start" | "stop" | "delete";
+type PowerAction = "start" | "stop" | "restart";
 
 export function VMList() {
   const { t, language, statusText, errorText } = useI18n();
@@ -25,9 +26,10 @@ export function VMList() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [vpcFilter, setVpcFilter] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState<BulkAction | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [bulkError, setBulkError] = useState("");
+  const failureText = useDeleteFailureText();
 
   const imageNames = new Map((images.data ?? []).map((image) => [image.id, image.name]));
   const networkNames = new Map((networks.data ?? []).map((network) => [network.id, network.name]));
@@ -47,54 +49,45 @@ export function VMList() {
       [vm.name, vm.id, imageNames.get(vm.imageId) ?? vm.imageId].some((value) => value.toLowerCase().includes(query))
     );
   });
-  // Selection only counts VMs that are still listed and visible.
-  const selectedVMs = visible.filter((vm) => selected.has(vm.id));
-  const allSelected = visible.length > 0 && selectedVMs.length === visible.length;
+  const selection = useSelection(visible, (vm) => vm.id);
+  // Each power action goes only to the picked VMs it applies to.
+  const targetsOf: Record<PowerAction, typeof all> = {
+    start: selection.picked.filter((vm) => vm.status === "Stopped"),
+    stop: selection.picked.filter((vm) => vm.status === "Running"),
+    restart: selection.picked.filter((vm) => vm.status === "Running"),
+  };
 
-  function toggle(id: string) {
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  }
-
-  async function runBulk(action: BulkAction) {
-    const targets = selectedVMs;
+  async function runPower(action: PowerAction) {
+    const targets = targetsOf[action];
     if (targets.length === 0) {
       return;
     }
     const names = targets.map((vm) => vm.name).join(", ");
     if (action !== "start") {
       const ok = await confirm({
-        title: action === "delete" ? t.vmDeleteConfirmTitle : t.vmStopConfirmTitle,
-        message: fill(action === "delete" ? t.vmDeleteConfirm : t.vmStopConfirm, { names }),
-        confirmLabel: action === "delete" ? t.vmDelete : t.vmStop,
+        title: action === "stop" ? t.vmStopConfirmTitle : t.vmRestartConfirmTitle,
+        message: fill(action === "stop" ? t.vmStopConfirm : t.vmRestartConfirm, { names, name: names }),
+        confirmLabel: action === "stop" ? t.vmStop : t.vmRestart,
         cancelLabel: t.cancel,
-        danger: true,
+        danger: action === "stop",
       });
       if (!ok) {
         return;
       }
     }
-    setBusy(action);
+    setBusy(true);
     setBulkError("");
-    const call = action === "start" ? api.startVM : action === "stop" ? api.stopVM : api.deleteVM;
+    const call = { start: api.startVM, stop: api.stopVM, restart: api.restartVM }[action];
     const results = await Promise.allSettled(targets.map((vm) => call(projectId, vm.id)));
     const failures = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
     if (failures.length > 0) {
       setBulkError(fill(t.vmBulkFailed, { n: failures.length, reason: errorText(failures[0].reason) }));
     }
-    if (action === "delete") {
-      setSelected(new Set());
-    }
-    setBusy(null);
+    setBusy(false);
     await queryClient.invalidateQueries({ queryKey: keys.vms(projectId) });
   }
+
+  const countHint = (n: number) => (n > 0 ? fill(t.vmCountHint, { n }) : undefined);
 
   function networkLabel(subnetId: string | undefined) {
     if (!subnetId) {
@@ -113,80 +106,95 @@ export function VMList() {
 
   return (
     <>
-      <PageHeader
-        crumbs={[{ label: projectName, to: projectPath(projectId) }, { label: t.navVMs }]}
-        title={t.vmTitle}
-        subtitle={fill(t.vmSubtitle, { project: projectName })}
-        actions={
-          <Button variant="primary" icon={Plus} onClick={() => navigate(projectPath(projectId, "vms/new"))}>
-            {t.vmCreate}
-          </Button>
-        }
-      />
+      <Breadcrumbs crumbs={[{ label: projectName, to: projectPath(projectId) }, { label: t.navVMs }]} />
       {bulkError && <Alert tone="error">{bulkError}</Alert>}
-      <Card flush>
-        <div className="toolbar">
-          <div className="toolbar-search row" style={{ flexWrap: "nowrap" }}>
-            <Search size={16} className="muted" aria-hidden />
-            <Input
-              type="search"
-              aria-label={t.vmSearch}
-              placeholder={t.vmSearch}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
+      <ListCard
+        title={t.vmTitle}
+        count={vms.isSuccess ? all.length : undefined}
+        description={fill(t.vmSubtitle, { project: projectName })}
+        actions={
+          <>
+            <ActionMenu
+              label={t.actions}
+              disabled={selection.picked.length === 0}
+              loading={busy}
+              items={[
+                { label: t.vmStart, icon: Play, hint: countHint(targetsOf.start.length), disabled: targetsOf.start.length === 0, onSelect: () => void runPower("start") },
+                { label: t.vmStop, icon: Square, hint: countHint(targetsOf.stop.length), disabled: targetsOf.stop.length === 0, onSelect: () => void runPower("stop") },
+                {
+                  label: t.vmRestart,
+                  icon: RotateCw,
+                  hint: countHint(targetsOf.restart.length),
+                  disabled: targetsOf.restart.length === 0,
+                  onSelect: () => void runPower("restart"),
+                },
+                {
+                  label: t.vmDelete,
+                  icon: Trash2,
+                  hint: countHint(selection.picked.length),
+                  danger: true,
+                  separatorBefore: true,
+                  onSelect: () => {
+                    setBulkError("");
+                    setDeleting(true);
+                  },
+                },
+              ]}
             />
-          </div>
-          <Select
-            className="input select toolbar-filter"
-            aria-label={t.vmFilterStatus}
-            value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value)}
-          >
-            <option value="">
-              {t.vmFilterStatus}: {t.all}
-            </option>
-            {statuses.map((status) => (
-              <option key={status} value={status}>
-                {statusText(status)}
+            <Button variant="primary" icon={Plus} onClick={() => navigate(projectPath(projectId, "vms/new"))}>
+              {t.vmCreate}
+            </Button>
+          </>
+        }
+        filters={
+          <>
+            <div className="toolbar-search row" style={{ flexWrap: "nowrap" }}>
+              <Search size={16} className="muted" aria-hidden />
+              <Input
+                type="search"
+                aria-label={t.vmSearch}
+                placeholder={t.vmSearch}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </div>
+            <Select
+              className="input select toolbar-filter"
+              aria-label={t.vmFilterStatus}
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+            >
+              <option value="">
+                {t.vmFilterStatus}: {t.all}
               </option>
-            ))}
-          </Select>
-          <Select
-            className="input select toolbar-filter"
-            aria-label={t.vmFilterVpc}
-            value={vpcFilter}
-            onChange={(event) => setVpcFilter(event.target.value)}
-          >
-            <option value="">
-              {t.vmFilterVpc}: {t.all}
-            </option>
-            <option value="-">{t.vmDefaultNetwork}</option>
-            {(networks.data ?? []).map((network) => (
-              <option key={network.id} value={network.id}>
-                {network.name}
+              {statuses.map((status) => (
+                <option key={status} value={status}>
+                  {statusText(status)}
+                </option>
+              ))}
+            </Select>
+            <Select
+              className="input select toolbar-filter"
+              aria-label={t.vmFilterVpc}
+              value={vpcFilter}
+              onChange={(event) => setVpcFilter(event.target.value)}
+            >
+              <option value="">
+                {t.vmFilterVpc}: {t.all}
               </option>
-            ))}
-          </Select>
-          <span className="toolbar-spacer" />
-          {selectedVMs.length > 0 && <span className="muted small">{fill(t.selectedCount, { n: selectedVMs.length })}</span>}
-          <Button size="sm" icon={Play} disabled={selectedVMs.length === 0} loading={busy === "start"} onClick={() => runBulk("start")}>
-            {t.vmStart}
-          </Button>
-          <Button size="sm" icon={Square} disabled={selectedVMs.length === 0} loading={busy === "stop"} onClick={() => runBulk("stop")}>
-            {t.vmStop}
-          </Button>
-          <Button
-            size="sm"
-            variant="danger"
-            icon={Trash2}
-            disabled={selectedVMs.length === 0}
-            loading={busy === "delete"}
-            onClick={() => runBulk("delete")}
-          >
-            {t.vmDelete}
-          </Button>
-          <IconButton label={t.refresh} icon={RefreshCw} onClick={() => vms.refetch()} />
-        </div>
+              <option value="-">{t.vmDefaultNetwork}</option>
+              {(networks.data ?? []).map((network) => (
+                <option key={network.id} value={network.id}>
+                  {network.name}
+                </option>
+              ))}
+            </Select>
+            <IconButton label={t.refresh} icon={RefreshCw} onClick={() => vms.refetch()} />
+          </>
+        }
+        selected={selection.picked.length > 0 ? fill(t.selectedCount, { n: selection.picked.length }) : undefined}
+        footer={all.length > 0 ? fill(t.autoRefresh, { s: LIST_REFRESH_MS / 1000 }) : undefined}
+      >
         {vms.isLoading ? (
           <Empty title={<Spinner label={t.loading} />} />
         ) : vms.isError ? (
@@ -208,8 +216,8 @@ export function VMList() {
                     <input
                       type="checkbox"
                       aria-label={t.vmSelectAll}
-                      checked={allSelected}
-                      onChange={() => setSelected(allSelected ? new Set() : new Set(visible.map((vm) => vm.id)))}
+                      checked={selection.allPicked}
+                      onChange={selection.toggleAll}
                     />
                   </th>
                   <th>{t.name}</th>
@@ -223,13 +231,13 @@ export function VMList() {
               <tbody>
                 {visible.map((vm) => {
                   return (
-                    <tr key={vm.id}>
+                    <tr key={vm.id} className={selection.isPicked(vm) ? "is-selected" : undefined}>
                       <td className="col-check">
                         <input
                           type="checkbox"
                           aria-label={fill(t.vmSelect, { name: vm.name })}
-                          checked={selected.has(vm.id)}
-                          onChange={() => toggle(vm.id)}
+                          checked={selection.isPicked(vm)}
+                          onChange={() => selection.toggle(vm)}
                         />
                       </td>
                       <td>
@@ -261,12 +269,23 @@ export function VMList() {
             </table>
           </div>
         )}
-        {all.length > 0 && (
-          <div className="table-footer">
-            {fill(t.totalCount, { n: all.length })} · {fill(t.autoRefresh, { s: LIST_REFRESH_MS / 1000 })}
-          </div>
-        )}
-      </Card>
+      </ListCard>
+
+      {deleting && (
+        <BulkDeleteDialog
+          noun={t.nounVm}
+          message={t.vmDeleteMessage}
+          picks={selection.picked.map((vm) => ({ id: vm.id, name: vm.name, detail: statusText(vm.status) }))}
+          remove={(pick) => api.deleteVM(projectId, pick.id)}
+          onClose={() => setDeleting(false)}
+          onDone={(failures) => {
+            setDeleting(false);
+            setBulkError(failureText(failures));
+            selection.clear();
+            void queryClient.invalidateQueries({ queryKey: keys.vms(projectId) });
+          }}
+        />
+      )}
     </>
   );
 }
