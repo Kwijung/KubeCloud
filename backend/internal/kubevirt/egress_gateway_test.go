@@ -54,7 +54,8 @@ func TestNodeEgressCreatePublicSubnetAppliesGatewayThenRoutes(t *testing.T) {
 		"ROUTED_CIDRS":                "10.0.2.0/24",
 		"BLOCKED_CIDRS":               "10.96.0.0/12 169.254.0.0/16",
 		"k8s.v1.cni.cncf.io/networks": "kloudia-vms/kloudia-net-a",
-		"kloudia-net-a.kloudia-vms.ovn.kubernetes.io/ip_address": "10.0.0.254",
+		"kloudia-net-a.kloudia-vms.ovn.kubernetes.io/ip_address":  "10.0.0.254",
+		"kloudia-net-a.kloudia-vms.ovn.kubernetes.io/mac_address": egressGatewayMAC("kloudia-vpc-x"),
 	}
 	for k, v := range want {
 		if env[k] != v {
@@ -124,5 +125,15 @@ func TestNodeEgressDeleteNetworkRemovesGatewayThenVpc(t *testing.T) {
 	assertKinds(t, "deleted", applier.deletedResources, []string{"Deployment", "Vpc"})
 	if ns := applier.deletedResources[0]["metadata"].(map[string]any)["namespace"]; ns != "kloudia-vms" {
 		t.Fatalf("gateway namespace = %v", ns)
+	}
+}
+
+func TestEgressGatewayMACIsStableAndLocal(t *testing.T) {
+	a, b := egressGatewayMAC("kloudia-vpc-x"), egressGatewayMAC("kloudia-vpc-x")
+	if a != b || a[:3] != "02:" || len(a) != 17 {
+		t.Fatalf("mac = %q, %q", a, b)
+	}
+	if egressGatewayMAC("kloudia-vpc-y") == a {
+		t.Fatal("different VPCs should get different MACs")
 	}
 }

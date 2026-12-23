@@ -1,6 +1,8 @@
 package kubevirt
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -46,6 +48,14 @@ exec sleep infinity
 `
 
 func egressGatewayName(ovnVPCName string) string { return ovnVPCName + "-egress" }
+
+// egressGatewayMAC is the gateway's fixed, locally administered MAC on net1. The VPC router keeps a learned
+// MAC for the gateway's address for minutes (kube-ovn sets mac_binding_age_threshold to 300s), so a pod that
+// came back with a new MAC would black-hole the VPC's outbound traffic until that binding aged out.
+func egressGatewayMAC(ovnVPCName string) string {
+	sum := sha256.Sum256([]byte(ovnVPCName))
+	return fmt.Sprintf("02:%02x:%02x:%02x:%02x:%02x", sum[0], sum[1], sum[2], sum[3], sum[4])
+}
 
 func egressGatewayRef(namespace string, ovnVPCName string) map[string]any {
 	return map[string]any{
@@ -99,8 +109,9 @@ func BuildEgressGatewayResource(namespace string, image string, ovnVPCName strin
 				"metadata": map[string]any{
 					"labels": labels,
 					"annotations": map[string]any{
-						"k8s.v1.cni.cncf.io/networks":                                namespace + "/" + anchor.NADName,
-						nadProvider(namespace, anchor) + ".kubernetes.io/ip_address": lanIP,
+						"k8s.v1.cni.cncf.io/networks":                                 namespace + "/" + anchor.NADName,
+						nadProvider(namespace, anchor) + ".kubernetes.io/ip_address":  lanIP,
+						nadProvider(namespace, anchor) + ".kubernetes.io/mac_address": egressGatewayMAC(ovnVPCName),
 					},
 				},
 				"spec": map[string]any{
