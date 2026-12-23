@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import type { FormEvent } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, api } from "../api";
 import type { SubnetInput } from "../api";
@@ -38,6 +38,12 @@ export function VPCCreate() {
     { key: 2, name: "private", cidr: "10.20.2.0/24", type: "private" },
   ]);
   const [nextKey, setNextKey] = useState(3);
+  // Health can arrive after the page opened with a public row: public subnets cannot be made here, so make them private.
+  useEffect(() => {
+    if (!publicAllowed) {
+      setRows((current) => (current.some((row) => row.type === "public") ? current.map((row) => ({ ...row, type: "private" })) : current));
+    }
+  }, [publicAllowed]);
 
   const vpc = parseCidr(cidr);
   const cidrError = checkVpcCidr(cidr, vpc, t);

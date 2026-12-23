@@ -681,9 +681,12 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			return
 		}
 		for _, s := range request.Subnets {
-			if s.Type == "public" && !publicSubnetsAvailable(r.Context(), deps) {
-				refusePublicSubnet(w)
-				return
+			if s.Type == "public" {
+				if !publicSubnetsAvailable(r.Context(), deps) {
+					refusePublicSubnet(w)
+					return
+				}
+				break
 			}
 		}
 		network, err := store.CreateNetwork(r.Context(), projectID, request.Name, cidr)

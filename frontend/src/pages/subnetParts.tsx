@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { FormEvent } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Network, Subnet } from "../api";
 import { api } from "../api";
 import { keys, usePublicSubnets } from "../app/queries";
@@ -39,6 +39,11 @@ export function SubnetAddDialog({
   const [cidr, setCidr] = useState(() => suggestCidr(network, subnetsOf(networkId)));
   const [type, setType] = useState<"private" | "public">("private");
   const publicAllowed = usePublicSubnets();
+  useEffect(() => {
+    if (!publicAllowed) {
+      setType("private");
+    }
+  }, [publicAllowed]);
   const create = useMutation({
     mutationFn: () => api.createSubnet(projectId, networkId, { name: name.trim(), cidr: cidr.trim(), type }),
     onSuccess: () => {
