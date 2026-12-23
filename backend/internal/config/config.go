@@ -18,6 +18,15 @@ type Config struct {
 	KubeVirtStorageClassName   string
 	NetworkProvisioningEnabled bool
 	OVNExternalNetwork         string
+	// EgressMode is how public subnets get out: "eip" through a kube-ovn VPC NAT gateway with EIPs on the
+	// external network, or "node" through a gateway pod masquerading to the node address (no external network).
+	EgressMode string
+	// EgressGatewayImage is the node egress gateway image; it needs sh, ip, sysctl and iptables.
+	EgressGatewayImage string
+	// EgressBlockedCIDRs is a comma-separated list of ranges public subnets may not reach through the node
+	// egress gateway, on top of ReservedCIDRs and link-local. The default is every private and shared range,
+	// which covers the node network and anything else the nodes can reach privately.
+	EgressBlockedCIDRs string
 	// ReservedCIDRs is a comma-separated list of ranges VPC CIDRs must not overlap: the cluster's pod,
 	// service and kube-ovn internal ranges, plus the node network when NAT egress uses it.
 	ReservedCIDRs string
@@ -39,6 +48,9 @@ func Load() Config {
 		KubeVirtStorageClassName:   env("KLOUDIA_KUBEVIRT_STORAGE_CLASS", "test-delete"),
 		NetworkProvisioningEnabled: env("KLOUDIA_NETWORK_PROVISIONING_ENABLED", "false") == "true",
 		OVNExternalNetwork:         env("KLOUDIA_OVN_EXTERNAL_NETWORK", "ovn-vpc-external-network"),
+		EgressMode:                 env("KLOUDIA_EGRESS_MODE", "eip"),
+		EgressGatewayImage:         env("KLOUDIA_EGRESS_GATEWAY_IMAGE", "docker.io/kubeovn/kube-ovn:v1.16.14"),
+		EgressBlockedCIDRs:         env("KLOUDIA_EGRESS_BLOCKED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"),
 		// Defaults: Cilium pod CIDR, Kubernetes service CIDR, kube-ovn default and join subnets.
 		VMDNSServers:           env("KLOUDIA_VM_DNS_SERVERS", ""),
 		KubeVirtDiskAccessMode: env("KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE", "ReadWriteOnce"),
@@ -48,19 +60,51 @@ func Load() Config {
 
 // ReservedPrefixes parses ReservedCIDRs.
 func (c Config) ReservedPrefixes() ([]netip.Prefix, error) {
+	return parsePrefixes("KLOUDIA_RESERVED_CIDRS", c.ReservedCIDRs)
+}
+
+func parsePrefixes(name string, list string) ([]netip.Prefix, error) {
 	var prefixes []netip.Prefix
-	for _, raw := range strings.Split(c.ReservedCIDRs, ",") {
+	for _, raw := range strings.Split(list, ",") {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
 			continue
 		}
 		prefix, err := netip.ParsePrefix(raw)
 		if err != nil {
-			return nil, fmt.Errorf("KLOUDIA_RESERVED_CIDRS: invalid cidr %q: %w", raw, err)
+			return nil, fmt.Errorf("%s: invalid cidr %q: %w", name, raw, err)
 		}
 		prefixes = append(prefixes, prefix.Masked())
 	}
 	return prefixes, nil
+}
+
+// EgressBlockedList is the ranges the node egress gateway refuses to forward VPC traffic to: the reserved
+// ranges (cluster networks), EgressBlockedCIDRs, and link-local, which holds cloud metadata services.
+func (c Config) EgressBlockedList() ([]string, error) {
+	reserved, err := c.ReservedPrefixes()
+	if err != nil {
+		return nil, err
+	}
+	extra, err := parsePrefixes("KLOUDIA_EGRESS_BLOCKED_CIDRS", c.EgressBlockedCIDRs)
+	if err != nil {
+		return nil, err
+	}
+	var blocked []string
+	for _, p := range append(reserved, extra...) {
+		blocked = append(blocked, p.String())
+	}
+	return append(blocked, "169.254.0.0/16"), nil
+}
+
+// CheckEgressMode validates EgressMode.
+func (c Config) CheckEgressMode() error {
+	switch c.EgressMode {
+	case "eip", "node":
+		return nil
+	default:
+		return fmt.Errorf("KLOUDIA_EGRESS_MODE: %q must be eip or node", c.EgressMode)
+	}
 }
 
 // DiskAccessMode validates KubeVirtDiskAccessMode. ReadWriteMany needs a storage class that supports it,

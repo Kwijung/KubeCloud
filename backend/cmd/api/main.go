@@ -75,10 +75,25 @@ func main() {
 			ImageCache:      imageCache,
 		}
 		if cfg.NetworkProvisioningEnabled {
-			deps.NetworkProvisioner = kubevirt.NewNetworkProvisioner(cfg.KubeVirtNamespace, cfg.OVNExternalNetwork, applier)
+			if err := cfg.CheckEgressMode(); err != nil {
+				log.Fatalf("config: %v", err)
+			}
+			networkProvisioner := kubevirt.NewNetworkProvisioner(cfg.KubeVirtNamespace, cfg.OVNExternalNetwork, applier)
+			deps.NetworkProvisioner = networkProvisioner
 			deps.NetworkStatusReader = statusReader
-			deps.OVNExternalNetwork = cfg.OVNExternalNetwork
-			log.Printf("network provisioning enabled: externalNetwork=%s", cfg.OVNExternalNetwork)
+			if cfg.EgressMode == kubevirt.EgressNode {
+				blocked, err := cfg.EgressBlockedList()
+				if err != nil {
+					log.Fatalf("config: %v", err)
+				}
+				// The DNS servers VPC VMs are given stay reachable even inside a blocked range.
+				networkProvisioner.UseNodeEgress(cfg.EgressGatewayImage, blocked, vmDNSServers)
+				// No external network to look up: public subnets are always available.
+				log.Printf("network provisioning enabled: node egress through %s, blocking %v except DNS to %v", cfg.EgressGatewayImage, blocked, vmDNSServers)
+			} else {
+				deps.OVNExternalNetwork = cfg.OVNExternalNetwork
+				log.Printf("network provisioning enabled: externalNetwork=%s", cfg.OVNExternalNetwork)
+			}
 		} else {
 			deps.VPCNetworkingUnavailable = true
 			log.Printf("network provisioning disabled: VPCs and subnets cannot be created, and VMs use the default pod network")

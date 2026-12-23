@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLoadDisablesNetworkProvisioningByDefault(t *testing.T) {
 	t.Setenv("KLOUDIA_NETWORK_PROVISIONING_ENABLED", "")
@@ -72,5 +75,46 @@ func TestLoadValidatesDiskAccessMode(t *testing.T) {
 	t.Setenv("KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE", "ReadOnlyMany")
 	if _, err := Load().DiskAccessMode(); err == nil {
 		t.Fatal("a VM root disk cannot be ReadOnlyMany")
+	}
+}
+
+func TestEgressModeDefaultsToEIP(t *testing.T) {
+	cfg := Load()
+	if cfg.EgressMode != "eip" || cfg.CheckEgressMode() != nil {
+		t.Fatalf("default egress mode = %q", cfg.EgressMode)
+	}
+	t.Setenv("KLOUDIA_EGRESS_MODE", "nat")
+	if Load().CheckEgressMode() == nil {
+		t.Fatal("expected an unknown egress mode to be refused")
+	}
+}
+
+func TestEgressBlockedListJoinsReservedExtraAndLinkLocal(t *testing.T) {
+	t.Setenv("KLOUDIA_RESERVED_CIDRS", "10.96.0.0/12")
+	t.Setenv("KLOUDIA_EGRESS_BLOCKED_CIDRS", " 172.31.50.7/24")
+	got, err := Load().EgressBlockedList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"10.96.0.0/12", "172.31.50.0/24", "169.254.0.0/16"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	t.Setenv("KLOUDIA_EGRESS_BLOCKED_CIDRS", "nope")
+	if _, err := Load().EgressBlockedList(); err == nil {
+		t.Fatal("expected an invalid blocked cidr to be refused")
+	}
+}
+
+func TestEgressBlocksPrivateRangesByDefault(t *testing.T) {
+	got, err := Load().EgressBlockedList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(got, ",")
+	for _, cidr := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"} {
+		if !strings.Contains(joined, cidr) {
+			t.Fatalf("default blocked list %v lacks %s", got, cidr)
+		}
 	}
 }

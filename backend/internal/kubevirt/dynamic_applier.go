@@ -201,6 +201,8 @@ func resourceMapping(resource map[string]any) (schema.GroupVersionResource, bool
 		return schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "vpc-nat-gateways"}, false, nil
 	case apiVersion == "kubeovn.io/v1" && kind == "IptablesEIP":
 		return schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "iptables-eips"}, false, nil
+	case apiVersion == "apps/v1" && kind == "Deployment":
+		return schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}, true, nil
 	case apiVersion == "kubeovn.io/v1" && kind == "IptablesSnatRule":
 		return schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "iptables-snat-rules"}, false, nil
 	default:

@@ -49,6 +49,31 @@ rules:
     resources: ["pods/log"]
     verbs: ["get"]
 ---
+# Node egress gateways (KLOUDIA_EGRESS_MODE=node) are Deployments in the VM namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kloudia-api-egress
+  namespace: kloudia-vms
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kloudia-api-egress
+  namespace: kloudia-vms
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kloudia-api-egress
+subjects:
+  - kind: ServiceAccount
+    name: kloudia-api
+    namespace: kloudia-system
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -101,6 +126,13 @@ spec:
               value: "true"
             - name: KLOUDIA_OVN_EXTERNAL_NETWORK
               value: ovn-vpc-external-network
+            # How public subnets get out: eip (kube-ovn NAT gateway and EIPs on the external network above) or
+            # node (a gateway pod per VPC masquerading to the node address; needs no external network, and
+            # refuses the reserved ranges below, KLOUDIA_EGRESS_BLOCKED_CIDRS (default: every private and shared
+            # range) and link-local, except DNS to KLOUDIA_VM_DNS_SERVERS). Node egress pods use the image in
+            # KLOUDIA_EGRESS_GATEWAY_IMAGE (default docker.io/kubeovn/kube-ovn:v1.16.14).
+            - name: KLOUDIA_EGRESS_MODE
+              value: eip
             # Cilium pods, services, kube-ovn default and join subnets, and the node network that NAT egress uses.
             - name: KLOUDIA_RESERVED_CIDRS
               value: 10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16,10.0.1.0/24

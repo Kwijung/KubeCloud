@@ -2,6 +2,7 @@ package kubevirt
 
 import (
 	"context"
+	"fmt"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -12,8 +13,10 @@ import (
 )
 
 var (
-	ovnVPCs    = schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "vpcs"}
-	ovnSubnets = schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "subnets"}
+	ovnVPCs     = schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "vpcs"}
+	ovnSubnets  = schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "subnets"}
+	deployments = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
+	corePods    = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
 )
 
 // GetNetworkStatus reads a VPC's kube-ovn Vpc. kube-ovn sets status.standby once the VPC's logical router and
@@ -54,7 +57,59 @@ func (r *StatusReader) GetSubnetStatus(ctx context.Context, subnet domain.Subnet
 		return subnet.Status, "", err
 	}
 	status, message := subnetStatus(ovnSubnet)
+	if status == "Ready" && subnet.Type == "public" {
+		return r.egressGatewayStatus(ctx, subnet.NetworkID)
+	}
 	return status, message, nil
+}
+
+// egressGatewayStatus is the state of a VPC's node egress gateway, which a public subnet needs to get out. A
+// VPC without one (the eip egress mode) is Ready here; its NAT gateway is kube-ovn's to report.
+func (r *StatusReader) egressGatewayStatus(ctx context.Context, networkID string) (string, string, error) {
+	selector := metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=egress-gateway,kloudia.io/network-id=" + networkID}
+	list, err := r.client.Resource(deployments).Namespace(r.namespace).List(ctx, selector)
+	if err != nil {
+		return "Ready", "", err
+	}
+	if len(list.Items) == 0 {
+		return "Ready", "", nil
+	}
+	deployment := list.Items[0]
+	conditions, _, _ := unstructured.NestedSlice(deployment.Object, "status", "conditions")
+	for _, item := range conditions {
+		condition, _ := item.(map[string]any)
+		message, _ := condition["message"].(string)
+		switch {
+		case condition["type"] == "ReplicaFailure" && condition["status"] == "True":
+			return "Failed", "egress gateway: " + message, nil
+		case condition["type"] == "Progressing" && condition["status"] == "False":
+			return "Failed", "egress gateway: " + message, nil
+		}
+	}
+	if available, _, _ := unstructured.NestedInt64(deployment.Object, "status", "availableReplicas"); available > 0 {
+		if updated, _, _ := unstructured.NestedInt64(deployment.Object, "status", "updatedReplicas"); updated > 0 {
+			return "Ready", "", nil
+		}
+	}
+	pods, err := r.client.Resource(corePods).Namespace(r.namespace).List(ctx, selector)
+	if err != nil {
+		return "Provisioning", "", err
+	}
+	for _, pod := range pods.Items {
+		statuses, _, _ := unstructured.NestedSlice(pod.Object, "status", "containerStatuses")
+		for _, item := range statuses {
+			waiting, ok, _ := unstructured.NestedMap(item.(map[string]any), "state", "waiting")
+			if !ok {
+				continue
+			}
+			switch reason, _ := waiting["reason"].(string); reason {
+			case "CrashLoopBackOff", "ErrImagePull", "ImagePullBackOff", "CreateContainerConfigError", "CreateContainerError", "InvalidImageName":
+				message, _ := waiting["message"].(string)
+				return "Failed", fmt.Sprintf("egress gateway: %s %s", reason, message), nil
+			}
+		}
+	}
+	return "Provisioning", "", nil
 }
 
 // subnetStatus is Ready when the Ready condition is true, Failed when it is false with a message (an error
