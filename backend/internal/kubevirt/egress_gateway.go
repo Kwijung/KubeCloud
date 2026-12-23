@@ -90,7 +90,7 @@ func BuildEgressGatewayResource(namespace string, image string, ovnVPCName strin
 				"metadata": map[string]any{
 					"labels": labels,
 					"annotations": map[string]any{
-						"k8s.v1.cni.cncf.io/networks":                                   namespace + "/" + anchor.NADName,
+						"k8s.v1.cni.cncf.io/networks":                                namespace + "/" + anchor.NADName,
 						nadProvider(namespace, anchor) + ".kubernetes.io/ip_address": lanIP,
 					},
 				},
