@@ -291,6 +291,7 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 		networkProvisioner = noopNetworkProvisioner{}
 	}
 	locks := &vpcLocks{}
+	vmLocks := &vpcLocks{}
 	router := chi.NewRouter()
 	router.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"http://localhost:5173", "http://localhost:5174", "http://127.0.0.1:5173", "http://127.0.0.1:5174"},
@@ -546,6 +547,12 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 	router.Delete("/api/v1/projects/{projectID}/vms/{vmID}", func(w http.ResponseWriter, r *http.Request) {
 		projectID := chi.URLParam(r, "projectID")
 		vmID := chi.URLParam(r, "vmID")
+		// Wait for volume attaches and detaches on this VM to finish first.
+		unlock, ok := lockVM(w, r, vmLocks, vmID)
+		if !ok {
+			return
+		}
+		defer unlock()
 		vm, err := store.GetVirtualMachine(r.Context(), projectID, vmID)
 		if err != nil {
 			writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
@@ -686,7 +693,7 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 		}
 	})
 
-	registerVolumeRoutes(router, store, provisioner, deps.VolumeStateReader)
+	registerVolumeRoutes(router, store, provisioner, deps.VolumeStateReader, vmLocks)
 
 	router.Get("/api/v1/projects/{projectID}/networks", func(w http.ResponseWriter, r *http.Request) {
 		networks, err := store.ListNetworks(r.Context(), chi.URLParam(r, "projectID"))

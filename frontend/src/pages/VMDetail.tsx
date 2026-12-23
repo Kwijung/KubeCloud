@@ -195,6 +195,7 @@ export function VMDetail() {
           vm={vm}
           rootSize={data.pvcCapacity || formatBytes(vm.rootDiskBytes)}
           imageName={image?.name ?? vm.imageId}
+          rootImport={data.dataVolumePhase && data.dataVolumePhase !== "Succeeded" ? [data.dataVolumePhase, data.dataVolumeStatus].filter(Boolean).join(" · ") : ""}
         />
       )}
 

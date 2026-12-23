@@ -164,7 +164,21 @@ func attachVolume(ctx context.Context, w http.ResponseWriter, store Store, provi
 	return true
 }
 
-func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisioner, reader VolumeStateReader) {
+// lockVM takes the VM's lock for a volume change, or answers the request and returns false when the client
+// went away while waiting.
+func lockVM(w http.ResponseWriter, r *http.Request, vmLocks *vpcLocks, vmID string) (func(), bool) {
+	unlock, err := vmLocks.lock(r.Context(), "vm/"+vmID)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "REQUEST_CANCELLED", "the request ended while waiting for another change to the virtual machine")
+		return nil, false
+	}
+	return unlock, true
+}
+
+// registerVolumeRoutes serves volumes. Attach, detach and VM delete hold the VM's lock across their store
+// and cluster steps, so two requests for one VM cannot interleave and leave the store and the VM spec
+// disagreeing about which volumes are attached.
+func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisioner, reader VolumeStateReader, vmLocks *vpcLocks) {
 	const base = "/api/v1/projects/{projectID}/volumes"
 
 	router.Get(base, func(w http.ResponseWriter, r *http.Request) {
@@ -208,6 +222,11 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 		}
 		// A new volume is still being created, so it is attached without waiting for it to be available.
 		if request.VMID != "" {
+			unlock, ok := lockVM(w, r, vmLocks, request.VMID)
+			if !ok {
+				return
+			}
+			defer unlock()
 			if err := store.AttachVolume(r.Context(), projectID, v.ID, request.VMID); err != nil {
 				writeVolumeError(w, 0, err)
 				return
@@ -224,7 +243,17 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 	})
 
 	router.Delete(base+"/{volumeID}", func(w http.ResponseWriter, r *http.Request) {
-		err := store.DeleteVolume(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "volumeID"), func(v domain.Volume) error {
+		v, err := store.GetVolume(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "volumeID"))
+		if err != nil {
+			writeVolumeError(w, 0, err)
+			return
+		}
+		// An attached volume is refused by the store below; a detached one only when the cluster is done with it.
+		if state := withVolumeState(r.Context(), reader, []domain.Volume{v})[0]; v.VMID == "" && !deletable(state.Status) {
+			writeError(w, http.StatusConflict, "VOLUME_BUSY", "the volume is "+state.Status+"; delete it once it is available")
+			return
+		}
+		err = store.DeleteVolume(r.Context(), v.ProjectID, v.ID, func(v domain.Volume) error {
 			return provisioner.DeleteVolume(r.Context(), v)
 		})
 		if err != nil {
@@ -248,6 +277,11 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 			return
 		}
 		projectID := chi.URLParam(r, "projectID")
+		unlock, ok := lockVM(w, r, vmLocks, request.VMID)
+		if !ok {
+			return
+		}
+		defer unlock()
 		v, err := store.GetVolume(r.Context(), projectID, chi.URLParam(r, "volumeID"))
 		if err != nil {
 			writeVolumeError(w, 0, err)
@@ -277,6 +311,25 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		unlock, ok := lockVM(w, r, vmLocks, v.VMID)
+		if !ok {
+			return
+		}
+		defer unlock()
+		// Read it again under the lock: a change that held the lock may have detached or moved it.
+		lockedVM := v.VMID
+		if v, err = store.GetVolume(r.Context(), projectID, v.ID); err != nil {
+			writeVolumeError(w, 0, err)
+			return
+		}
+		if v.VMID == "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if v.VMID != lockedVM {
+			writeError(w, http.StatusConflict, "VOLUME_BUSY", "the volume changed while the request waited; try again")
+			return
+		}
 		if err := provisioner.DetachVolume(r.Context(), v.VMID, v.ID); err != nil {
 			log.Printf("detach volume %s from %s: %v", v.ID, v.VMID, err)
 			writeError(w, http.StatusBadGateway, "VOLUME_DETACH_FAILED", "failed to detach the volume in the cluster")
@@ -288,6 +341,12 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+// deletable says whether a detached volume in this state can be deleted: not while the cluster is still
+// creating it or a VM still holds it.
+func deletable(status string) bool {
+	return status == kubevirt.VolumeAvailable || status == kubevirt.VolumeFailed || status == kubevirt.VolumeMissing
 }
 
 // isStoreVolumeError says whether err is one of the store's own refusals rather than a cluster failure

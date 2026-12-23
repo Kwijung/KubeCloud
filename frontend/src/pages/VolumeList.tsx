@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { useVMs, useVolumes } from "../app/queries";
+import { isVolumeBusy, useVMs, useVolumes } from "../app/queries";
 import { fill, formatBytes, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
@@ -154,7 +154,11 @@ export function VolumeList() {
             id: v.id,
             name: v.name,
             detail: formatBytes(v.sizeBytes),
-            skip: v.vmId ? fill(t.volSkipAttached, { vm: vmName(v.vmId) }) : undefined,
+            skip: v.vmId
+              ? fill(t.volSkipAttached, { vm: vmName(v.vmId) })
+              : isVolumeBusy(v.status)
+                ? `${volumeStatusText(t, v.status)} · ${t.volSkipBusy}`
+                : undefined,
           }))}
           skipTitle={t.volSkipTitle}
           skipBody={t.volSkipBody}

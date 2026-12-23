@@ -10,7 +10,20 @@ import { AttachVolumeDialog, DetachDialog, MAX_VOLUMES_PER_VM, MountGuide, Volum
 import { Alert, Badge, Button, Card, Spinner } from "../ui";
 
 // VolumesTab lists a VM's root disk and attached volumes, with where each shows up in the guest.
-export function VolumesTab({ projectId, vm, rootSize, imageName }: { projectId: string; vm: VirtualMachine; rootSize: string; imageName: string }) {
+// rootImport is the root disk's image import progress while it is not done yet.
+export function VolumesTab({
+  projectId,
+  vm,
+  rootSize,
+  imageName,
+  rootImport,
+}: {
+  projectId: string;
+  vm: VirtualMachine;
+  rootSize: string;
+  imageName: string;
+  rootImport: string;
+}) {
   const { t, errorText } = useI18n();
   const volumes = useVolumes(projectId);
   const [attaching, setAttaching] = useState(false);
@@ -58,7 +71,13 @@ export function VolumesTab({ projectId, vm, rootSize, imageName }: { projectId: 
                   <strong>{t.volRootDisk}</strong> <span className="cell-sub">{fill(t.volRootImage, { name: imageName })}</span>
                 </td>
                 <td>
-                  <Badge>{t.volStatusInUse}</Badge>
+                  {rootImport ? (
+                    <Badge tone="info" dot>
+                      {t.detailDiskImport} · {rootImport}
+                    </Badge>
+                  ) : (
+                    <Badge>{t.volStatusInUse}</Badge>
+                  )}
                 </td>
                 <td className="num">{rootSize}</td>
                 <td className="mono small">/dev/vda</td>
@@ -93,7 +112,7 @@ export function VolumesTab({ projectId, vm, rootSize, imageName }: { projectId: 
         )}
       </Card>
 
-      <MountGuide volumes={attached} />
+      <MountGuide volumes={attached.filter((v) => v.status === "InUse")} />
 
       {attaching && <AttachVolumeDialog projectId={projectId} vm={vm} volumes={volumes.data ?? []} onClose={() => setAttaching(false)} />}
       {detaching && <DetachDialog projectId={projectId} volume={detaching} vmName={vm.name} onClose={() => setDetaching(undefined)} />}

@@ -353,7 +353,8 @@ export function guideCommands(t: Messages, volume: Volume): string {
     "lsblk",
     "",
     t.volGuide2,
-    `sudo mkfs.ext4 ${dev}`,
+    // blkid succeeds when the disk already has a file system, so a volume with data is never reformatted.
+    `sudo blkid ${dev} || sudo mkfs.ext4 ${dev}`,
     "",
     t.volGuide3,
     `sudo mkdir -p ${mnt}`,
@@ -368,7 +369,8 @@ export function guideCommands(t: Messages, volume: Volume): string {
 // MountGuide shows, for one of the attached volumes, the commands to format and mount it in the guest.
 export function MountGuide({ volumes }: { volumes: Volume[] }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(true);
+  // Collapsed until asked for, so its commands are not copied by habit.
+  const [open, setOpen] = useState(false);
   const [pickedId, setPickedId] = useState("");
   const [copied, setCopied] = useState(false);
   const volume = volumes.find((v) => v.id === pickedId) ?? volumes[0];

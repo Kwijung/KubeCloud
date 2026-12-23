@@ -7,7 +7,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
 	"github.com/kloudia/kloudia/backend/internal/kubevirt"
@@ -115,7 +117,10 @@ func (s *fakeCatalogStore) DetachVolume(_ context.Context, projectID string, vol
 type volumeCalls struct {
 	created, deleted     []string
 	attached, detached   []string // "vmID/volumeID"
+	order                []string // "attach" and "detach", in the order the cluster saw them
 	createErr, attachErr error
+	// When set, AttachVolume reports on attachStarted and then waits for attachGate.
+	attachStarted, attachGate chan struct{}
 }
 
 func (p *recordingProvisioner) CreateVolume(_ context.Context, v domain.Volume) error {
@@ -129,12 +134,18 @@ func (p *recordingProvisioner) DeleteVolume(_ context.Context, v domain.Volume) 
 }
 
 func (p *recordingProvisioner) AttachVolume(_ context.Context, vmID string, v domain.Volume) error {
+	if p.volumes.attachGate != nil {
+		p.volumes.attachStarted <- struct{}{}
+		<-p.volumes.attachGate
+	}
 	p.volumes.attached = append(p.volumes.attached, vmID+"/"+v.ID)
+	p.volumes.order = append(p.volumes.order, "attach")
 	return p.volumes.attachErr
 }
 
 func (p *recordingProvisioner) DetachVolume(_ context.Context, vmID string, volumeID string) error {
 	p.volumes.detached = append(p.volumes.detached, vmID+"/"+volumeID)
+	p.volumes.order = append(p.volumes.order, "detach")
 	return nil
 }
 
@@ -217,6 +228,7 @@ func TestVolumeRoutesHappyPath(t *testing.T) {
 	if len(e.prov.volumes.detached) != 1 {
 		t.Fatalf("detaching a detached volume must not touch the cluster: %v", e.prov.volumes.detached)
 	}
+	e.states[id] = kubevirt.VolumeState{Status: kubevirt.VolumeAvailable} // the VMI let go of it
 	if code, _ := e.do(t, http.MethodDelete, "/volumes/"+id, ""); code != http.StatusNoContent {
 		t.Fatalf("delete: %d", code)
 	}
@@ -354,5 +366,66 @@ func TestCreateVMRejectsBadVolumeList(t *testing.T) {
 	}
 	if len(e.store.volumes) != 0 || len(e.prov.plans) != 0 || len(e.store.createInputs) != 0 {
 		t.Fatal("a refused request must create nothing")
+	}
+}
+
+// Two tabs: a detach sent while an attach to the same VM is still writing the VM spec must wait for it, or
+// the store would say detached while the VM spec still holds the volume.
+func TestAttachAndDetachOnOneVMRunInOrder(t *testing.T) {
+	e := newVolumeEnv()
+	_, body := e.do(t, http.MethodPost, "/volumes", `{"name":"race","sizeGiB":1}`)
+	id := body["data"].(map[string]any)["id"].(string)
+	e.states[id] = kubevirt.VolumeState{Status: kubevirt.VolumeAvailable}
+	e.prov.volumes.attachStarted = make(chan struct{}, 1)
+	e.prov.volumes.attachGate = make(chan struct{})
+
+	attachDone := make(chan int, 1)
+	go func() {
+		code, _ := e.do(t, http.MethodPost, "/volumes/"+id+"/attach", `{"vmId":"platform-web-01"}`)
+		attachDone <- code
+	}()
+	<-e.prov.volumes.attachStarted
+	detachDone := make(chan int, 1)
+	go func() {
+		code, _ := e.do(t, http.MethodPost, "/volumes/"+id+"/detach", "")
+		detachDone <- code
+	}()
+	select {
+	case code := <-detachDone:
+		t.Fatalf("detach finished (%d) while the attach was still in the cluster", code)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(e.prov.volumes.attachGate)
+	if code := <-attachDone; code != http.StatusNoContent {
+		t.Fatalf("attach: %d", code)
+	}
+	if code := <-detachDone; code != http.StatusNoContent {
+		t.Fatalf("detach: %d", code)
+	}
+	if got := strings.Join(e.prov.volumes.order, ","); got != "attach,detach" {
+		t.Fatalf("cluster saw %s", got)
+	}
+	if e.store.volumes[0].VMID != "" {
+		t.Fatal("the volume must end detached")
+	}
+}
+
+// Only an available, failed or missing volume can be deleted: not one still being created or detached.
+func TestDeleteRefusesBusyVolume(t *testing.T) {
+	e := newVolumeEnv()
+	_, body := e.do(t, http.MethodPost, "/volumes", `{"name":"busy","sizeGiB":1}`)
+	id := body["data"].(map[string]any)["id"].(string)
+	for _, st := range []string{kubevirt.VolumeCreating, kubevirt.VolumeDetaching} {
+		e.states[id] = kubevirt.VolumeState{Status: st}
+		if code, body := e.do(t, http.MethodDelete, "/volumes/"+id, ""); code != http.StatusConflict || errCode(body) != "VOLUME_BUSY" {
+			t.Fatalf("%s: %d %v", st, code, body)
+		}
+	}
+	if len(e.prov.volumes.deleted) != 0 {
+		t.Fatal("a refused delete must not touch the cluster")
+	}
+	e.states[id] = kubevirt.VolumeState{Status: kubevirt.VolumeFailed}
+	if code, _ := e.do(t, http.MethodDelete, "/volumes/"+id, ""); code != http.StatusNoContent {
+		t.Fatalf("delete failed volume: %d", code)
 	}
 }

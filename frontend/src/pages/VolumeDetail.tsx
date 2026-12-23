@@ -90,7 +90,7 @@ export function VolumeDetail() {
             <Button
               variant="danger"
               icon={Trash2}
-              disabled={Boolean(volume.vmId)}
+              disabled={Boolean(volume.vmId) || isVolumeBusy(volume.status)}
               title={volume.vmId ? t.volDeleteAttachedHint : undefined}
               loading={remove.isPending}
               onClick={onDelete}

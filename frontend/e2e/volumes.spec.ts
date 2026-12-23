@@ -73,7 +73,13 @@ test("create, attach, detach and delete a volume", async ({ page, request }) => 
   await expect(page.getByRole("tab", { name: "볼륨" })).toHaveAttribute("aria-selected", "true");
   const row = page.getByRole("row", { name: new RegExp(volumeName) });
   await expect(row).toContainText("/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_kv-");
-  await expect(page.getByTestId("mount-guide")).toContainText(`sudo mount /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_kv-`);
+  // The guide starts collapsed and never formats a disk that already has a file system.
+  await expect(page.getByTestId("mount-guide")).toHaveCount(0);
+  await page.getByRole("button", { name: /새 볼륨 쓰는 방법/ }).click();
+  const guide = page.getByTestId("mount-guide");
+  await expect(guide).toContainText(`sudo mount /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_kv-`);
+  await expect(guide).toContainText("sudo blkid /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_kv-");
+  await expect(guide).toContainText("|| sudo mkfs.ext4");
 
   // Detach from the tab, with the unmount warning.
   await row.getByRole("button", { name: "떼기" }).click();
