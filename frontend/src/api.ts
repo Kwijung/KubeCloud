@@ -157,7 +157,24 @@ export type CreateVirtualMachineRequest = {
     password?: string;
     sshPublicKey?: string;
   };
+  // New blank volumes, created and attached with the VM.
+  volumes?: NewVolume[];
 };
+
+export type Volume = {
+  id: string;
+  projectId: string;
+  name: string;
+  sizeBytes: number;
+  vmId?: string; // the attached VM
+  // Creating | Available | Attaching | InUse | Detaching | Failed | Missing
+  status: string;
+  statusMessage?: string;
+  devicePath?: string; // where an attached volume shows up inside the guest
+  createdAt: string;
+};
+
+export type NewVolume = { name: string; sizeGiB: number };
 
 export type CreateImageRequest = {
   name: string;
@@ -252,6 +269,16 @@ export const api = {
   restartVM: (projectId: string, vmId: string) => request<void>("POST", `${vmPath(projectId, vmId)}/restart`),
   console: (projectId: string, vmId: string) => data<ConsoleCapability>("GET", `${vmPath(projectId, vmId)}/console`),
   bootLog: (projectId: string, vmId: string) => data<{ log: string }>("GET", `${vmPath(projectId, vmId)}/console/log`),
+
+  volumes: (projectId: string) => data<Volume[]>("GET", `/projects/${projectId}/volumes`),
+  volume: (projectId: string, volumeId: string) => data<Volume>("GET", `/projects/${projectId}/volumes/${volumeId}`),
+  // vmId attaches the new volume right away.
+  createVolume: (projectId: string, volume: NewVolume & { vmId?: string }) =>
+    data<Volume>("POST", `/projects/${projectId}/volumes`, volume),
+  deleteVolume: (projectId: string, volumeId: string) => request<void>("DELETE", `/projects/${projectId}/volumes/${volumeId}`),
+  attachVolume: (projectId: string, volumeId: string, vmId: string) =>
+    request<void>("POST", `/projects/${projectId}/volumes/${volumeId}/attach`, { vmId }),
+  detachVolume: (projectId: string, volumeId: string) => request<void>("POST", `/projects/${projectId}/volumes/${volumeId}/detach`),
 
   admin: {
     machineTypes: () => data<MachineType[]>("GET", "/admin/machine-types"),
