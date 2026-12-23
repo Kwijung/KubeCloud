@@ -1,7 +1,7 @@
 import { AlertCircle, Image as ImageIcon, Loader, Network, Plus } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { projectPath, useProject } from "../app/Layout";
-import { machineTypeMap, machineTypeName, isVMBusy, useAllMachineTypes, useImages, useNetworks, useAllSubnets, useVMs } from "../app/queries";
+import { machineTypeMap, machineTypeName, isVMBusy, useAllMachineTypes, useImages, useNetworks, useAllSubnets, useVMs, useVolumes } from "../app/queries";
 import { fill, formatBytes, formatRelative } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Badge, Button, Card, Empty, PageHeader } from "../ui";
@@ -15,6 +15,8 @@ export function Dashboard() {
   const networks = useNetworks(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
   const machineTypes = machineTypeMap(useAllMachineTypes().data);
+  const volumes = useVolumes(projectId);
+  const volumeBytes = (volumes.data ?? []).reduce((sum, v) => sum + v.sizeBytes, 0);
 
   const list = vms.data ?? [];
   const running = list.filter((vm) => vm.status === "Running");
@@ -29,10 +31,18 @@ export function Dashboard() {
   const names = (items: typeof list) => items.map((vm) => vm.name).join(" · ");
 
   const stats = [
-    { label: t.dashTotalVMs, count: list.length, note: projectName, color: "var(--c-text-3)" },
-    { label: t.dashRunning, count: running.length, note: names(running), color: "var(--c-success)" },
-    { label: t.dashStopped, count: stopped.length, note: names(stopped), color: "var(--c-border-strong)" },
-    { label: t.dashAttention, count: attention.length, note: names(attention), color: "var(--c-error)" },
+    { label: t.dashTotalVMs, count: list.length, note: projectName, color: "var(--c-text-3)", to: "vms", loading: vms.isLoading },
+    { label: t.dashRunning, count: running.length, note: names(running), color: "var(--c-success)", to: "vms", loading: vms.isLoading },
+    { label: t.dashStopped, count: stopped.length, note: names(stopped), color: "var(--c-border-strong)", to: "vms", loading: vms.isLoading },
+    { label: t.dashAttention, count: attention.length, note: names(attention), color: "var(--c-error)", to: "vms", loading: vms.isLoading },
+    {
+      label: t.dashVolumes,
+      count: volumes.data?.length ?? 0,
+      note: fill(t.dashVolumesNote, { size: formatBytes(volumeBytes) }),
+      color: "var(--c-info)",
+      to: "volumes",
+      loading: volumes.isLoading,
+    },
   ];
 
   const recent = [
@@ -86,12 +96,12 @@ export function Dashboard() {
 
       <section className="stat-grid" aria-label={t.navVMs}>
         {stats.map((stat) => (
-          <Link key={stat.label} to={projectPath(projectId, "vms")} className="stat">
+          <Link key={stat.label} to={projectPath(projectId, stat.to)} className="stat">
             <span className="stat-label">
               <span className="stat-dot" style={{ background: stat.color }} aria-hidden />
               {stat.label}
             </span>
-            <span className="stat-value">{vms.isLoading ? "–" : stat.count}</span>
+            <span className="stat-value">{stat.loading ? "–" : stat.count}</span>
             <span className="stat-note" title={stat.note}>
               {stat.note || " "}
             </span>

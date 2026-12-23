@@ -612,3 +612,64 @@
   display: block;
   font-size: 20px;
 }
+
+/* Volumes: the collapsible mount guide on a VM's Volumes tab. */
+.guide-toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.guide-code {
+  position: relative;
+}
+
+.guide-code .boot-log {
+  max-height: none;
+  border-radius: var(--radius-lg);
+  padding-right: 96px;
+}
+
+.guide-code .btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.code-path {
+  display: block;
+  padding: 8px 10px;
+  border-radius: var(--radius-md, 6px);
+  background: var(--c-surface-2, var(--c-bg));
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.volume-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px auto;
+  gap: 12px;
+  align-items: start;
+}
+
+.volume-row .icon-btn {
+  margin-top: 26px;
+}

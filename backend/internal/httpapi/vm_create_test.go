@@ -18,11 +18,13 @@ type recordingProvisioner struct {
 	startedVMs   []domain.VirtualMachine
 	stoppedVMs   []domain.VirtualMachine
 	restartedVMs []domain.VirtualMachine
+	createErr    error
+	volumes      volumeCalls
 }
 
 func (p *recordingProvisioner) CreateVirtualMachine(_ context.Context, plan domain.VirtualMachineProvisioningPlan) error {
 	p.plans = append(p.plans, plan)
-	return nil
+	return p.createErr
 }
 
 func (p *recordingProvisioner) DeleteVirtualMachine(_ context.Context, vm domain.VirtualMachine) error {

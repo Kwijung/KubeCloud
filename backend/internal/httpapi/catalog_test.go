@@ -30,6 +30,7 @@ type fakeCatalogStore struct {
 	machineTypeErr  error
 	lastImageInput  domain.CreateImageInput
 	customSettings  domain.CustomMachineTypeSettings
+	volumes         []domain.Volume
 	groups          []domain.SecurityGroupDetail
 	vmGroups        map[string][]domain.SecurityGroupRef
 	onAddRule       func()
@@ -172,6 +173,7 @@ func (s *fakeCatalogStore) CreateVirtualMachine(_ context.Context, projectID str
 	if plan.CloudInit == nil {
 		plan.CloudInit = input.CloudInit
 	}
+	s.vms = append(s.vms, plan.VirtualMachine)
 	return plan, nil
 }
 
