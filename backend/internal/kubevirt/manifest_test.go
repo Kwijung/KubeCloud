@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"sigs.k8s.io/yaml"
+
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
 
@@ -183,5 +185,35 @@ func TestFormatBytesNeverRoundsDown(t *testing.T) {
 		if got := formatBytes(bytes); got != want {
 			t.Errorf("formatBytes(%d) = %s, want %s", bytes, got, want)
 		}
+	}
+}
+
+// A user made with /bin/sh gets dash on Ubuntu, which has no line editing: the console's Up arrow prints ^[[A.
+// The user data switches the login shell to bash where the image has it, and passes the name as an argument.
+func TestCloudInitSwitchesLoginShellToBashWhenPresent(t *testing.T) {
+	userData := buildCloudInitUserData(domain.CloudInitConfig{Username: "dev'; rm -rf /", Password: "pw"})
+	want := `runcmd:
+  - ["sh", "-c", "if [ -x /bin/bash ]; then usermod -s /bin/bash -- \"$1\"; fi", "sh", "dev'; rm -rf /"]
+`
+	if !strings.Contains(userData, want) {
+		t.Fatalf("expected runcmd\n%s\nin:\n%s", want, userData)
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal([]byte(userData), &parsed); err != nil {
+		t.Fatalf("user data is not YAML: %v", err)
+	}
+	cmd := parsed["runcmd"].([]any)[0].([]any)
+	if len(cmd) != 5 || cmd[4] != "dev'; rm -rf /" {
+		t.Fatalf("runcmd = %#v", cmd)
+	}
+	var comma map[string]any
+	if err := yaml.Unmarshal([]byte(buildCloudInitUserData(domain.CloudInitConfig{Username: "a, b"})), &comma); err != nil {
+		t.Fatalf("user data is not YAML: %v", err)
+	}
+	if got := comma["runcmd"].([]any)[0].([]any)[4]; got != "a, b" {
+		t.Fatalf("username arg = %#v", got)
+	}
+	if cirros := buildCloudInitUserData(domain.CloudInitConfig{Username: "cirros", Password: "pw"}); strings.Contains(cirros, "runcmd") {
+		t.Fatalf("CirrOS default user needs no shell change:\n%s", cirros)
 	}
 }
