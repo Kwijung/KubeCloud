@@ -1,0 +1,109 @@
+name: CI
+
+# Work is merged into main locally and pushed, without pull requests, so every branch is tested on push.
+on:
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+# A newer push replaces a branch's running build. On main every commit keeps its own.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: kloudia
+          POSTGRES_PASSWORD: kloudia
+          POSTGRES_DB: kloudia
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U kloudia -d kloudia"
+          --health-interval 2s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      KLOUDIA_STORE_TEST_DATABASE_URL: postgres://kloudia:kloudia@localhost:5432/kloudia?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: go vet ./...
+      # The e2e tests need a real cluster, so CI only checks that they compile.
+      - run: go vet -tags e2e ./e2e
+      - run: go test ./...
+      # Store tests skip themselves without a database, which would look like a pass.
+      - name: Check that no store test was skipped
+        run: |
+          go test -v ./internal/store > /tmp/store.log || { cat /tmp/store.log; exit 1; }
+          if grep -e '--- SKIP' /tmp/store.log; then exit 1; fi
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  images:
+    needs: [backend, frontend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - name: kloudia-api
+            context: backend
+            build-args: VERSION=${{ github.sha }}
+          - name: kloudia-web
+            context: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Only the commit hash is a tag: a moving tag such as :dev lets one branch overwrite another's image.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/kwijung/${{ matrix.name }}:${{ github.sha }}
+          build-args: ${{ matrix.build-args }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
