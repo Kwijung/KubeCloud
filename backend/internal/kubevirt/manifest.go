@@ -85,6 +85,10 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 
 	if plan.Subnet != nil {
 		applyMultusNetwork(vm, namespace, *plan.Subnet)
+		if len(plan.SecurityGroups) > 0 {
+			templateMetadata := vm["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)
+			templateMetadata["annotations"] = securityGroupAnnotations(namespace, *plan.Subnet, plan.SecurityGroups)["annotations"]
+		}
 	}
 	if plan.CloudInit != nil {
 		applyCloudInit(vm, *plan.CloudInit)

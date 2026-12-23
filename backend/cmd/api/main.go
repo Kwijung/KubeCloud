@@ -81,6 +81,13 @@ func main() {
 			networkProvisioner := kubevirt.NewNetworkProvisioner(cfg.KubeVirtNamespace, cfg.OVNExternalNetwork, applier)
 			deps.NetworkProvisioner = networkProvisioner
 			deps.NetworkStatusReader = statusReader
+			// Before serving, so VPCs from before security groups have their default group in the cluster when a
+			// VM is attached to it. A failure leaves the groups as they were; the API is still useful.
+			syncCtx, cancelSync := context.WithTimeout(context.Background(), time.Minute)
+			if err := networkProvisioner.SyncSecurityGroups(syncCtx, db.ListAllSecurityGroups); err != nil {
+				log.Printf("sync security groups: %v", err)
+			}
+			cancelSync()
 			if cfg.EgressMode == kubevirt.EgressNode {
 				blocked, err := cfg.EgressBlockedList()
 				if err != nil {

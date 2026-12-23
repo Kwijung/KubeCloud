@@ -33,6 +33,10 @@ func NewDynamicApplier(kubeconfigPath string) (*DynamicApplier, error) {
 }
 
 func newDynamicApplierForConfig(cfg *rest.Config) (*DynamicApplier, error) {
+	// client-go allows 5 requests a second by default. Writing every security group when the API starts takes
+	// three each, so a few hundred groups would not finish in time.
+	cfg = rest.CopyConfig(cfg)
+	cfg.QPS, cfg.Burst = 50, 100
 	client, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -143,6 +147,45 @@ func (a *DynamicApplier) Patch(ctx context.Context, resource map[string]any) err
 	return err
 }
 
+func (a *DynamicApplier) PatchPods(ctx context.Context, namespace string, selector string, patch map[string]any) error {
+	if a == nil || a.client == nil {
+		return fmt.Errorf("dynamic client is not configured")
+	}
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	pods := a.client.Resource(corePods).Namespace(namespace)
+	list, err := pods.List(ctx, v1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return err
+	}
+	for i := range list.Items {
+		if phase := statusField(&list.Items[i], "phase"); phase == "Succeeded" || phase == "Failed" {
+			continue
+		}
+		if _, err := pods.Patch(ctx, list.Items[i].GetName(), types.MergePatchType, raw, v1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *DynamicApplier) ListSecurityGroups(ctx context.Context) ([]string, error) {
+	if a == nil || a.client == nil {
+		return nil, fmt.Errorf("dynamic client is not configured")
+	}
+	list, err := a.client.Resource(ovnSecurityGroups).List(ctx, v1.ListOptions{LabelSelector: "app.kubernetes.io/managed-by=kloudia"})
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(list.Items))
+	for i := range list.Items {
+		names = append(names, list.Items[i].GetName())
+	}
+	return names, nil
+}
+
 func (a *DynamicApplier) SetVirtualMachineRunStrategy(ctx context.Context, namespace string, name string, runStrategy string) error {
 	if a == nil || a.client == nil {
 		return fmt.Errorf("dynamic client is not configured")
@@ -196,6 +239,10 @@ func resourceMapping(resource map[string]any) (schema.GroupVersionResource, bool
 		return schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}, true, nil
 	case apiVersion == "kubevirt.io/v1" && kind == "VirtualMachine":
 		return schema.GroupVersionResource{Group: "kubevirt.io", Version: "v1", Resource: "virtualmachines"}, true, nil
+	case apiVersion == "kubevirt.io/v1" && kind == "VirtualMachineInstance":
+		return vmInstances, true, nil
+	case apiVersion == "kubeovn.io/v1" && kind == "SecurityGroup":
+		return ovnSecurityGroups, false, nil
 	case apiVersion == "kubeovn.io/v1" && kind == "Vpc":
 		return schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "vpcs"}, false, nil
 	case apiVersion == "kubeovn.io/v1" && kind == "Subnet":

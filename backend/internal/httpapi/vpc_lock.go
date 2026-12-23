@@ -5,7 +5,7 @@ import (
 	"sync"
 )
 
-// vpcLocks serializes subnet changes within one VPC. Creating or deleting a public subnet reads the VPC's
+// vpcLocks serializes subnet and security group changes within one VPC. Creating or deleting a public subnet reads the VPC's
 // public subnets and rewrites the VPC's egress routes from that list; two such requests running at once
 // could each write a list missing the other's subnet, and the last writer would drop that subnet's route
 // to the NAT gateway. Holding the lock from before the subnet is saved also makes save order equal

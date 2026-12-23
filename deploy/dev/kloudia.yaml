@@ -26,7 +26,7 @@ rules:
     resources: ["datavolumes/source"]
     verbs: ["create"]
   - apiGroups: ["kubeovn.io"]
-    resources: ["vpcs", "subnets", "vpc-nat-gateways", "iptables-eips", "iptables-snat-rules"]
+    resources: ["vpcs", "subnets", "vpc-nat-gateways", "iptables-eips", "iptables-snat-rules", "security-groups"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["k8s.cni.cncf.io"]
     resources: ["network-attachment-definitions"]
@@ -49,7 +49,8 @@ rules:
     resources: ["pods/log"]
     verbs: ["get"]
 ---
-# Node egress gateways (KLOUDIA_EGRESS_MODE=node) are Deployments in the VM namespace.
+# Rights the API needs only in the VM namespace: egress gateways (KLOUDIA_EGRESS_MODE=node) are Deployments
+# there, and a running VM's security groups change through its launcher pod's annotation.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -59,6 +60,9 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -94,6 +98,10 @@ metadata:
   namespace: kloudia-system
 spec:
   replicas: 1
+  # Never two at once: changes to a VPC are serialized inside the process, and a starting API writes every
+  # security group it read, which could bring back a rule the old one deletes meanwhile.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: kloudia-api

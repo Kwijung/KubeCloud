@@ -166,6 +166,7 @@ WHERE project_id = $1 AND id = $2`, projectID, networkID).
 	return n, err
 }
 
+// CreateNetwork saves a VPC and its default security group.
 func (p *Postgres) CreateNetwork(ctx context.Context, projectID string, name string, cidr string) (domain.Network, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -177,8 +178,13 @@ func (p *Postgres) CreateNetwork(ctx context.Context, projectID string, name str
 	}
 	id := makeResourceID(projectID, name)
 	ovnVPCName := "kloudia-vpc-" + id
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return domain.Network{}, err
+	}
+	defer tx.Rollback(ctx)
 	var n domain.Network
-	err = p.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 INSERT INTO networks (id, project_id, name, cidr, ovn_vpc_name, status)
 VALUES ($1, $2, $3, $4, $5, 'Ready')
 RETURNING id, project_id, name, cidr, ovn_vpc_name, status, created_at`, id, projectID, name, canonicalCIDR, ovnVPCName).
@@ -186,7 +192,13 @@ RETURNING id, project_id, name, cidr, ovn_vpc_name, status, created_at`, id, pro
 	if isUniqueViolation(err) {
 		return domain.Network{}, ErrNetworkNameTaken
 	}
-	return n, err
+	if err != nil {
+		return domain.Network{}, err
+	}
+	if _, err := tx.Exec(ctx, seedDefaultSecurityGroups); err != nil {
+		return domain.Network{}, err
+	}
+	return n, tx.Commit(ctx)
 }
 
 func (p *Postgres) ListSubnets(ctx context.Context, projectID string, networkID string) ([]domain.Subnet, error) {
@@ -451,6 +463,12 @@ FOR UPDATE`, projectID, networkID).
 		return domain.Network{}, ErrNetworkInUse
 	}
 
+	// The VPC's security groups go with it: without subnets no VM uses them. Their rules go first, because
+	// groups may reference each other.
+	if _, err := tx.Exec(ctx, `
+DELETE FROM security_group_rules WHERE security_group_id IN (SELECT id FROM security_groups WHERE network_id = $1)`, networkID); err != nil {
+		return domain.Network{}, err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM networks WHERE id = $1`, networkID); err != nil {
 		return domain.Network{}, err
 	}

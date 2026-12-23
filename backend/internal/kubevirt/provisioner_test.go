@@ -12,6 +12,9 @@ type recordingApplier struct {
 	deletedResources []map[string]any
 	patchedResources []map[string]any
 	patchErr         error
+	patchErrs        map[string]error // by kind
+	patchedPods      []podPatch
+	securityGroups   []string // what ListSecurityGroups returns
 	runStrategies    []string
 	restarted        []string
 }
@@ -28,7 +31,24 @@ func (a *recordingApplier) Delete(_ context.Context, resource map[string]any) er
 
 func (a *recordingApplier) Patch(_ context.Context, resource map[string]any) error {
 	a.patchedResources = append(a.patchedResources, resource)
+	if err := a.patchErrs[resource["kind"].(string)]; err != nil {
+		return err
+	}
 	return a.patchErr
+}
+
+type podPatch struct {
+	selector string
+	patch    map[string]any
+}
+
+func (a *recordingApplier) PatchPods(_ context.Context, _ string, selector string, patch map[string]any) error {
+	a.patchedPods = append(a.patchedPods, podPatch{selector, patch})
+	return nil
+}
+
+func (a *recordingApplier) ListSecurityGroups(context.Context) ([]string, error) {
+	return a.securityGroups, nil
 }
 
 func (a *recordingApplier) SetVirtualMachineRunStrategy(_ context.Context, _ string, _ string, runStrategy string) error {

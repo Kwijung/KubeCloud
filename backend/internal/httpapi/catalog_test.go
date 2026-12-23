@@ -30,6 +30,10 @@ type fakeCatalogStore struct {
 	machineTypeErr  error
 	lastImageInput  domain.CreateImageInput
 	customSettings  domain.CustomMachineTypeSettings
+	groups          []domain.SecurityGroupDetail
+	vmGroups        map[string][]domain.SecurityGroupRef
+	onAddRule       func()
+	groupErr        error // creating or deleting a group, or adding a rule
 }
 
 func (s *fakeCatalogStore) GetCustomMachineTypeSettings(context.Context) (domain.CustomMachineTypeSettings, error) {
@@ -134,7 +138,12 @@ func (s *fakeCatalogStore) CreateVirtualMachine(_ context.Context, projectID str
 	if input.SubnetID == "missing" {
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrNotFound
 	}
+	if len(input.SecurityGroupIDs) > 0 && input.SecurityGroupIDs[0] == "unknown" {
+		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrSecurityGroupUnknown
+	}
 	switch {
+	case input.Name == "taken":
+		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrVirtualMachineNameTaken
 	case input.ImageID == "missing":
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrImageNotFound
 	case input.ImageID == "importing":
@@ -211,6 +220,7 @@ func (s *fakeCatalogStore) CreateNetwork(_ context.Context, projectID string, na
 		}
 	}
 	s.networks = append(s.networks, n)
+	s.groups = append(s.groups, domain.SecurityGroupDetail{SecurityGroup: domain.SecurityGroup{ID: "sg-" + n.ID, ProjectID: projectID, NetworkID: n.ID, Name: "default", IsDefault: true}})
 	return n, nil
 }
 

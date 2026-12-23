@@ -46,6 +46,16 @@ type Store interface {
 	GetSubnet(ctx context.Context, projectID string, subnetID string) (domain.Subnet, error)
 	CreateSubnet(ctx context.Context, projectID string, networkID string, name string, cidr string, subnetType string, gateway string) (domain.Subnet, error)
 	DeleteSubnet(ctx context.Context, projectID string, subnetID string) (domain.Subnet, error)
+	ListSecurityGroups(ctx context.Context, projectID, networkID string) ([]domain.SecurityGroup, error)
+	GetSecurityGroup(ctx context.Context, projectID, groupID string) (domain.SecurityGroupDetail, error)
+	CreateSecurityGroup(ctx context.Context, projectID, networkID, name, description string) (domain.SecurityGroupDetail, error)
+	DeleteSecurityGroup(ctx context.Context, projectID, groupID string) error
+	AddSecurityGroupRule(ctx context.Context, projectID, groupID string, input domain.SecurityGroupRuleInput) (domain.SecurityGroupRule, error)
+	DeleteSecurityGroupRule(ctx context.Context, projectID, groupID, ruleID string) (domain.SecurityGroupRule, error)
+	RestoreSecurityGroupRule(ctx context.Context, groupID string, rule domain.SecurityGroupRule) error
+	ListSecurityGroupVMs(ctx context.Context, projectID, groupID string) ([]domain.SecurityGroupVM, error)
+	ListVirtualMachineSecurityGroups(ctx context.Context, projectID, vmID string) ([]domain.SecurityGroupRef, error)
+	SetVirtualMachineSecurityGroups(ctx context.Context, projectID, vmID string, groupIDs []string) ([]domain.SecurityGroupRef, error)
 }
 
 // ImageProber reads an image's virtual disk size from its URL.
@@ -85,6 +95,8 @@ type NetworkStatusReader interface {
 	GetSubnetStatus(ctx context.Context, subnet domain.Subnet) (status string, message string, err error)
 	// HasExternalNetwork says whether the kube-ovn external network that public subnets' NAT gateway uses exists.
 	HasExternalNetwork(ctx context.Context, name string) (bool, error)
+	// VirtualMachineIPs returns the address of each running VM of a project by VM ID.
+	VirtualMachineIPs(ctx context.Context, projectID string) (map[string]string, error)
 }
 
 type ConsoleStreamer interface {
@@ -153,12 +165,26 @@ type NetworkProvisioner interface {
 	CreateSubnet(ctx context.Context, ovnVPCName string, subnet domain.Subnet, publicSubnets []domain.Subnet) error
 	// remainingPublicSubnets are the VPC's public subnets left once this one is deleted.
 	DeleteSubnet(ctx context.Context, ovnVPCName string, subnet domain.Subnet, remainingPublicSubnets []domain.Subnet) error
+	// ApplySecurityGroup writes a group with all of its rules, replacing what is there.
+	ApplySecurityGroup(ctx context.Context, group domain.SecurityGroupDetail) error
+	DeleteSecurityGroup(ctx context.Context, group domain.SecurityGroup) error
+	// SetVirtualMachineSecurityGroups replaces the groups of a VM, running or not, without restarting it.
+	SetVirtualMachineSecurityGroups(ctx context.Context, vm domain.VirtualMachine, subnet domain.Subnet, groups []domain.SecurityGroupRef) error
 }
 
 type noopNetworkProvisioner struct{}
 
 func (noopNetworkProvisioner) CreateNetwork(context.Context, domain.Network) error { return nil }
 func (noopNetworkProvisioner) DeleteNetwork(context.Context, domain.Network) error { return nil }
+func (noopNetworkProvisioner) ApplySecurityGroup(context.Context, domain.SecurityGroupDetail) error {
+	return nil
+}
+func (noopNetworkProvisioner) DeleteSecurityGroup(context.Context, domain.SecurityGroup) error {
+	return nil
+}
+func (noopNetworkProvisioner) SetVirtualMachineSecurityGroups(context.Context, domain.VirtualMachine, domain.Subnet, []domain.SecurityGroupRef) error {
+	return nil
+}
 func (noopNetworkProvisioner) CreateSubnet(context.Context, string, domain.Subnet, []domain.Subnet) error {
 	return nil
 }
@@ -428,17 +454,26 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			return
 		}
 		attachVirtualMachineNetwork(r.Context(), store, vm, &detail)
+		detail.SecurityGroups, err = store.ListVirtualMachineSecurityGroups(r.Context(), vm.ProjectID, vm.ID)
+		if err != nil {
+			// An empty list would say the VM is open to everything.
+			log.Printf("vm %s: read security groups: %v", vm.ID, err)
+			writeError(w, http.StatusInternalServerError, "VM_DETAIL_UNAVAILABLE", "failed to read virtual machine detail")
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"data": detail})
 	})
 
 	router.Post("/api/v1/projects/{projectID}/vms", func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
-			Name          string                  `json:"name"`
-			ImageID       string                  `json:"imageId"`
-			MachineTypeID string                  `json:"machineTypeId"`
-			Custom        *domain.MachineSize     `json:"custom"`
-			SubnetID      string                  `json:"subnetId"`
-			CloudInit     *domain.CloudInitConfig `json:"cloudInit"`
+			Name          string              `json:"name"`
+			ImageID       string              `json:"imageId"`
+			MachineTypeID string              `json:"machineTypeId"`
+			Custom        *domain.MachineSize `json:"custom"`
+			SubnetID      string              `json:"subnetId"`
+			// SecurityGroupIDs are groups in the subnet's VPC; empty attaches its default group.
+			SecurityGroupIDs []string                `json:"securityGroupIds"`
+			CloudInit        *domain.CloudInitConfig `json:"cloudInit"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must be valid JSON")
@@ -461,18 +496,35 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			writeError(w, http.StatusConflict, "VPC_NETWORKING_UNAVAILABLE", "this cluster has no VPC networking; create the VM on the default network")
 			return
 		}
+		if request.SubnetID != "" {
+			// Hold the VPC lock until the VM is in the cluster, so a change to its security groups cannot come
+			// in between and be overwritten. The store answers for a subnet that does not exist.
+			if subnet, err := store.GetSubnet(r.Context(), chi.URLParam(r, "projectID"), request.SubnetID); err == nil {
+				unlock, err := locks.lock(r.Context(), subnet.NetworkID)
+				if err != nil {
+					writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again")
+					return
+				}
+				defer unlock()
+			}
+		}
 		plan, err := store.CreateVirtualMachine(r.Context(), chi.URLParam(r, "projectID"), domain.CreateVirtualMachineInput{
-			Name:          request.Name,
-			ImageID:       request.ImageID,
-			MachineTypeID: request.MachineTypeID,
-			Custom:        request.Custom,
-			SubnetID:      request.SubnetID,
-			CloudInit:     request.CloudInit,
+			Name:             request.Name,
+			ImageID:          request.ImageID,
+			MachineTypeID:    request.MachineTypeID,
+			Custom:           request.Custom,
+			SubnetID:         request.SubnetID,
+			SecurityGroupIDs: request.SecurityGroupIDs,
+			CloudInit:        request.CloudInit,
 		})
 		if err != nil {
 			switch {
 			case errors.Is(err, storepkg.ErrNotFound):
 				writeError(w, http.StatusBadRequest, "INVALID_SUBNET", "subnetId not found in this project")
+			case errors.Is(err, storepkg.ErrSecurityGroupUnknown):
+				writeError(w, http.StatusBadRequest, "INVALID_SECURITY_GROUP", "securityGroupIds must be security groups in the vpc of subnetId")
+			case errors.Is(err, storepkg.ErrVirtualMachineNameTaken):
+				writeError(w, http.StatusConflict, "VM_NAME_TAKEN", "a virtual machine with this name already exists")
 			case errors.Is(err, storepkg.ErrImageNotFound):
 				writeError(w, http.StatusBadRequest, "INVALID_IMAGE", "imageId not found in this project")
 			case errors.Is(err, storepkg.ErrImageNotReady):
@@ -720,6 +772,13 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			writeError(w, http.StatusBadGateway, "NETWORK_PROVISION_FAILED", "failed to provision network")
 			return
 		}
+		// VMs get the default group, so it must be in the cluster before the first one.
+		if err := applyNetworkSecurityGroups(r.Context(), store, networkProvisioner, network); err != nil {
+			log.Printf("apply security groups of vpc %s: %v", network.ID, err)
+			rollbackNetwork(context.WithoutCancel(r.Context()), store, networkProvisioner, network, nil)
+			writeError(w, http.StatusBadGateway, "NETWORK_PROVISION_FAILED", "failed to provision network")
+			return
+		}
 		subnets := []domain.Subnet{}
 		for _, subnetRequest := range request.Subnets {
 			subnet, apiErr := createSubnet(r.Context(), store, networkProvisioner, network, subnetRequest)
@@ -756,6 +815,11 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			return
 		}
 		defer unlock()
+		groups, err := store.ListSecurityGroups(r.Context(), projectID, networkID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "NETWORK_DELETE_FAILED", "failed to delete network")
+			return
+		}
 		if _, err := store.DeleteNetwork(r.Context(), projectID, networkID); err != nil {
 			switch {
 			case errors.Is(err, storepkg.ErrNotFound):
@@ -767,6 +831,7 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			}
 			return
 		}
+		deleteSecurityGroupResources(context.WithoutCancel(r.Context()), networkProvisioner, groups)
 		if err := networkProvisioner.DeleteNetwork(r.Context(), network); err != nil {
 			writeError(w, http.StatusBadGateway, "NETWORK_DEPROVISION_FAILED", "failed to delete network resources")
 			return
@@ -886,6 +951,8 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+
+	securityGroupRoutes{deps, store, networkProvisioner, locks}.register(router)
 
 	return router
 }
