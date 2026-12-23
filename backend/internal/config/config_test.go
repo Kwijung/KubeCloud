@@ -74,3 +74,31 @@ func TestLoadValidatesDiskAccessMode(t *testing.T) {
 		t.Fatal("a VM root disk cannot be ReadOnlyMany")
 	}
 }
+
+func TestEgressModeDefaultsToEIP(t *testing.T) {
+	cfg := Load()
+	if cfg.EgressMode != "eip" || cfg.CheckEgressMode() != nil {
+		t.Fatalf("default egress mode = %q", cfg.EgressMode)
+	}
+	t.Setenv("KLOUDIA_EGRESS_MODE", "nat")
+	if Load().CheckEgressMode() == nil {
+		t.Fatal("expected an unknown egress mode to be refused")
+	}
+}
+
+func TestEgressBlockedCIDRsAddLinkLocal(t *testing.T) {
+	t.Setenv("KLOUDIA_RESERVED_CIDRS", "10.96.0.0/12, 172.31.50.7/24")
+	got, err := Load().EgressBlockedCIDRs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"10.96.0.0/12", "172.31.50.0/24", "169.254.0.0/16"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+}

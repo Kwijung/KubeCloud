@@ -11,10 +11,24 @@ type NetworkProvisioner struct {
 	namespace       string
 	externalNetwork string
 	applier         Applier
+	// nodeEgress is set in the node egress mode: public subnets leave through a gateway pod instead of a
+	// kube-ovn NAT gateway with EIPs.
+	nodeEgress *nodeEgress
+}
+
+type nodeEgress struct {
+	image   string
+	blocked []string
 }
 
 func NewNetworkProvisioner(namespace string, externalNetwork string, applier Applier) *NetworkProvisioner {
 	return &NetworkProvisioner{namespace: namespace, externalNetwork: externalNetwork, applier: applier}
+}
+
+// UseNodeEgress switches public subnets to the node egress mode: a gateway pod running image masquerades them
+// out through the cluster pod network, and refuses blockedCIDRs (the cluster and node ranges).
+func (p *NetworkProvisioner) UseNodeEgress(image string, blockedCIDRs []string) {
+	p.nodeEgress = &nodeEgress{image: image, blocked: append([]string(nil), blockedCIDRs...)}
 }
 
 func (p *NetworkProvisioner) CreateNetwork(ctx context.Context, network domain.Network) error {
@@ -28,9 +42,13 @@ func (p *NetworkProvisioner) DeleteNetwork(ctx context.Context, network domain.N
 	if p == nil || p.applier == nil {
 		return errors.New("kubevirt applier is not configured")
 	}
-	// The NAT gateway normally goes with the VPC's last public subnet; deleting it here also covers a
-	// gateway left behind by a failed subnet deletion.
-	if err := p.applier.Delete(ctx, natGatewayRef(network.OVNVPCName)); err != nil {
+	// The gateway normally goes with the VPC's last public subnet; deleting it here also covers a gateway
+	// left behind by a failed subnet deletion.
+	if p.nodeEgress != nil {
+		if err := p.applier.Delete(ctx, egressGatewayRef(p.namespace, network.OVNVPCName)); err != nil {
+			return err
+		}
+	} else if err := p.applier.Delete(ctx, natGatewayRef(network.OVNVPCName)); err != nil {
 		return err
 	}
 	return p.applier.Delete(ctx, BuildVPCResource(network))
@@ -51,6 +69,12 @@ func (p *NetworkProvisioner) CreateSubnet(ctx context.Context, ovnVPCName string
 	}
 	if subnet.Type != "public" {
 		return nil
+	}
+	if p.nodeEgress != nil {
+		if err := p.applyEgressGateway(ctx, ovnVPCName, publicSubnets); err != nil {
+			return err
+		}
+		return p.patchEgressRoutes(ctx, ovnVPCName, publicSubnets)
 	}
 	if anchor, ok := domain.NATGatewayAnchor(publicSubnets); ok && anchor.ID == subnet.ID {
 		gateway, err := BuildNATGatewayResource(p.namespace, ovnVPCName, p.externalNetwork, subnet)
@@ -82,6 +106,16 @@ func (p *NetworkProvisioner) DeleteSubnet(ctx context.Context, ovnVPCName string
 		if err := p.patchEgressRoutes(ctx, ovnVPCName, remainingPublicSubnets); err != nil {
 			return err
 		}
+		if p.nodeEgress != nil {
+			if len(remainingPublicSubnets) == 0 {
+				if err := p.applier.Delete(ctx, egressGatewayRef(p.namespace, ovnVPCName)); err != nil {
+					return err
+				}
+			} else if err := p.applyEgressGateway(ctx, ovnVPCName, remainingPublicSubnets); err != nil {
+				return err
+			}
+			return p.deleteSubnetResources(ctx, ovnVPCName, subnet)
+		}
 		egress := BuildSubnetEgressResources(ovnVPCName, p.externalNetwork, subnet)
 		_ = p.applier.Delete(ctx, egress.SnatRule)
 		_ = p.applier.Delete(ctx, egress.EIP)
@@ -91,10 +125,28 @@ func (p *NetworkProvisioner) DeleteSubnet(ctx context.Context, ovnVPCName string
 			}
 		}
 	}
+	return p.deleteSubnetResources(ctx, ovnVPCName, subnet)
+}
+
+func (p *NetworkProvisioner) deleteSubnetResources(ctx context.Context, ovnVPCName string, subnet domain.Subnet) error {
 	if err := p.applier.Delete(ctx, BuildNADResource(p.namespace, subnet)); err != nil {
 		return err
 	}
 	return p.applier.Delete(ctx, BuildSubnetResource(p.namespace, ovnVPCName, subnet))
+}
+
+// applyEgressGateway creates or updates the VPC's node egress gateway for its current public subnets. A change
+// of the set restarts the gateway pod, which briefly interrupts the VPC's outbound traffic.
+func (p *NetworkProvisioner) applyEgressGateway(ctx context.Context, ovnVPCName string, publicSubnets []domain.Subnet) error {
+	anchor, ok := domain.NATGatewayAnchor(publicSubnets)
+	if !ok {
+		return nil
+	}
+	gateway, err := BuildEgressGatewayResource(p.namespace, p.nodeEgress.image, ovnVPCName, anchor, publicSubnets, p.nodeEgress.blocked)
+	if err != nil {
+		return err
+	}
+	return p.applier.Apply(ctx, gateway)
 }
 
 // patchEgressRoutes reroutes every public subnet's traffic, by source, to the NAT gateway's LAN address on
