@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,7 +56,7 @@ func TestCreateVolumeChecksNameAndSize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if v.SizeBytes != 20<<30 || v.ID != "platform-data-"+sfx || v.ProjectID != "platform" || v.VMID != "" || v.CreatedAt.IsZero() {
+	if v.SizeBytes != 20<<30 || !strings.HasPrefix(v.ID, "platform-data-"+sfx+"-") || v.ProjectID != "platform" || v.VMID != "" || v.CreatedAt.IsZero() {
 		t.Fatalf("unexpected volume %+v", v)
 	}
 	if _, err := db.CreateVolume(ctx, "platform", domain.CreateVolumeInput{Name: "data-" + sfx, SizeGiB: 5}); !errors.Is(err, ErrVolumeNameTaken) {
@@ -133,7 +134,7 @@ func TestDeleteAttachedVolumeIsRefused(t *testing.T) {
 	if err := db.AttachVolume(ctx, "platform", v.ID, vm.ID); err != nil {
 		t.Fatalf("attach: %v", err)
 	}
-	if err := db.DeleteVolume(ctx, "platform", v.ID); !errors.Is(err, ErrVolumeAttached) {
+	if err := db.DeleteVolume(ctx, "platform", v.ID, noCluster); !errors.Is(err, ErrVolumeAttached) {
 		t.Fatalf("expected ErrVolumeAttached, got %v", err)
 	}
 	if err := db.DetachVolume(ctx, "platform", v.ID); err != nil {
@@ -142,10 +143,10 @@ func TestDeleteAttachedVolumeIsRefused(t *testing.T) {
 	if err := db.DetachVolume(ctx, "platform", v.ID); err != nil {
 		t.Fatalf("detach again should succeed, got %v", err)
 	}
-	if err := db.DeleteVolume(ctx, "platform", v.ID); err != nil {
+	if err := db.DeleteVolume(ctx, "platform", v.ID, noCluster); err != nil {
 		t.Fatalf("delete detached: %v", err)
 	}
-	if err := db.DeleteVolume(ctx, "platform", v.ID); !errors.Is(err, ErrVolumeNotFound) {
+	if err := db.DeleteVolume(ctx, "platform", v.ID, noCluster); !errors.Is(err, ErrVolumeNotFound) {
 		t.Fatalf("delete twice: expected ErrVolumeNotFound, got %v", err)
 	}
 }
@@ -166,5 +167,43 @@ func TestDeletingVMDetachesItsVolumes(t *testing.T) {
 	}
 	if got.VMID != "" {
 		t.Fatalf("expected volume detached after VM delete, got vm %q", got.VMID)
+	}
+}
+
+func noCluster(domain.Volume) error { return nil }
+
+// A name deleted and created again must get a new ID, so the new volume never lands on the old one's
+// DataVolume while the cluster is still removing it.
+func TestRecreatedVolumeGetsNewID(t *testing.T) {
+	db, ctx, sfx := openVolumeTestDB(t)
+	first := createTestVolume(t, db, ctx, "platform", "again-"+sfx)
+	if err := db.DeleteVolume(ctx, "platform", first.ID, noCluster); err != nil {
+		t.Fatal(err)
+	}
+	second := createTestVolume(t, db, ctx, "platform", "again-"+sfx)
+	if second.ID == first.ID {
+		t.Fatalf("recreated volume reused ID %q", first.ID)
+	}
+}
+
+// The cluster delete runs while the row is locked; if it fails the row stays, and an attached volume never
+// reaches it.
+func TestDeleteVolumeRunsClusterDeleteUnderLock(t *testing.T) {
+	db, ctx, sfx := openVolumeTestDB(t)
+	vm := createTestVM(t, db, ctx, "platform", "lock-"+sfx)
+	v := createTestVolume(t, db, ctx, "platform", "lock-"+sfx)
+	boom := errors.New("cluster down")
+	if err := db.DeleteVolume(ctx, "platform", v.ID, func(domain.Volume) error { return boom }); !errors.Is(err, boom) {
+		t.Fatalf("expected cluster error, got %v", err)
+	}
+	if _, err := db.GetVolume(ctx, "platform", v.ID); err != nil {
+		t.Fatalf("row must stay when the cluster delete fails: %v", err)
+	}
+	if err := db.AttachVolume(ctx, "platform", v.ID, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	if err := db.DeleteVolume(ctx, "platform", v.ID, func(domain.Volume) error { called = true; return nil }); !errors.Is(err, ErrVolumeAttached) || called {
+		t.Fatalf("attached: err %v, cluster delete called %v", err, called)
 	}
 }

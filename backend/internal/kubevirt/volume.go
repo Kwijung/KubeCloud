@@ -55,8 +55,10 @@ func BuildVolumeDataVolume(namespace string, storageClassName string, accessMode
 				"app.kubernetes.io/name":       "kloudia",
 				"app.kubernetes.io/managed-by": "kloudia",
 				"kloudia.io/project":           v.ProjectID,
-				"kloudia.io/volume":            v.ID,
+				// Label values stop at 63 characters and volume IDs can be longer, so the label is a hash.
+				"kloudia.io/volume": volumeHash(v.ID),
 			},
+			"annotations": map[string]any{"kloudia.io/volume-id": v.ID},
 		},
 		"spec": map[string]any{
 			"source": map[string]any{"blank": map[string]any{}},
@@ -153,12 +155,20 @@ func (p *Provisioner) CreateVolume(ctx context.Context, v domain.Volume) error {
 	return p.applier.Apply(ctx, BuildVolumeDataVolume(p.namespace, p.storageClassName, p.diskAccessMode, v))
 }
 
-// DeleteVolume deletes a volume's DataVolume; one already gone counts as deleted.
+// DeleteVolume deletes a volume's DataVolume and its PVC: CDI may already have removed a finished
+// DataVolume, leaving the PVC without an owner. Ones already gone count as deleted.
 func (p *Provisioner) DeleteVolume(ctx context.Context, v domain.Volume) error {
 	if p == nil || p.applier == nil {
 		return errors.New("kubevirt applier is not configured")
 	}
-	return p.applier.Delete(ctx, BuildVolumeDataVolume(p.namespace, p.storageClassName, p.diskAccessMode, v))
+	name := VolumeDataVolumeName(v.ID)
+	return errors.Join(
+		p.applier.Delete(ctx, BuildVolumeDataVolume(p.namespace, p.storageClassName, p.diskAccessMode, v)),
+		p.applier.Delete(ctx, map[string]any{
+			"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+			"metadata": map[string]any{"name": name, "namespace": p.namespace},
+		}),
+	)
 }
 
 // AttachVolume adds the volume to the VM's spec. KubeVirt hotplugs it into a running VM, and a stopped VM

@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"regexp"
 	"strings"
@@ -53,12 +55,20 @@ func (p *Postgres) CreateVolume(ctx context.Context, projectID string, in domain
 	v, err := scanVolume(p.pool.QueryRow(ctx, `
 INSERT INTO volumes (id, project_id, name, size_bytes)
 VALUES ($1, $2, $3, $4)
-RETURNING `+volumeSelectColumns, makeVirtualMachineID(projectID, name), projectID, name, int64(in.SizeGiB)<<30))
+RETURNING `+volumeSelectColumns, newVolumeID(projectID, name), projectID, name, int64(in.SizeGiB)<<30))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return domain.Volume{}, ErrVolumeNameTaken
 	}
 	return v, err
+}
+
+// newVolumeID gives every created volume its own ID. A name deleted and created again must not reuse the
+// old ID: the cluster may still be removing the old DataVolume of that name.
+func newVolumeID(projectID string, name string) string {
+	b := make([]byte, 3)
+	_, _ = rand.Read(b)
+	return makeVirtualMachineID(projectID, name) + "-" + hex.EncodeToString(b)
 }
 
 func (p *Postgres) ListVolumes(ctx context.Context, projectID string) ([]domain.Volume, error) {
@@ -91,8 +101,9 @@ func (p *Postgres) GetVolume(ctx context.Context, projectID string, id string) (
 	return scanVolume(p.pool.QueryRow(ctx, `SELECT `+volumeSelectColumns+` FROM volumes WHERE project_id = $1 AND id = $2`, projectID, id))
 }
 
-// DeleteVolume removes a detached volume's record.
-func (p *Postgres) DeleteVolume(ctx context.Context, projectID string, id string) error {
+// DeleteVolume deletes a detached volume. clusterDelete removes it from the cluster while the row stays
+// locked, so no attach can slip in between; the row goes only if clusterDelete succeeds.
+func (p *Postgres) DeleteVolume(ctx context.Context, projectID string, id string, clusterDelete func(domain.Volume) error) error {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -104,6 +115,9 @@ func (p *Postgres) DeleteVolume(ctx context.Context, projectID string, id string
 	}
 	if v.VMID != "" {
 		return ErrVolumeAttached
+	}
+	if err := clusterDelete(v); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM volumes WHERE id = $1`, id); err != nil {
 		return err

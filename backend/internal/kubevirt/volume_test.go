@@ -44,7 +44,7 @@ func TestBuildVolumeDataVolumeIsBlank(t *testing.T) {
 	if _, ok := meta["ownerReferences"]; ok {
 		t.Fatal("a volume DataVolume must not be owned by anything")
 	}
-	if l := meta["labels"].(map[string]any); l["kloudia.io/project"] != "platform" || l["kloudia.io/volume"] != "platform-data-01" {
+	if l := meta["labels"].(map[string]any); l["kloudia.io/project"] != "platform" || l["kloudia.io/volume"] != volumeHash("platform-data-01") {
 		t.Fatalf("labels %#v", l)
 	}
 	spec := dv["spec"].(map[string]any)
@@ -160,7 +160,7 @@ func TestProvisionerVolumeLifecycle(t *testing.T) {
 	if err := p.DeleteVolume(ctx, v); err != nil {
 		t.Fatal(err)
 	}
-	if len(applier.deletedResources) != 1 || applier.deletedResources[0]["metadata"].(map[string]any)["name"] != "platform-data-01-volume" {
+	if len(applier.deletedResources) != 2 || applier.deletedResources[0]["metadata"].(map[string]any)["name"] != "platform-data-01-volume" {
 		t.Fatalf("deleted %#v", applier.deletedResources)
 	}
 }
@@ -188,5 +188,37 @@ func TestDeleteVirtualMachineLeavesVolumes(t *testing.T) {
 	}
 	if !reflect.DeepEqual(names, []string{"platform-web-01", "platform-web-01-rootdisk"}) {
 		t.Fatalf("deleted %v; volumes must not be deleted with the VM", names)
+	}
+}
+
+// Label values are capped at 63 characters; a long volume ID must not end up in one.
+func TestVolumeDataVolumeLabelsFitLongIDs(t *testing.T) {
+	v := testVolume("platform-"+strings.Repeat("a", 63)+"-1a2b3c", 1)
+	dv := BuildVolumeDataVolume("kloudia-vms", "kvirt", "", v)
+	meta := dv["metadata"].(map[string]any)
+	for k, val := range meta["labels"].(map[string]any) {
+		if len(val.(string)) > 63 {
+			t.Fatalf("label %s is %d characters", k, len(val.(string)))
+		}
+	}
+	if meta["annotations"].(map[string]any)["kloudia.io/volume-id"] != v.ID {
+		t.Fatalf("annotations %#v", meta["annotations"])
+	}
+}
+
+// A finished DataVolume may already be gone, leaving its PVC without an owner; delete both.
+func TestDeleteVolumeRemovesDataVolumeAndPVC(t *testing.T) {
+	applier := &recordingApplier{}
+	p := NewProvisioner("kloudia-vms", "kvirt", applier)
+	if err := p.DeleteVolume(context.Background(), testVolume("platform-data-01", 1)); err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, r := range applier.deletedResources {
+		kinds = append(kinds, r["kind"].(string)+"/"+r["metadata"].(map[string]any)["name"].(string))
+	}
+	want := []string{"DataVolume/platform-data-01-volume", "PersistentVolumeClaim/platform-data-01-volume"}
+	if !reflect.DeepEqual(kinds, want) {
+		t.Fatalf("deleted %v, want %v", kinds, want)
 	}
 }
