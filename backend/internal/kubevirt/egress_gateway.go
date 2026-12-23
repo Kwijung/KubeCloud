@@ -19,7 +19,8 @@ const (
 // egressGatewayScript sets up the node egress gateway pod: net1 is the pod's interface on the VPC's anchor
 // subnet, eth0 the cluster pod network. Only the public subnets are forwarded and masqueraded; the cluster,
 // the nodes and link-local are refused (with a reject, so guests fail fast instead of waiting), and nothing in
-// the VPC can reach the pod itself beyond a ping of its LAN address. The rules are rebuilt on every start.
+// the VPC can reach the pod itself beyond a ping of its LAN address from a public subnet (the
+// pod has no route back to the others). The rules are rebuilt on every start.
 const egressGatewayScript = `set -eu
 sysctl -w net.ipv4.ip_forward=1 net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0
 iptables -P FORWARD DROP
@@ -34,8 +35,8 @@ for cidr in $PUBLIC_CIDRS; do
   ip route replace "$cidr" via "$LAN_GATEWAY" dev net1
   iptables -A FORWARD -i net1 -o eth0 -s "$cidr" -j ACCEPT
   iptables -t nat -A POSTROUTING -o eth0 -s "$cidr" -j MASQUERADE
+  iptables -A INPUT -i net1 -s "$cidr" -d "$LAN_IP" -p icmp -j ACCEPT
 done
-iptables -A INPUT -i net1 -p icmp -d "$LAN_IP" -j ACCEPT
 iptables -A INPUT -i net1 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 iptables -A INPUT -i net1 -j DROP
 echo "egress gateway ready: public $PUBLIC_CIDRS"
