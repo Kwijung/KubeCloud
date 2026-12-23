@@ -3,12 +3,12 @@ package store
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/netip"
 	"strings"
-	"sync"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
 
@@ -267,39 +267,109 @@ func TestLoadBalancerNameIsValidated(t *testing.T) {
 	}
 }
 
-// Replacing listeners and deleting a target VM take the same rows; they must not wait on each other in a
-// circle. The interleaving is up to the scheduler, so this is a stress test.
+// holdLocks opens a transaction for a test to take locks in, standing in for another request, and returns it
+// with its backend's pid.
+func holdLocks(t *testing.T, db *Postgres) (pgx.Tx, int32) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	var pid int32
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	return tx, pid
+}
+
+// waitBlockedBy waits until some query waits on a lock held by the backend pid.
+func waitBlockedBy(t *testing.T, db *Postgres, pid int32) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting bool
+		err := db.pool.QueryRow(context.Background(), `
+SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND $1 = ANY (pg_blocking_pids(pid)))`, pid).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no query is waiting for the lock")
+}
+
+// Deleting a VM takes the VM and then its targets. Replacing listeners must take the same rows in the same
+// order: with the old targets deleted first it waits for the VM while the delete waits for the targets.
 func TestReplacingListenersWhileDeletingVMDoesNotDeadlock(t *testing.T) {
 	db := sgTestDB(t)
 	ctx := context.Background()
 	network, subnet := sgTestVPC(t, db, "lbrace", 58)
-	keep := network.ID + "-keep"
-	lbTestVM(t, db, keep, "keep", subnet.ID)
-	lb, err := db.CreateLoadBalancer(ctx, "platform", subnet.ID, "web", "10.58.1.10", []domain.LoadBalancerListenerInput{listener(80, 80, keep)})
+	vm := network.ID + "-vm"
+	lbTestVM(t, db, vm, "doomed", subnet.ID)
+	lb, err := db.CreateLoadBalancer(ctx, "platform", subnet.ID, "web", "10.58.1.10", []domain.LoadBalancerListenerInput{listener(80, 80, vm)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = db.pool.Exec(ctx, `DELETE FROM load_balancers WHERE id = $1`, lb.ID) })
-	for i := 0; i < 40; i++ {
-		doomed := fmt.Sprintf("%s-doomed%d", network.ID, i)
-		lbTestVM(t, db, doomed, "doomed", subnet.ID)
-		if _, err := db.ReplaceLoadBalancerListeners(ctx, "platform", lb.ID, []domain.LoadBalancerListenerInput{listener(80, 80, keep, doomed)}); err != nil {
-			t.Fatal(err)
-		}
-		var wg sync.WaitGroup
-		errs := make([]error, 2)
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			_, errs[0] = db.ReplaceLoadBalancerListeners(ctx, "platform", lb.ID, []domain.LoadBalancerListenerInput{listener(80, 80, keep, doomed), listener(81, 81, doomed)})
-		}()
-		go func() {
-			defer wg.Done()
-			errs[1] = db.DeleteVirtualMachine(ctx, "platform", doomed)
-		}()
-		wg.Wait()
-		if errs[0] != nil && !errors.Is(errs[0], ErrLoadBalancerTarget) || errs[1] != nil {
-			t.Fatalf("round %d: replace %v, delete %v", i, errs[0], errs[1])
-		}
+
+	// The delete of the VM has started: it holds the VM.
+	deleting, pid := holdLocks(t, db)
+	if _, err := deleting.Exec(ctx, `SELECT 1 FROM virtual_machines WHERE id = $1 FOR UPDATE`, vm); err != nil {
+		t.Fatal(err)
+	}
+	replaced := make(chan error, 1)
+	go func() {
+		_, err := db.ReplaceLoadBalancerListeners(ctx, "platform", lb.ID, []domain.LoadBalancerListenerInput{listener(80, 80, vm)})
+		replaced <- err
+	}()
+	waitBlockedBy(t, db, pid)
+	// The delete goes on to the targets and finishes.
+	if _, err := deleting.Exec(ctx, `DELETE FROM virtual_machines WHERE id = $1`, vm); err != nil {
+		t.Fatalf("delete of the vm: %v", err)
+	}
+	if err := deleting.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-replaced; !errors.Is(err, ErrLoadBalancerTarget) {
+		t.Errorf("replace with the deleted vm: %v", err)
+	}
+	if got, err := db.GetLoadBalancer(ctx, "platform", lb.ID); err != nil || len(got.Listeners) != 1 || len(got.Listeners[0].Targets) != 0 {
+		t.Errorf("load balancer after the delete: %+v %v", got.Listeners, err)
+	}
+}
+
+// Deleting a public subnet takes the subnet and then its network. Creating a load balancer must take them in
+// that order too: its insert alone takes the network first and then waits for the subnet.
+func TestCreatingLoadBalancerWhileDeletingSubnetDoesNotDeadlock(t *testing.T) {
+	db := sgTestDB(t)
+	ctx := context.Background()
+	network, subnet := sgTestVPC(t, db, "lbsub", 59)
+
+	deleting, pid := holdLocks(t, db)
+	if _, err := deleting.Exec(ctx, `SELECT 1 FROM subnets WHERE id = $1 FOR UPDATE`, subnet.ID); err != nil {
+		t.Fatal(err)
+	}
+	created := make(chan error, 1)
+	go func() {
+		_, err := db.CreateLoadBalancer(ctx, "platform", subnet.ID, "web", "10.59.1.10", []domain.LoadBalancerListenerInput{listener(80, 80)})
+		created <- err
+	}()
+	waitBlockedBy(t, db, pid)
+	if _, err := deleting.Exec(ctx, `SELECT 1 FROM networks WHERE id = $1 FOR UPDATE`, network.ID); err != nil {
+		t.Fatalf("lock of the network: %v", err)
+	}
+	if _, err := deleting.Exec(ctx, `DELETE FROM subnets WHERE id = $1`, subnet.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleting.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-created; !errors.Is(err, ErrNotFound) {
+		t.Errorf("create in the deleted subnet: %v", err)
 	}
 }
