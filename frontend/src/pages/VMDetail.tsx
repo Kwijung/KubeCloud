@@ -9,8 +9,9 @@ import { fill, formatBytes, formatDateTime, formatRelative } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, DescriptionList, Empty, PageHeader, Spinner, Tabs, useConfirm } from "../ui";
 import { BootLog, SerialConsole } from "./VMConsole";
+import { VolumesTab } from "./vmVolumesTab";
 
-const tabValues = ["overview", "network", "disk", "console", "events"] as const;
+const tabValues = ["overview", "network", "volumes", "console", "events"] as const;
 type Tab = (typeof tabValues)[number];
 
 export function VMDetail() {
@@ -18,7 +19,9 @@ export function VMDetail() {
   const { projectId, projectName } = useProject();
   const params = useParams();
   const vmId = params.vmId ?? "";
-  const tab: Tab = (tabValues as readonly string[]).includes(params.tab ?? "") ? (params.tab as Tab) : "overview";
+  // The volumes tab was called disk before volumes existed.
+  const tabParam = params.tab === "disk" ? "volumes" : params.tab ?? "";
+  const tab: Tab = (tabValues as readonly string[]).includes(tabParam) ? (tabParam as Tab) : "overview";
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
@@ -150,7 +153,7 @@ export function VMDetail() {
         tabs={[
           { value: "overview", label: t.detailTabOverview },
           { value: "network", label: t.detailTabNetwork },
-          { value: "disk", label: t.detailTabDisk },
+          { value: "volumes", label: t.detailTabVolumes },
           { value: "console", label: t.detailTabConsole },
           { value: "events", label: `${t.detailTabEvents}${events.length ? ` (${events.length})` : ""}` },
         ]}
@@ -186,17 +189,14 @@ export function VMDetail() {
 
       {tab === "network" && <NetworkTab data={data} subnetLabel={subnetLabel} />}
 
-      {tab === "disk" && (
-        <Card title={t.detailTabDisk}>
-          <DescriptionList
-            items={[
-              { label: t.detailDiskSize, value: data.pvcCapacity || formatBytes(vm.rootDiskBytes) },
-              { label: t.detailImage, value: image ? `${image.name} (${image.sourceUrl})` : vm.imageId },
-              { label: t.detailDiskImport, value: [data.dataVolumePhase, data.dataVolumeStatus].filter(Boolean).join(" · ") },
-              { label: t.detailDiskVolume, value: [`${vm.id}-rootdisk`, data.pvcPhase].filter(Boolean).join(" · ") },
-            ]}
-          />
-        </Card>
+      {tab === "volumes" && (
+        <VolumesTab
+          projectId={projectId}
+          vm={vm}
+          rootSize={data.pvcCapacity || formatBytes(vm.rootDiskBytes)}
+          imageName={image?.name ?? vm.imageId}
+          rootImport={data.dataVolumePhase && data.dataVolumePhase !== "Succeeded" ? [data.dataVolumePhase, data.dataVolumeStatus].filter(Boolean).join(" · ") : ""}
+        />
       )}
 
       {tab === "console" && (

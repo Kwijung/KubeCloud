@@ -182,6 +182,8 @@ type VirtualMachineProvisioningPlan struct {
 	Subnet         *Subnet
 	SecurityGroups []SecurityGroupRef
 	CloudInit      *CloudInitConfig
+	// Volumes are attached from the start.
+	Volumes []Volume
 }
 
 type VirtualMachineDetail struct {

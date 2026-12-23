@@ -182,7 +182,9 @@ export function Layout() {
                 <PlannedItem icon={Globe}>{t.navFloatingIps}</PlannedItem>
                 <PlannedItem icon={Split}>{t.navLoadBalancers}</PlannedItem>
                 <span className="nav-section">{t.navStorage}</span>
-                <PlannedItem icon={HardDrive}>{t.navVolumes}</PlannedItem>
+                <NavItem to={projectPath(projectId, "volumes")} icon={HardDrive}>
+                  {t.navVolumes}
+                </NavItem>
                 <PlannedItem icon={Camera}>{t.navSnapshots}</PlannedItem>
                 <PlannedItem icon={Archive}>{t.navBackups}</PlannedItem>
               </>

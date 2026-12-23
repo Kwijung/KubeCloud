@@ -15,6 +15,8 @@ import { VMDetail } from "./pages/VMDetail";
 import { VMList } from "./pages/VMList";
 import { VPCDetail } from "./pages/VPCDetail";
 import { VPCList } from "./pages/VPCList";
+import { VolumeDetail } from "./pages/VolumeDetail";
+import { VolumeList } from "./pages/VolumeList";
 import { Alert, Button, Empty, Spinner } from "./ui";
 
 export function App() {
@@ -34,6 +36,8 @@ export function App() {
         <Route path="vpcs/new" element={<VPCCreate />} />
         <Route path="vpcs/:networkId" element={<VPCDetail />} />
         <Route path="subnets" element={<Subnets />} />
+        <Route path="volumes" element={<VolumeList />} />
+        <Route path="volumes/:volumeId" element={<VolumeDetail />} />
         <Route path="*" element={<NotFound />} />
       </Route>
       <Route path="/admin" element={<Layout />}>

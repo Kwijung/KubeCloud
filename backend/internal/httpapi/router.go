@@ -46,6 +46,12 @@ type Store interface {
 	GetSubnet(ctx context.Context, projectID string, subnetID string) (domain.Subnet, error)
 	CreateSubnet(ctx context.Context, projectID string, networkID string, name string, cidr string, subnetType string, gateway string) (domain.Subnet, error)
 	DeleteSubnet(ctx context.Context, projectID string, subnetID string) (domain.Subnet, error)
+	CreateVolume(ctx context.Context, projectID string, in domain.CreateVolumeInput) (domain.Volume, error)
+	ListVolumes(ctx context.Context, projectID string) ([]domain.Volume, error)
+	GetVolume(ctx context.Context, projectID string, id string) (domain.Volume, error)
+	DeleteVolume(ctx context.Context, projectID string, id string, clusterDelete func(domain.Volume) error) error
+	AttachVolume(ctx context.Context, projectID string, volumeID string, vmID string) error
+	DetachVolume(ctx context.Context, projectID string, volumeID string) error
 	ListSecurityGroups(ctx context.Context, projectID, networkID string) ([]domain.SecurityGroup, error)
 	GetSecurityGroup(ctx context.Context, projectID, groupID string) (domain.SecurityGroupDetail, error)
 	CreateSecurityGroup(ctx context.Context, projectID, networkID, name, description string) (domain.SecurityGroupDetail, error)
@@ -76,6 +82,10 @@ type Provisioner interface {
 	StartVirtualMachine(ctx context.Context, vm domain.VirtualMachine) error
 	StopVirtualMachine(ctx context.Context, vm domain.VirtualMachine) error
 	RestartVirtualMachine(ctx context.Context, vm domain.VirtualMachine) error
+	CreateVolume(ctx context.Context, v domain.Volume) error
+	DeleteVolume(ctx context.Context, v domain.Volume) error
+	AttachVolume(ctx context.Context, vmID string, v domain.Volume) error
+	DetachVolume(ctx context.Context, vmID string, volumeID string) error
 }
 
 // ImageCache keeps registered images imported in the cluster so VMs clone them instead of downloading.
@@ -135,6 +145,11 @@ func (noopProvisioner) StopVirtualMachine(context.Context, domain.VirtualMachine
 func (noopProvisioner) RestartVirtualMachine(context.Context, domain.VirtualMachine) error {
 	return nil
 }
+
+func (noopProvisioner) CreateVolume(context.Context, domain.Volume) error         { return nil }
+func (noopProvisioner) DeleteVolume(context.Context, domain.Volume) error         { return nil }
+func (noopProvisioner) AttachVolume(context.Context, string, domain.Volume) error { return nil }
+func (noopProvisioner) DetachVolume(context.Context, string, string) error        { return nil }
 
 type noopStatusReader struct{}
 
@@ -278,6 +293,8 @@ type Dependencies struct {
 	BootLogReader BootLogReader
 	// ImageCache imports newly registered images into the cluster; nil keeps images download-only.
 	ImageCache ImageCache
+	// VolumeStateReader works out volumes' status from the cluster; nil reports them from the store alone.
+	VolumeStateReader VolumeStateReader
 }
 
 func NewRouter(version string, store Store) http.Handler {
@@ -322,6 +339,7 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 		networkProvisioner = noopNetworkProvisioner{}
 	}
 	locks := &vpcLocks{}
+	vmLocks := &vpcLocks{}
 	floatingIPs := floatingIPRoutes{deps, store, networkProvisioner, locks}
 	router := chi.NewRouter()
 	router.Use(cors.Handler(cors.Options{
@@ -502,8 +520,9 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			Custom        *domain.MachineSize `json:"custom"`
 			SubnetID      string              `json:"subnetId"`
 			// SecurityGroupIDs are groups in the subnet's VPC; empty attaches its default group.
-			SecurityGroupIDs []string                `json:"securityGroupIds"`
-			CloudInit        *domain.CloudInitConfig `json:"cloudInit"`
+			SecurityGroupIDs []string                   `json:"securityGroupIds"`
+			CloudInit        *domain.CloudInitConfig    `json:"cloudInit"`
+			Volumes          []domain.CreateVolumeInput `json:"volumes"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must be valid JSON")
@@ -522,14 +541,19 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 				return
 			}
 		}
+		if err := checkNewVolumes(request.Volumes); err != nil {
+			writeError(w, http.StatusBadRequest, "INVALID_VOLUME_REQUEST", err.Error())
+			return
+		}
 		if request.SubnetID != "" && deps.VPCNetworkingUnavailable {
 			writeError(w, http.StatusConflict, "VPC_NETWORKING_UNAVAILABLE", "this cluster has no VPC networking; create the VM on the default network")
 			return
 		}
+		projectID := chi.URLParam(r, "projectID")
 		if request.SubnetID != "" {
 			// Hold the VPC lock until the VM is in the cluster, so a change to its security groups cannot come
 			// in between and be overwritten. The store answers for a subnet that does not exist.
-			if subnet, err := store.GetSubnet(r.Context(), chi.URLParam(r, "projectID"), request.SubnetID); err == nil {
+			if subnet, err := store.GetSubnet(r.Context(), projectID, request.SubnetID); err == nil {
 				unlock, err := locks.lock(r.Context(), subnet.NetworkID)
 				if err != nil {
 					writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again")
@@ -538,7 +562,14 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 				defer unlock()
 			}
 		}
-		plan, err := store.CreateVirtualMachine(r.Context(), chi.URLParam(r, "projectID"), domain.CreateVirtualMachineInput{
+		// The VM's new volumes exist before the VM so it can be created with them attached. Any failure
+		// below removes them again; the VM record stays as it always has.
+		newVolumes, code, err := createVolumes(r.Context(), store, provisioner, projectID, request.Volumes)
+		if err != nil {
+			writeVolumeError(w, code, err)
+			return
+		}
+		plan, err := store.CreateVirtualMachine(r.Context(), projectID, domain.CreateVirtualMachineInput{
 			Name:             request.Name,
 			ImageID:          request.ImageID,
 			MachineTypeID:    request.MachineTypeID,
@@ -548,6 +579,7 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			CloudInit:        request.CloudInit,
 		})
 		if err != nil {
+			removeVolumes(r.Context(), store, provisioner, newVolumes)
 			switch {
 			case errors.Is(err, storepkg.ErrNotFound):
 				writeError(w, http.StatusBadRequest, "INVALID_SUBNET", "subnetId not found in this project")
@@ -573,8 +605,19 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			}
 			return
 		}
+		for i := range newVolumes {
+			if err := store.AttachVolume(r.Context(), projectID, newVolumes[i].ID, plan.VirtualMachine.ID); err != nil {
+				log.Printf("attach new volume %s to %s: %v", newVolumes[i].ID, plan.VirtualMachine.ID, err)
+				removeVolumes(r.Context(), store, provisioner, newVolumes)
+				writeError(w, http.StatusInternalServerError, "VM_CREATE_FAILED", "failed to attach the new volumes")
+				return
+			}
+			newVolumes[i].VMID = plan.VirtualMachine.ID
+		}
+		plan.Volumes = newVolumes
 		if provisioner != nil {
 			if err := provisioner.CreateVirtualMachine(r.Context(), plan); err != nil {
+				removeVolumes(r.Context(), store, provisioner, newVolumes)
 				log.Printf("provision virtual machine %s: %v", plan.VirtualMachine.ID, err)
 				writeError(w, http.StatusBadGateway, "VM_PROVISION_FAILED", "failed to provision virtual machine")
 				return
@@ -586,6 +629,13 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 	router.Delete("/api/v1/projects/{projectID}/vms/{vmID}", func(w http.ResponseWriter, r *http.Request) {
 		projectID := chi.URLParam(r, "projectID")
 		vmID := chi.URLParam(r, "vmID")
+		// Wait for volume attaches and detaches on this VM to finish first.
+		// Take the VM lock before the floating IP's VPC lock; no path takes them the other way round.
+		unlockVM, ok := lockVM(w, r, vmLocks, vmID)
+		if !ok {
+			return
+		}
+		defer unlockVM()
 		vm, err := store.GetVirtualMachine(r.Context(), projectID, vmID)
 		if err != nil {
 			writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
@@ -731,6 +781,8 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			return
 		}
 	})
+
+	registerVolumeRoutes(router, store, provisioner, deps.VolumeStateReader, vmLocks)
 
 	router.Get("/api/v1/projects/{projectID}/networks", func(w http.ResponseWriter, r *http.Request) {
 		networks, err := store.ListNetworks(r.Context(), chi.URLParam(r, "projectID"))
