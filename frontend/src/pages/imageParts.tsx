@@ -116,6 +116,7 @@ export function ImageTable({
   usage,
   onDelete,
   deleting,
+  selection,
 }: {
   images: Image[];
   loading: boolean;
@@ -124,6 +125,14 @@ export function ImageTable({
   usage?: (image: Image) => ReactNode;
   onDelete?: (image: Image) => void;
   deleting?: string;
+  // Checkboxes for picking rows; locked shows them turned off, for images this mode cannot delete.
+  selection?: {
+    isPicked: (image: Image) => boolean;
+    toggle: (image: Image) => void;
+    allPicked: boolean;
+    toggleAll: () => void;
+    locked?: string; // why the rows cannot be picked
+  };
 }) {
   const { t, statusText } = useI18n();
   const confirm = useConfirm();
@@ -152,12 +161,24 @@ export function ImageTable({
       <table className="table">
         <thead>
           <tr>
+            {selection && (
+              <th className="col-check">
+                <input
+                  type="checkbox"
+                  aria-label={t.vmSelectAll}
+                  title={selection.locked}
+                  disabled={Boolean(selection.locked)}
+                  checked={!selection.locked && selection.allPicked}
+                  onChange={selection.toggleAll}
+                />
+              </th>
+            )}
             <th>{t.name}</th>
             <th>{t.status}</th>
             <th>{t.imgOs}</th>
             <th>{t.imgSize}</th>
             <th>{t.imgMinDisk}</th>
-            {usageLabel && <th>{usageLabel}</th>}
+            {usageLabel && <th className="num">{usageLabel}</th>}
             {onDelete && (
               <th className="col-actions">
                 <span className="muted">{t.actions}</span>
@@ -167,7 +188,19 @@ export function ImageTable({
         </thead>
         <tbody>
           {images.map((image) => (
-            <tr key={image.id}>
+            <tr key={image.id} className={selection?.isPicked(image) ? "is-selected" : undefined}>
+              {selection && (
+                <td className="col-check">
+                  <input
+                    type="checkbox"
+                    aria-label={fill(t.vmSelect, { name: image.name })}
+                    title={selection.locked}
+                    disabled={Boolean(selection.locked)}
+                    checked={!selection.locked && selection.isPicked(image)}
+                    onChange={() => selection.toggle(image)}
+                  />
+                </td>
+              )}
               <td>
                 <div className="cell-main">
                   <span>{image.name}</span>
@@ -191,7 +224,7 @@ export function ImageTable({
               <td>{image.osType}</td>
               <td>{image.virtualSizeBytes ? formatBytes(image.virtualSizeBytes) : <span className="muted">{t.imgSizeUnknown}</span>}</td>
               <td>{image.minRootDiskBytes ? formatBytes(image.minRootDiskBytes) : "—"}</td>
-              {usageLabel && <td>{usage?.(image)}</td>}
+              {usageLabel && <td className="num">{usage?.(image)}</td>}
               {onDelete && (
                 <td className="col-actions">
                   <IconButton

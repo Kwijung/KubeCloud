@@ -42,7 +42,9 @@ test("navigation and admin mode", async ({ page }) => {
   await nav.getByRole("link", { name: "가상 머신" }).click();
   await expect(page.getByRole("heading", { name: "가상 머신", exact: true })).toBeVisible();
   await nav.getByRole("link", { name: "이미지" }).click();
-  await expect(page.getByRole("heading", { name: "공용 이미지" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "이미지", exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: /공용 이미지/ }).click();
+  await expect(page.getByRole("button", { name: "이미지 등록" })).toBeDisabled();
   await nav.getByRole("link", { name: "VPC" }).click();
   await expect(page.getByRole("heading", { name: "VPC", exact: true })).toBeVisible();
   await nav.getByRole("link", { name: "서브넷" }).click();
@@ -248,10 +250,20 @@ test("VPC and subnet lifecycle", async ({ page, request }) => {
     // The list deletes subnets too, without going to the VPC.
     const privListed = page.getByRole("row", { name: new RegExp(`priv.*${name}`) });
     await expect(privListed).toContainText("프라이빗");
-    await privListed.getByRole("button", { name: "priv 삭제" }).click();
-    await confirmDialog(page, "삭제");
+    await privListed.getByRole("checkbox", { name: "priv 선택" }).check();
+    await page.getByRole("button", { name: "삭제", exact: true }).click();
+    await confirmDialog(page, "1개 삭제");
     await expect(privListed).toHaveCount(0, { timeout: 60000 });
-    await listed.getByRole("link", { name, exact: true }).click();
+
+    // The VPC list skips a VPC that still has subnets, before sending anything.
+    await page.goto(`/projects/${project}/vpcs`);
+    await page.getByRole("checkbox", { name: `${name} 선택` }).check();
+    await page.getByRole("button", { name: "삭제", exact: true }).click();
+    dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("서브넷 1개 남음 · 건너뜀")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "삭제할 항목 없음" })).toBeDisabled();
+    await dialog.getByRole("button", { name: "취소" }).click();
+    await page.getByRole("link", { name, exact: true }).click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
 
     // A VPC with subnets cannot be deleted.
@@ -262,10 +274,12 @@ test("VPC and subnet lifecycle", async ({ page, request }) => {
     await row.getByRole("button", { name: "pub 삭제" }).click();
     await confirmDialog(page, "삭제");
     await expect(page.getByText("서브넷이 없습니다")).toBeVisible({ timeout: 60000 });
-    await page.getByRole("button", { name: "VPC 삭제" }).click();
-    await confirmDialog(page, "삭제");
-    await expect(page).toHaveURL(new RegExp(`/projects/${project}/vpcs$`));
-    await expect(page.getByRole("link", { name, exact: true })).toHaveCount(0);
+    // The VPC list deletes the checked VPCs.
+    await page.goto(`/projects/${project}/vpcs`);
+    await page.getByRole("checkbox", { name: `${name} 선택` }).check();
+    await page.getByRole("button", { name: "삭제", exact: true }).click();
+    await confirmDialog(page, "1개 삭제");
+    await expect(page.getByRole("link", { name, exact: true })).toHaveCount(0, { timeout: 60000 });
   } finally {
     await deleteVPC(request, `${project}-${name}`);
   }
@@ -291,6 +305,13 @@ test("VM lifecycle with console and boot log", async ({ page, browser, request }
     await page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "가상 머신" }).click();
     await page.getByLabel("이름, ID, 이미지로 검색").fill(name);
     await expect(page.getByRole("row", { name: new RegExp(name) })).toContainText("실행 중");
+    // The actions menu offers only what applies to the picked VMs.
+    await page.getByRole("checkbox", { name: `${name} 선택` }).check();
+    await page.getByRole("button", { name: "작업" }).click();
+    await expect(page.getByRole("menuitem", { name: /시작/ }).first()).toBeDisabled();
+    await expect(page.getByRole("menuitem", { name: /중지/ })).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
     await page.getByRole("link", { name, exact: true }).click();
 
     // The boot log fills in without logging in.
