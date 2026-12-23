@@ -166,6 +166,15 @@ func TestImportFailureDetectsDataVolumeError(t *testing.T) {
 	}
 }
 
+func TestImportFailureIgnoresUnreadProgress(t *testing.T) {
+	events := []*unstructured.Unstructured{
+		warningEvent("DataVolume", "platform-web-01-rootdisk", "Error", `Get "https://10.244.1.168:8443/metrics": context deadline exceeded`, 1, "2026-12-23T07:08:33Z"),
+	}
+	if got := importFailure(events); got != "" {
+		t.Fatalf("the import still runs, got %q", got)
+	}
+}
+
 func TestImportFailureNeedsRepeatedImportErrors(t *testing.T) {
 	once := []*unstructured.Unstructured{
 		warningEvent("PersistentVolumeClaim", "prime-1", "ErrImportFailed", "failed to pull image: connection reset by peer", 2, "2026-11-06T13:30:00Z"),

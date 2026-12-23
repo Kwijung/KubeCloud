@@ -230,6 +230,10 @@ func importFailure(events []*unstructured.Unstructured) string {
 		kind, _, _ := unstructured.NestedString(event.Object, "involvedObject", "kind")
 		reason := stringField(event, "reason")
 		count, _, _ := unstructured.NestedInt64(event.Object, "count")
+		// CDI also reports a failure to read a pod's progress as "Error"; the import itself goes on.
+		if strings.Contains(stringField(event, "message"), `/metrics"`) {
+			continue
+		}
 		final := (kind == "DataVolume" && reason == "Error") || (reason == "ErrImportFailed" && count >= repeatedImportErrors)
 		if !final {
 			continue

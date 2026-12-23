@@ -32,7 +32,7 @@ func TestSecurityGroups(t *testing.T) {
 	base := "/projects/" + project
 	name := fmt.Sprintf("sg%d", time.Now().Unix()%100000)
 	networkID := project + "-" + name
-	octet := 100 + rand.Intn(50)
+	octet := 112 + rand.Intn(38) // past the service range, 10.96.0.0/12
 
 	// A public subnet: a CirrOS guest boots slowly without a way out.
 	e.mustCall(t, http.MethodPost, base+"/networks", map[string]any{

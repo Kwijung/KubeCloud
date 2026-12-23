@@ -73,6 +73,8 @@ func main() {
 			ImageProber:     prober,
 			BootLogReader:   bootLogReader,
 			ImageCache:      imageCache,
+			// The status reader also works out volumes' status.
+			VolumeStateReader: statusReader,
 		}
 		if cfg.NetworkProvisioningEnabled {
 			if err := cfg.CheckEgressMode(); err != nil {
@@ -101,6 +103,21 @@ func main() {
 				deps.OVNExternalNetwork = cfg.OVNExternalNetwork
 				log.Printf("network provisioning enabled: externalNetwork=%s", cfg.OVNExternalNetwork)
 			}
+			deps.FloatingIPRanges, err = cfg.FloatingIPRanges()
+			if err != nil {
+				log.Fatalf("config: %v", err)
+			}
+			deps.FloatingIPNetwork = cfg.OVNExternalNetwork
+			networkProvisioner.UseFloatingIPs(db.ListNetworkFloatingIPs)
+			// After the egress mode is set, which decides the gateway. Without a range there may still be
+			// attached addresses from before it was removed.
+			syncCtx, cancelSync = context.WithTimeout(context.Background(), time.Minute)
+			if err := networkProvisioner.SyncFloatingIPs(syncCtx, db.ListFloatingIPNetworks); err != nil {
+				log.Printf("sync floating ips: %v", err)
+			}
+			cancelSync()
+			go deleteLeftoverFloatingIPs(networkProvisioner, db, time.Minute)
+			log.Printf("floating ips: range=%q", cfg.FloatingIPRange)
 		} else {
 			deps.VPCNetworkingUnavailable = true
 			log.Printf("network provisioning disabled: VPCs and subnets cannot be created, and VMs use the default pod network")
@@ -117,6 +134,17 @@ func main() {
 	log.Printf("kloudia api listening on %s", cfg.Addr)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("api server failed: %v", err)
+	}
+}
+
+// deleteLeftoverFloatingIPs keeps removing floating IPs from the cluster that the database does not have.
+func deleteLeftoverFloatingIPs(provisioner *kubevirt.NetworkProvisioner, db *store.Postgres, every time.Duration) {
+	for range time.Tick(every) {
+		ctx, cancel := context.WithTimeout(context.Background(), every)
+		if err := provisioner.DeleteLeftoverFloatingIPs(ctx, db.ListFloatingIPNetworks); err != nil {
+			log.Printf("delete leftover floating ips: %v", err)
+		}
+		cancel()
 	}
 }
 

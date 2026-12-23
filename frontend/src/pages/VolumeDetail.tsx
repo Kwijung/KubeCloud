@@ -1,0 +1,150 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { HardDrive, Link2, Link2Off, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { api } from "../api";
+import { projectPath, useProject } from "../app/Layout";
+import { BUSY_REFRESH_MS, isVolumeBusy, keys, LIST_REFRESH_MS, useVMs, useVolumes } from "../app/queries";
+import { fill, formatBytes, formatDateTime } from "../format";
+import { useI18n } from "../i18n";
+import { AttachToVMDialog, DetachDialog, useVolumeRefresh, VolumeStatus, volumeStatusText } from "./volumeParts";
+import { Alert, Button, Card, DescriptionList, Empty, PageHeader, Spinner, useConfirm } from "../ui";
+
+export function VolumeDetail() {
+  const { t, language, statusText, errorText } = useI18n();
+  const { projectId, projectName } = useProject();
+  const volumeId = useParams().volumeId ?? "";
+  const navigate = useNavigate();
+  const confirm = useConfirm();
+  const refresh = useVolumeRefresh(projectId);
+  const vms = useVMs(projectId);
+  const volumes = useVolumes(projectId);
+  const [dialog, setDialog] = useState<"" | "attach" | "detach">("");
+  const detail = useQuery({
+    queryKey: [...keys.volumes(projectId), volumeId],
+    queryFn: () => api.volume(projectId, volumeId),
+    refetchInterval: (query) => (isVolumeBusy(query.state.data?.status ?? "") ? BUSY_REFRESH_MS : LIST_REFRESH_MS),
+  });
+  const remove = useMutation({
+    mutationFn: () => api.deleteVolume(projectId, volumeId),
+    onSuccess: () => {
+      refresh();
+      navigate(projectPath(projectId, "volumes"));
+    },
+  });
+
+  const crumbs = [
+    { label: projectName, to: projectPath(projectId) },
+    { label: t.navVolumes, to: projectPath(projectId, "volumes") },
+  ];
+  if (detail.isLoading) {
+    return <Empty title={<Spinner label={t.loading} />} />;
+  }
+  if (detail.isError || !detail.data) {
+    return (
+      <>
+        <PageHeader crumbs={crumbs} title={volumeId} />
+        <Alert tone="error">{detail.error ? errorText(detail.error) : t.detailNotFound}</Alert>
+      </>
+    );
+  }
+  const volume = detail.data;
+  const vm = vms.data?.find((item) => item.id === volume.vmId);
+  const vmName = vm?.name ?? volume.vmId ?? "";
+
+  async function onDelete() {
+    const ok = await confirm({
+      title: fill(t.bulkDeleteTitle, { noun: t.nounVolume }),
+      message: `${volume.name} — ${t.volDeleteMessage}`,
+      confirmLabel: t.delete,
+      cancelLabel: t.cancel,
+      danger: true,
+    });
+    if (ok) {
+      remove.mutate();
+    }
+  }
+
+  return (
+    <>
+      <PageHeader
+        crumbs={[...crumbs, { label: volume.name }]}
+        title={
+          <span className="row">
+            <HardDrive size={22} aria-hidden /> {volume.name}
+          </span>
+        }
+        badge={<VolumeStatus volume={volume} />}
+        subtitle={<span className="mono">{volume.id}</span>}
+        actions={
+          <>
+            {volume.vmId ? (
+              <Button icon={Link2Off} onClick={() => setDialog("detach")}>
+                {t.volDetach}
+              </Button>
+            ) : (
+              <Button icon={Link2} disabled={volume.status !== "Available"} onClick={() => setDialog("attach")}>
+                {t.volAttach}
+              </Button>
+            )}
+            <Button
+              variant="danger"
+              icon={Trash2}
+              disabled={Boolean(volume.vmId) || isVolumeBusy(volume.status)}
+              title={volume.vmId ? t.volDeleteAttachedHint : undefined}
+              loading={remove.isPending}
+              onClick={onDelete}
+            >
+              {t.delete}
+            </Button>
+          </>
+        }
+      />
+      {volume.vmId && <p className="muted small" style={{ margin: "-8px 0 0", textAlign: "right" }}>{t.volDeleteAttachedHint}</p>}
+      {remove.isError && <Alert tone="error">{errorText(remove.error)}</Alert>}
+      {volume.statusMessage && (volume.status === "Failed" || volume.status === "Attaching") && (
+        <Alert tone={volume.status === "Failed" ? "error" : "info"}>{volume.statusMessage}</Alert>
+      )}
+      <div className="grid-2">
+        <Card title={t.volInfo}>
+          <DescriptionList
+            items={[
+              { label: t.volSize, value: formatBytes(volume.sizeBytes) },
+              { label: t.status, value: volumeStatusText(t, volume.status) },
+              { label: t.created, value: formatDateTime(volume.createdAt, language) },
+              { label: "ID", value: <span className="mono">{volume.id}</span> },
+            ]}
+          />
+        </Card>
+        <Card title={t.volAttachedVm}>
+          {volume.vmId ? (
+            <div className="stack">
+              <DescriptionList
+                items={[
+                  { label: t.nounVm, value: <Link to={projectPath(projectId, `vms/${volume.vmId}/volumes`)}>{vmName}</Link> },
+                  { label: t.volVmStatus, value: vm ? statusText(vm.status) : "—" },
+                ]}
+              />
+              <div className="cell-main">
+                <span className="small muted">{t.volDevicePath}</span>
+                <code className="mono code-path">{volume.devicePath}</code>
+                <span className="cell-sub">
+                  <Link to={projectPath(projectId, `vms/${volume.vmId}/volumes`)}>{t.volGuideLink}</Link>
+                </span>
+              </div>
+            </div>
+          ) : (
+            <p className="muted" style={{ margin: 0 }}>
+              {t.volNotAttached}
+            </p>
+          )}
+        </Card>
+      </div>
+
+      {dialog === "attach" && (
+        <AttachToVMDialog projectId={projectId} volume={volume} vms={vms.data ?? []} volumes={volumes.data ?? []} onClose={() => setDialog("")} />
+      )}
+      {dialog === "detach" && <DetachDialog projectId={projectId} volume={volume} vmName={vmName} onClose={() => setDialog("")} />}
+    </>
+  );
+}

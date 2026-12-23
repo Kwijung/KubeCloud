@@ -3,6 +3,7 @@ package kubevirt
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
@@ -14,14 +15,43 @@ type recordingApplier struct {
 	patchErr         error
 	patchErrs        map[string]error // by kind
 	patchedPods      []podPatch
+	ensured          []map[string]any
+	deleteErr        error    // fails DeleteAndWait
+	floatingIPs      []string // what ListFloatingIPs returns
 	securityGroups   []string // what ListSecurityGroups returns
 	runStrategies    []string
 	restarted        []string
+	// vm is the VirtualMachine MutateVirtualMachine edits; nil means the VM does not exist.
+	vm map[string]any
+}
+
+func (a *recordingApplier) MutateVirtualMachine(_ context.Context, _ string, _ string, mutate func(map[string]any) bool) error {
+	if a.vm == nil {
+		return ErrVirtualMachineNotFound
+	}
+	mutate(a.vm)
+	return nil
 }
 
 func (a *recordingApplier) Apply(_ context.Context, resource map[string]any) error {
 	a.resources = append(a.resources, resource)
 	return nil
+}
+
+func (a *recordingApplier) Ensure(_ context.Context, resource map[string]any) error {
+	a.ensured = append(a.ensured, resource)
+	return nil
+}
+
+func (a *recordingApplier) DeleteAndWait(ctx context.Context, resource map[string]any, _ time.Duration) error {
+	if a.deleteErr != nil {
+		return a.deleteErr
+	}
+	return a.Delete(ctx, resource)
+}
+
+func (a *recordingApplier) ListFloatingIPs(context.Context) ([]string, error) {
+	return a.floatingIPs, nil
 }
 
 func (a *recordingApplier) Delete(_ context.Context, resource map[string]any) error {

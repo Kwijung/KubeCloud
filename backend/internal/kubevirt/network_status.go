@@ -34,6 +34,9 @@ func (r *StatusReader) VirtualMachineIPs(ctx context.Context, projectID string) 
 	}
 	ips := map[string]string{}
 	for i := range list.Items {
+		if list.Items[i].GetDeletionTimestamp() != nil { // its address is about to be free, or another VM's
+			continue
+		}
 		if ip := instanceIP(&list.Items[i]); ip != "" {
 			ips[list.Items[i].GetName()] = ip
 		}

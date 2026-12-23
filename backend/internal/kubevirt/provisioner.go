@@ -3,6 +3,7 @@ package kubevirt
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
@@ -10,15 +11,28 @@ import (
 type Applier interface {
 	Apply(ctx context.Context, resource map[string]any) error
 	Delete(ctx context.Context, resource map[string]any) error
+	// Ensure creates resource unless one with its name exists, which it leaves as it is. One that is being
+	// deleted is an error.
+	Ensure(ctx context.Context, resource map[string]any) error
+	// DeleteAndWait deletes resource and returns once it is gone, or fails when ctx ends first. With settle it
+	// first gives the controller that long to put its finalizer on the object: one deleted earlier goes at
+	// once, whatever the controller is still doing with it.
+	DeleteAndWait(ctx context.Context, resource map[string]any, settle time.Duration) error
 	// Patch merge-patches resource onto the existing object with the same name.
 	Patch(ctx context.Context, resource map[string]any) error
 	// PatchPods merge-patches every unfinished pod that matches selector; matching none is not an error.
 	PatchPods(ctx context.Context, namespace string, selector string, patch map[string]any) error
 	// ListSecurityGroups names the kube-ovn SecurityGroups Kloudia manages.
 	ListSecurityGroups(ctx context.Context) ([]string, error)
+	// ListFloatingIPs names the floating IP attachments that have an EIP or a rule in the cluster.
+	ListFloatingIPs(ctx context.Context) ([]string, error)
 	SetVirtualMachineRunStrategy(ctx context.Context, namespace string, name string, runStrategy string) error
 	// RestartVirtualMachine reboots a running VM through KubeVirt's restart subresource.
 	RestartVirtualMachine(ctx context.Context, namespace string, name string) error
+	// MutateVirtualMachine reads a VirtualMachine, lets mutate edit it, and writes it back when mutate reports
+	// a change, retrying from a fresh read when another writer got there first. It returns
+	// ErrVirtualMachineNotFound when the VM does not exist.
+	MutateVirtualMachine(ctx context.Context, namespace string, name string, mutate func(vm map[string]any) bool) error
 }
 
 type Provisioner struct {
