@@ -370,7 +370,12 @@ FOR UPDATE`, projectID, subnetID).
 		}
 	}
 
-	if _, err := tx.Exec(ctx, `DELETE FROM subnets WHERE id = $1`, subnetID); err != nil {
+	// The foreign key decides, so a load balancer created at the same moment cannot lose its subnet.
+	_, err = tx.Exec(ctx, `DELETE FROM subnets WHERE id = $1`, subnetID)
+	if violatesForeignKey(err, "load_balancers_subnet") {
+		return domain.Subnet{}, ErrSubnetHasLoadBalancers
+	}
+	if err != nil {
 		return domain.Subnet{}, err
 	}
 

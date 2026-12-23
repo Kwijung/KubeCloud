@@ -1,0 +1,185 @@
+package domain
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"time"
+)
+
+// FloatingIPTargetLoadBalancer is the target type of a floating IP attached to a load balancer.
+const FloatingIPTargetLoadBalancer = "load_balancer"
+
+const (
+	AlgorithmRoundRobin       = "round_robin"
+	AlgorithmLeastConnections = "least_connections"
+	AlgorithmSourceIP         = "source_ip"
+)
+
+const (
+	MaxLoadBalancerListeners = 10
+	MaxListenerTargets       = 50
+)
+
+// ErrInvalidListeners is returned for a malformed listener list; the wrapping error says what is wrong.
+var ErrInvalidListeners = errors.New("invalid load balancer listeners")
+
+// LoadBalancer spreads TCP connections to its listener ports over VMs of its VPC. It lives on one subnet and
+// keeps its private IP until it is deleted.
+type LoadBalancer struct {
+	ID          string                 `json:"id"`
+	ProjectID   string                 `json:"projectId"`
+	NetworkID   string                 `json:"networkId"`
+	NetworkName string                 `json:"networkName"`
+	SubnetID    string                 `json:"subnetId"`
+	SubnetName  string                 `json:"subnetName"`
+	Name        string                 `json:"name"`
+	PrivateIP   string                 `json:"privateIp"`
+	Status      string                 `json:"status"` // Provisioning | Ready
+	Listeners   []LoadBalancerListener `json:"listeners"`
+	// FloatingIP is nil when none is attached.
+	FloatingIP *FloatingIPRef `json:"floatingIp"`
+	CreatedAt  time.Time      `json:"createdAt"`
+	// OVNName names the load balancer's security group and pod in the cluster.
+	OVNName string `json:"-"`
+}
+
+type LoadBalancerListener struct {
+	Port         int                  `json:"port"`
+	TargetPort   int                  `json:"targetPort"`
+	Algorithm    string               `json:"algorithm"`
+	AllowedCIDRs []string             `json:"allowedCidrs"`
+	Targets      []LoadBalancerTarget `json:"targets"`
+}
+
+type LoadBalancerTarget struct {
+	VMID   string `json:"vmId"`
+	VMName string `json:"vmName"`
+	// PrivateIP is empty while the VM is off or its address cannot be read.
+	PrivateIP string `json:"privateIp"`
+	Status    string `json:"status"` // healthy | unhealthy | unknown
+	// BlockedBySecurityGroup is set when the VM's groups refuse the load balancer's connections to the target port.
+	BlockedBySecurityGroup bool `json:"blockedBySecurityGroup"`
+}
+
+// LoadBalancerListenerInput is a listener as a caller gives it, with its targets as VM IDs.
+type LoadBalancerListenerInput struct {
+	Port         int      `json:"port"`
+	TargetPort   int      `json:"targetPort"`
+	Algorithm    string   `json:"algorithm"`
+	AllowedCIDRs []string `json:"allowedCidrs"`
+	VMIDs        []string `json:"vmIds"`
+}
+
+// NormalizeListeners validates listeners and fills their defaults: round robin, any source address, host bits
+// of CIDRs cleared, repeated VMs dropped. It returns a new list.
+func NormalizeListeners(in []LoadBalancerListenerInput) ([]LoadBalancerListenerInput, error) {
+	invalid := func(format string, args ...any) ([]LoadBalancerListenerInput, error) {
+		return nil, fmt.Errorf("%w: %s", ErrInvalidListeners, fmt.Sprintf(format, args...))
+	}
+	if len(in) < 1 || len(in) > MaxLoadBalancerListeners {
+		return invalid("a load balancer needs 1 to %d listeners", MaxLoadBalancerListeners)
+	}
+	out := make([]LoadBalancerListenerInput, 0, len(in))
+	ports := map[int]bool{}
+	for _, l := range in {
+		if l.Port < 1 || l.Port > 65535 || l.TargetPort < 1 || l.TargetPort > 65535 {
+			return invalid("ports must be between 1 and 65535")
+		}
+		if ports[l.Port] {
+			return invalid("port %d is used by two listeners", l.Port)
+		}
+		ports[l.Port] = true
+		switch l.Algorithm {
+		case "":
+			l.Algorithm = AlgorithmRoundRobin
+		case AlgorithmRoundRobin, AlgorithmLeastConnections, AlgorithmSourceIP:
+		default:
+			return invalid("algorithm must be %s, %s or %s", AlgorithmRoundRobin, AlgorithmLeastConnections, AlgorithmSourceIP)
+		}
+		cidrs := []string{}
+		seen := map[string]bool{}
+		for _, c := range l.AllowedCIDRs {
+			prefix, err := netip.ParsePrefix(c)
+			if err != nil || !prefix.Addr().Is4() {
+				return invalid("allowedCidrs must be ipv4 cidrs")
+			}
+			if masked := prefix.Masked().String(); !seen[masked] {
+				seen[masked] = true
+				cidrs = append(cidrs, masked)
+			}
+		}
+		if len(cidrs) == 0 {
+			cidrs = []string{"0.0.0.0/0"}
+		}
+		l.AllowedCIDRs = cidrs
+		vms := []string{}
+		seen = map[string]bool{}
+		for _, id := range l.VMIDs {
+			if id == "" {
+				return invalid("vmIds must not hold an empty id")
+			}
+			if !seen[id] {
+				seen[id] = true
+				vms = append(vms, id)
+			}
+		}
+		if len(vms) > MaxListenerTargets {
+			return invalid("a listener takes at most %d targets", MaxListenerTargets)
+		}
+		l.VMIDs = vms
+		out = append(out, l)
+	}
+	return out, nil
+}
+
+// SecurityGroup is the group that guards the load balancer: its listener ports from their allowed CIDRs in,
+// everything out.
+func (lb LoadBalancer) SecurityGroup() SecurityGroupDetail {
+	all := "0.0.0.0/0"
+	g := SecurityGroupDetail{
+		SecurityGroup: SecurityGroup{
+			ID: lb.ID, ProjectID: lb.ProjectID, NetworkID: lb.NetworkID, NetworkName: lb.NetworkName,
+			Name: lb.Name, OVNName: lb.OVNName, CreatedAt: lb.CreatedAt,
+		},
+		Rules: []SecurityGroupRule{},
+	}
+	for _, l := range lb.Listeners {
+		for _, cidr := range l.AllowedCIDRs {
+			g.Rules = append(g.Rules, SecurityGroupRule{Direction: "inbound", Protocol: "tcp", PortMin: &l.Port, PortMax: &l.Port, RemoteCIDR: &cidr})
+			g.InboundRuleCount++
+		}
+	}
+	g.Rules = append(g.Rules, SecurityGroupRule{Direction: "outbound", Protocol: "all", RemoteCIDR: &all})
+	g.OutboundRuleCount = 1
+	return g
+}
+
+// InboundAllowed reports whether a VM with these groups takes a TCP connection from source to port. A VM
+// without groups is open. Rules that name a peer group are not counted: they match by the peer's VMs, which
+// a load balancer is not.
+func InboundAllowed(groups []SecurityGroupDetail, source netip.Addr, port int) bool {
+	if len(groups) == 0 {
+		return true
+	}
+	for _, g := range groups {
+		for _, r := range g.Rules {
+			if r.Direction != "inbound" || r.RemoteCIDR == nil {
+				continue
+			}
+			switch r.Protocol {
+			case "all":
+			case "tcp":
+				if port < *r.PortMin || port > *r.PortMax {
+					continue
+				}
+			default:
+				continue
+			}
+			if prefix, err := netip.ParsePrefix(*r.RemoteCIDR); err == nil && prefix.Contains(source) {
+				return true
+			}
+		}
+	}
+	return false
+}

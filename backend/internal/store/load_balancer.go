@@ -1,0 +1,327 @@
+package store
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/kloudia/kloudia/backend/internal/domain"
+)
+
+var (
+	// ErrLoadBalancerNameTaken is returned when the VPC already has a load balancer with this name, ignoring case.
+	ErrLoadBalancerNameTaken = errors.New("a load balancer with this name already exists in the vpc")
+	// ErrLoadBalancerTarget is returned for a target that is not a VM of the project on a subnet of the load balancer's VPC.
+	ErrLoadBalancerTarget = errors.New("a target must be a virtual machine in the vpc of the load balancer")
+	// ErrInvalidListeners is returned for a malformed listener list; the wrapping error says what is wrong.
+	ErrInvalidListeners = domain.ErrInvalidListeners
+	// ErrSubnetHasLoadBalancers is returned when deleting a subnet that holds a load balancer.
+	ErrSubnetHasLoadBalancers = errors.New("subnet still has load balancers")
+	// ErrLoadBalancerIPTaken is returned when another load balancer of the subnet has this private IP.
+	ErrLoadBalancerIPTaken = errors.New("the subnet already has a load balancer with this private ip")
+)
+
+const loadBalancerSchema = `
+CREATE TABLE IF NOT EXISTS load_balancers (
+  id text PRIMARY KEY,
+  project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  network_id text NOT NULL REFERENCES networks(id) ON DELETE CASCADE,
+  -- No cascade: a subnet with a load balancer cannot be deleted.
+  subnet_id text NOT NULL CONSTRAINT load_balancers_subnet REFERENCES subnets(id),
+  name text NOT NULL,
+  private_ip text NOT NULL,
+  status text NOT NULL DEFAULT 'Provisioning' CHECK (status IN ('Provisioning', 'Ready')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT load_balancers_address UNIQUE (subnet_id, private_ip)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS load_balancers_name_lower ON load_balancers (network_id, lower(name));
+
+CREATE TABLE IF NOT EXISTS load_balancer_listeners (
+  load_balancer_id text NOT NULL REFERENCES load_balancers(id) ON DELETE CASCADE,
+  port integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
+  target_port integer NOT NULL CHECK (target_port BETWEEN 1 AND 65535),
+  algorithm text NOT NULL CHECK (algorithm IN ('round_robin', 'least_connections', 'source_ip')),
+  allowed_cidrs text[] NOT NULL,
+  PRIMARY KEY (load_balancer_id, port)
+);
+
+CREATE TABLE IF NOT EXISTS load_balancer_targets (
+  load_balancer_id text NOT NULL,
+  port integer NOT NULL,
+  vm_id text NOT NULL REFERENCES virtual_machines(id) ON DELETE CASCADE,
+  PRIMARY KEY (load_balancer_id, port, vm_id),
+  FOREIGN KEY (load_balancer_id, port) REFERENCES load_balancer_listeners(load_balancer_id, port) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS load_balancer_targets_by_vm ON load_balancer_targets (vm_id);
+`
+
+const loadBalancerSelect = `
+SELECT lb.id, lb.project_id, lb.network_id, n.name, lb.subnet_id, s.name, lb.name, lb.private_ip, lb.status, lb.created_at, f.id, host(f.address)
+FROM load_balancers lb
+JOIN networks n ON n.id = lb.network_id
+JOIN subnets s ON s.id = lb.subnet_id
+LEFT JOIN floating_ips f ON f.target_type = 'load_balancer' AND f.target_id = lb.id
+`
+
+func scanLoadBalancer(row pgx.CollectableRow) (domain.LoadBalancer, error) {
+	lb := domain.LoadBalancer{Listeners: []domain.LoadBalancerListener{}}
+	var fipID, fipAddress *string
+	err := row.Scan(&lb.ID, &lb.ProjectID, &lb.NetworkID, &lb.NetworkName, &lb.SubnetID, &lb.SubnetName, &lb.Name, &lb.PrivateIP, &lb.Status, &lb.CreatedAt, &fipID, &fipAddress)
+	if fipID != nil {
+		lb.FloatingIP = &domain.FloatingIPRef{ID: *fipID, Address: *fipAddress}
+	}
+	lb.OVNName = "kloudia-" + lb.ID
+	return lb, err
+}
+
+type loadBalancerListenerRow struct {
+	loadBalancerID string
+	listener       domain.LoadBalancerListener
+}
+
+func scanLoadBalancerListener(row pgx.CollectableRow) (loadBalancerListenerRow, error) {
+	var r loadBalancerListenerRow
+	l := &r.listener
+	err := row.Scan(&r.loadBalancerID, &l.Port, &l.TargetPort, &l.Algorithm, &l.AllowedCIDRs)
+	l.Targets = []domain.LoadBalancerTarget{}
+	return r, err
+}
+
+type loadBalancerTargetRow struct {
+	loadBalancerID string
+	port           int
+	target         domain.LoadBalancerTarget
+}
+
+func scanLoadBalancerTarget(row pgx.CollectableRow) (loadBalancerTargetRow, error) {
+	// The cluster fills in the rest of a target.
+	r := loadBalancerTargetRow{target: domain.LoadBalancerTarget{Status: "unknown"}}
+	err := row.Scan(&r.loadBalancerID, &r.port, &r.target.VMID, &r.target.VMName)
+	return r, err
+}
+
+// queryLoadBalancers returns the load balancers matching where, with their listeners and targets.
+func queryLoadBalancers(ctx context.Context, q querier, where string, args ...any) ([]domain.LoadBalancer, error) {
+	lbs, err := queryAll(ctx, q, scanLoadBalancer, loadBalancerSelect+where, args...)
+	if err != nil || len(lbs) == 0 {
+		return lbs, err
+	}
+	ids := make([]string, len(lbs))
+	byID := make(map[string]*domain.LoadBalancer, len(lbs))
+	for i := range lbs {
+		ids[i] = lbs[i].ID
+		byID[lbs[i].ID] = &lbs[i]
+	}
+	listeners, err := queryAll(ctx, q, scanLoadBalancerListener, `
+SELECT load_balancer_id, port, target_port, algorithm, allowed_cidrs FROM load_balancer_listeners
+WHERE load_balancer_id = ANY($1) ORDER BY load_balancer_id, port`, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range listeners {
+		lb := byID[r.loadBalancerID]
+		lb.Listeners = append(lb.Listeners, r.listener)
+	}
+	targets, err := queryAll(ctx, q, scanLoadBalancerTarget, `
+SELECT t.load_balancer_id, t.port, t.vm_id, v.name
+FROM load_balancer_targets t JOIN virtual_machines v ON v.id = t.vm_id
+WHERE t.load_balancer_id = ANY($1) ORDER BY v.name, v.id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range targets {
+		lb := byID[r.loadBalancerID]
+		for i := range lb.Listeners {
+			if lb.Listeners[i].Port == r.port {
+				lb.Listeners[i].Targets = append(lb.Listeners[i].Targets, r.target)
+			}
+		}
+	}
+	return lbs, nil
+}
+
+func oneLoadBalancer(ctx context.Context, q querier, where string, args ...any) (domain.LoadBalancer, error) {
+	found, err := queryLoadBalancers(ctx, q, where, args...)
+	if err != nil {
+		return domain.LoadBalancer{}, err
+	}
+	if len(found) == 0 {
+		return domain.LoadBalancer{}, ErrNotFound
+	}
+	return found[0], nil
+}
+
+// ListLoadBalancers lists a project's load balancers, of one VPC when networkID is set.
+func (p *Postgres) ListLoadBalancers(ctx context.Context, projectID, networkID string) ([]domain.LoadBalancer, error) {
+	return queryLoadBalancers(ctx, p.pool, `
+WHERE lb.project_id = $1 AND ($2 = '' OR lb.network_id = $2) ORDER BY n.name, lb.name, lb.id`, projectID, networkID)
+}
+
+func (p *Postgres) GetLoadBalancer(ctx context.Context, projectID, id string) (domain.LoadBalancer, error) {
+	return oneLoadBalancer(ctx, p.pool, `WHERE lb.project_id = $1 AND lb.id = $2`, projectID, id)
+}
+
+// ListLoadBalancersOfVM lists the load balancers that have the VM as a target.
+func (p *Postgres) ListLoadBalancersOfVM(ctx context.Context, projectID, vmID string) ([]domain.LoadBalancer, error) {
+	return queryLoadBalancers(ctx, p.pool, `
+WHERE lb.project_id = $1 AND lb.id IN (SELECT load_balancer_id FROM load_balancer_targets WHERE vm_id = $2)
+ORDER BY n.name, lb.name, lb.id`, projectID, vmID)
+}
+
+// ListAllLoadBalancers lists every project's load balancers, to write them all to the cluster.
+func (p *Postgres) ListAllLoadBalancers(ctx context.Context) ([]domain.LoadBalancer, error) {
+	// One snapshot, so a load balancer is never paired with listeners from a different moment.
+	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	return queryLoadBalancers(ctx, tx, `ORDER BY lb.id`)
+}
+
+// ListSubnetLoadBalancerIPs lists the private IPs the subnet's load balancers hold.
+func (p *Postgres) ListSubnetLoadBalancerIPs(ctx context.Context, subnetID string) ([]string, error) {
+	return queryAll(ctx, p.pool, pgx.RowTo[string], `SELECT private_ip FROM load_balancers WHERE subnet_id = $1 ORDER BY id`, subnetID)
+}
+
+// CreateLoadBalancer saves a load balancer with the private IP the caller picked.
+func (p *Postgres) CreateLoadBalancer(ctx context.Context, projectID, subnetID, name, privateIP string, listeners []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error) {
+	listeners, err := domain.NormalizeListeners(listeners)
+	if err != nil {
+		return domain.LoadBalancer{}, err
+	}
+	suffix, err := randomID()
+	if err != nil {
+		return domain.LoadBalancer{}, err
+	}
+	id := "lb-" + suffix
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return domain.LoadBalancer{}, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `
+INSERT INTO load_balancers (id, project_id, network_id, subnet_id, name, private_ip)
+SELECT $1, project_id, network_id, id, $4, $5 FROM subnets WHERE project_id = $2 AND id = $3`, id, projectID, subnetID, name, privateIP)
+	switch {
+	case violatesUnique(err, "load_balancers_name_lower"):
+		return domain.LoadBalancer{}, ErrLoadBalancerNameTaken
+	case violatesUnique(err, "load_balancers_address"):
+		return domain.LoadBalancer{}, ErrLoadBalancerIPTaken
+	case err != nil:
+		return domain.LoadBalancer{}, err
+	case tag.RowsAffected() == 0:
+		return domain.LoadBalancer{}, ErrNotFound
+	}
+	if err := saveListeners(ctx, tx, projectID, id, listeners); err != nil {
+		return domain.LoadBalancer{}, err
+	}
+	lb, err := oneLoadBalancer(ctx, tx, `WHERE lb.id = $1`, id)
+	if err != nil {
+		return domain.LoadBalancer{}, err
+	}
+	return lb, tx.Commit(ctx)
+}
+
+// ReplaceLoadBalancerListeners replaces all listeners and their targets.
+func (p *Postgres) ReplaceLoadBalancerListeners(ctx context.Context, projectID, id string, listeners []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error) {
+	listeners, err := domain.NormalizeListeners(listeners)
+	if err != nil {
+		return domain.LoadBalancer{}, err
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return domain.LoadBalancer{}, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `SELECT 1 FROM load_balancers WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, id)
+	if err != nil {
+		return domain.LoadBalancer{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.LoadBalancer{}, ErrNotFound
+	}
+	// The targets go with their listeners.
+	if _, err := tx.Exec(ctx, `DELETE FROM load_balancer_listeners WHERE load_balancer_id = $1`, id); err != nil {
+		return domain.LoadBalancer{}, err
+	}
+	if err := saveListeners(ctx, tx, projectID, id, listeners); err != nil {
+		return domain.LoadBalancer{}, err
+	}
+	lb, err := oneLoadBalancer(ctx, tx, `WHERE lb.id = $1`, id)
+	if err != nil {
+		return domain.LoadBalancer{}, err
+	}
+	return lb, tx.Commit(ctx)
+}
+
+// saveListeners writes listeners and targets of a load balancer that has none. Every target must be a VM of
+// the load balancer's VPC; the VMs are locked so one cannot be deleted before its target row exists.
+func saveListeners(ctx context.Context, tx pgx.Tx, projectID, id string, listeners []domain.LoadBalancerListenerInput) error {
+	wanted := map[string]bool{}
+	for _, l := range listeners {
+		for _, vm := range l.VMIDs {
+			wanted[vm] = true
+		}
+	}
+	if len(wanted) > 0 {
+		vmIDs := make([]string, 0, len(wanted))
+		for vm := range wanted {
+			vmIDs = append(vmIDs, vm)
+		}
+		locked, err := queryAll(ctx, tx, pgx.RowTo[string], `
+SELECT v.id FROM virtual_machines v
+JOIN subnets s ON s.id = v.subnet_id
+JOIN load_balancers lb ON lb.network_id = s.network_id
+WHERE lb.id = $1 AND v.project_id = $2 AND v.id = ANY($3)
+FOR SHARE OF v`, id, projectID, vmIDs)
+		if err != nil {
+			return err
+		}
+		if len(locked) != len(vmIDs) {
+			return ErrLoadBalancerTarget
+		}
+	}
+	for _, l := range listeners {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO load_balancer_listeners (load_balancer_id, port, target_port, algorithm, allowed_cidrs) VALUES ($1, $2, $3, $4, $5)`,
+			id, l.Port, l.TargetPort, l.Algorithm, l.AllowedCIDRs); err != nil {
+			return err
+		}
+		if len(l.VMIDs) == 0 {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO load_balancer_targets (load_balancer_id, port, vm_id) SELECT $1, $2, unnest($3::text[])`, id, l.Port, l.VMIDs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteLoadBalancer deletes a load balancer with its listeners and targets.
+func (p *Postgres) DeleteLoadBalancer(ctx context.Context, projectID, id string) error {
+	tag, err := p.pool.Exec(ctx, `DELETE FROM load_balancers WHERE project_id = $1 AND id = $2`, projectID, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RemoveLoadBalancerTarget takes a VM out of every load balancer, before the VM is deleted in the cluster.
+func (p *Postgres) RemoveLoadBalancerTarget(ctx context.Context, projectID, vmID string) error {
+	_, err := p.pool.Exec(ctx, `
+DELETE FROM load_balancer_targets t USING load_balancers lb
+WHERE t.load_balancer_id = lb.id AND lb.project_id = $1 AND t.vm_id = $2`, projectID, vmID)
+	return err
+}
+
+// violatesUnique reports whether err is a violation of the named unique constraint or index.
+func violatesUnique(err error, constraint string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint
+}
