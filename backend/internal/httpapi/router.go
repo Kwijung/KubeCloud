@@ -523,6 +523,8 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 				writeError(w, http.StatusBadRequest, "INVALID_SUBNET", "subnetId not found in this project")
 			case errors.Is(err, storepkg.ErrSecurityGroupUnknown):
 				writeError(w, http.StatusBadRequest, "INVALID_SECURITY_GROUP", "securityGroupIds must be security groups in the vpc of subnetId")
+			case errors.Is(err, storepkg.ErrVirtualMachineNameTaken):
+				writeError(w, http.StatusConflict, "VM_NAME_TAKEN", "a virtual machine with this name already exists")
 			case errors.Is(err, storepkg.ErrImageNotFound):
 				writeError(w, http.StatusBadRequest, "INVALID_IMAGE", "imageId not found in this project")
 			case errors.Is(err, storepkg.ErrImageNotReady):

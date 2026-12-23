@@ -33,6 +33,10 @@ func NewDynamicApplier(kubeconfigPath string) (*DynamicApplier, error) {
 }
 
 func newDynamicApplierForConfig(cfg *rest.Config) (*DynamicApplier, error) {
+	// client-go allows 5 requests a second by default. Writing every security group when the API starts takes
+	// three each, so a few hundred groups would not finish in time.
+	cfg = rest.CopyConfig(cfg)
+	cfg.QPS, cfg.Burst = 50, 100
 	client, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return nil, err

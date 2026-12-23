@@ -333,8 +333,13 @@ func (p *Postgres) AddSecurityGroupRule(ctx context.Context, projectID, groupID 
 	if err != nil {
 		return domain.SecurityGroupRule{}, err
 	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return domain.SecurityGroupRule{}, err
+	}
+	defer tx.Rollback(ctx)
 	var networkID string
-	err = p.pool.QueryRow(ctx, `SELECT network_id FROM security_groups WHERE project_id = $1 AND id = $2`, projectID, groupID).Scan(&networkID)
+	err = tx.QueryRow(ctx, `SELECT network_id FROM security_groups WHERE project_id = $1 AND id = $2`, projectID, groupID).Scan(&networkID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.SecurityGroupRule{}, ErrNotFound
 	}
@@ -344,7 +349,7 @@ func (p *Postgres) AddSecurityGroupRule(ctx context.Context, projectID, groupID 
 	unknownPeer := fmt.Errorf("%w: remoteGroupId is not a security group in this vpc", ErrSecurityGroupRuleInvalid)
 	if in.RemoteGroupID != nil {
 		var known bool
-		if err := p.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM security_groups WHERE id = $1 AND network_id = $2)`, *in.RemoteGroupID, networkID).Scan(&known); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM security_groups WHERE id = $1 AND network_id = $2)`, *in.RemoteGroupID, networkID).Scan(&known); err != nil {
 			return domain.SecurityGroupRule{}, err
 		}
 		if !known {
@@ -352,7 +357,7 @@ func (p *Postgres) AddSecurityGroupRule(ctx context.Context, projectID, groupID 
 		}
 	}
 	var ruleID string
-	err = p.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 INSERT INTO security_group_rules (security_group_id, direction, protocol, port_min, port_max, remote_cidr, remote_group_id, description)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING id`, groupID, in.Direction, in.Protocol, in.PortMin, in.PortMax, in.RemoteCIDR, in.RemoteGroupID, in.Description).Scan(&ruleID)
@@ -364,11 +369,15 @@ RETURNING id`, groupID, in.Direction, in.Protocol, in.PortMin, in.PortMax, in.Re
 	case err != nil:
 		return domain.SecurityGroupRule{}, err
 	}
-	return p.getSecurityGroupRule(ctx, groupID, ruleID)
+	rule, err := getSecurityGroupRule(ctx, tx, groupID, ruleID)
+	if err != nil {
+		return domain.SecurityGroupRule{}, err
+	}
+	return rule, tx.Commit(ctx)
 }
 
-func (p *Postgres) getSecurityGroupRule(ctx context.Context, groupID, ruleID string) (domain.SecurityGroupRule, error) {
-	rules, err := queryAll(ctx, p.pool, scanSecurityGroupRule, securityGroupRuleSelect+`WHERE r.security_group_id = $1 AND r.id = $2`, groupID, ruleID)
+func getSecurityGroupRule(ctx context.Context, q querier, groupID, ruleID string) (domain.SecurityGroupRule, error) {
+	rules, err := queryAll(ctx, q, scanSecurityGroupRule, securityGroupRuleSelect+`WHERE r.security_group_id = $1 AND r.id = $2`, groupID, ruleID)
 	if err != nil {
 		return domain.SecurityGroupRule{}, err
 	}
@@ -380,7 +389,7 @@ func (p *Postgres) getSecurityGroupRule(ctx context.Context, groupID, ruleID str
 
 // DeleteSecurityGroupRule deletes a rule and returns it, so the caller can restore it.
 func (p *Postgres) DeleteSecurityGroupRule(ctx context.Context, projectID, groupID, ruleID string) (domain.SecurityGroupRule, error) {
-	rule, err := p.getSecurityGroupRule(ctx, groupID, ruleID)
+	rule, err := getSecurityGroupRule(ctx, p.pool, groupID, ruleID)
 	if err != nil {
 		return domain.SecurityGroupRule{}, err
 	}

@@ -342,6 +342,9 @@ WHERE project_id = $1 AND id = $2`, projectID, vmID)
 }
 
 var (
+	// ErrVirtualMachineNameTaken is returned when the project already has a VM with the same name (compared as
+	// an ID). Saving over it would change the record of a VM that keeps running as it was.
+	ErrVirtualMachineNameTaken = errors.New("a virtual machine with this name already exists")
 	// ErrImageNotFound is returned when the image does not exist in the project.
 	ErrImageNotFound = errors.New("image not found in this project")
 	// ErrImageNotReady is returned when the image exists but has not finished importing.
@@ -422,16 +425,11 @@ WHERE id = $1 AND project_id = $2`, subnetID, projectID).
 	vm, err := scanVirtualMachine(tx.QueryRow(ctx, `
 INSERT INTO virtual_machines (id, project_id, name, image_id, machine_type_id, subnet_id, status, cpu, memory_bytes, root_disk_bytes)
 VALUES ($1, $2, $3, $4, $5, $6, 'Provisioning', $7, $8, $9)
-ON CONFLICT (id) DO UPDATE
-SET image_id = EXCLUDED.image_id,
-    machine_type_id = EXCLUDED.machine_type_id,
-    subnet_id = EXCLUDED.subnet_id,
-    status = EXCLUDED.status,
-    cpu = EXCLUDED.cpu,
-    memory_bytes = EXCLUDED.memory_bytes,
-    root_disk_bytes = EXCLUDED.root_disk_bytes
 RETURNING `+vmSelectColumns, vmID, projectID, name, imageID, nullableString(machineTypeID), nullableString(subnetID),
 		size.CPU, size.MemoryBytes, size.RootDiskBytes))
+	if isUniqueViolation(err) {
+		return domain.VirtualMachineProvisioningPlan{}, ErrVirtualMachineNameTaken
+	}
 	if err != nil {
 		return domain.VirtualMachineProvisioningPlan{}, err
 	}

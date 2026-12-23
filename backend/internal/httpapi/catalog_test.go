@@ -32,6 +32,7 @@ type fakeCatalogStore struct {
 	customSettings  domain.CustomMachineTypeSettings
 	groups          []domain.SecurityGroupDetail
 	vmGroups        map[string][]domain.SecurityGroupRef
+	onAddRule       func()
 	groupErr        error // creating or deleting a group, or adding a rule
 }
 
@@ -141,6 +142,8 @@ func (s *fakeCatalogStore) CreateVirtualMachine(_ context.Context, projectID str
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrSecurityGroupUnknown
 	}
 	switch {
+	case input.Name == "taken":
+		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrVirtualMachineNameTaken
 	case input.ImageID == "missing":
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrImageNotFound
 	case input.ImageID == "importing":

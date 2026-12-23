@@ -71,6 +71,9 @@ func (s *fakeCatalogStore) AddSecurityGroupRule(_ context.Context, projectID, id
 	g := &s.groups[s.groupIndex(projectID, id)]
 	rule := domain.SecurityGroupRule{ID: fmt.Sprintf("rule-%d", len(g.Rules)+1), Direction: in.Direction, Protocol: in.Protocol, PortMin: in.PortMin, PortMax: in.PortMax, RemoteCIDR: in.RemoteCIDR}
 	g.Rules = append(g.Rules, rule)
+	if s.onAddRule != nil {
+		s.onAddRule()
+	}
 	return rule, nil
 }
 
@@ -118,7 +121,8 @@ func (s *fakeCatalogStore) SetVirtualMachineSecurityGroups(_ context.Context, pr
 	return refs, nil
 }
 
-func (p *recordingNetworkProvisioner) ApplySecurityGroup(_ context.Context, g domain.SecurityGroupDetail) error {
+func (p *recordingNetworkProvisioner) ApplySecurityGroup(ctx context.Context, g domain.SecurityGroupDetail) error {
+	p.applyCtxErr = ctx.Err()
 	p.appliedGroups = append(p.appliedGroups, g)
 	// Only the first write fails, so a rollback's write shows.
 	if p.groupErr != nil && len(p.appliedGroups) == 1 {
@@ -302,6 +306,18 @@ func TestSecurityGroupChangesRollBack(t *testing.T) {
 	}
 }
 
+// A client that hangs up must not stop a change half way: saved, but not written to the cluster.
+func TestSecurityGroupChangeOutlivesItsClient(t *testing.T) {
+	f := newSGFixture(t, nil)
+	ctx, hangUp := context.WithCancel(context.Background())
+	f.store.onAddRule = hangUp
+	req := httptest.NewRequest("POST", "/api/v1/projects/platform/security-groups/sg-web/rules", strings.NewReader(sshRule)).WithContext(ctx)
+	f.router.ServeHTTP(httptest.NewRecorder(), req)
+	if len(f.store.groups[1].Rules) != 2 || len(f.provisioner.appliedGroups) != 1 || f.provisioner.applyCtxErr != nil {
+		t.Errorf("stored %v, applied %v, with a context that is %v", f.store.groups[1].Rules, f.provisioner.appliedGroups, f.provisioner.applyCtxErr)
+	}
+}
+
 func TestVirtualMachineSecurityGroupRoutes(t *testing.T) {
 	f := newSGFixture(t, nil)
 	got := f.expect("PUT", "/vms/platform-vm/security-groups", `{"securityGroupIds":["sg-default","sg-web"]}`, 200, "").([]any)
@@ -328,6 +344,7 @@ func TestCreateVirtualMachinePassesSecurityGroups(t *testing.T) {
 		t.Errorf("groups %v", got)
 	}
 	f.expect("POST", "/vms", `{"name":"a","imageId":"i","machineTypeId":"small","subnetId":"platform-app-a","securityGroupIds":["unknown"]}`, 400, "INVALID_SECURITY_GROUP")
+	f.expect("POST", "/vms", `{"name":"taken","imageId":"i","machineTypeId":"small"}`, 409, "VM_NAME_TAKEN")
 }
 
 func TestVPCCarriesItsSecurityGroups(t *testing.T) {

@@ -98,6 +98,10 @@ metadata:
   namespace: kloudia-system
 spec:
   replicas: 1
+  # Never two at once: changes to a VPC are serialized inside the process, and a starting API writes every
+  # security group it read, which could bring back a rule the old one deletes meanwhile.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: kloudia-api

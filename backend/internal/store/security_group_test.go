@@ -290,6 +290,12 @@ func TestPostgresVirtualMachineSecurityGroups(t *testing.T) {
 	if err != nil || ids(plan.SecurityGroups) != "default," || plan.SecurityGroups[0].OVNName != def.OVNName {
 		t.Fatalf("no groups asked: %+v %v", plan.SecurityGroups, err)
 	}
+	if _, err := create("a", subnet.ID, web.ID); !errors.Is(err, ErrVirtualMachineNameTaken) {
+		t.Errorf("same VM name again: %v", err)
+	}
+	if got, _ := db.ListVirtualMachineSecurityGroups(ctx, "platform", plan.VirtualMachine.ID); ids(got) != "default," {
+		t.Errorf("a refused create changed the VM's groups: %v", got)
+	}
 	if got, err := create("b", subnet.ID, web.ID, def.ID, web.ID); err != nil || ids(got.SecurityGroups) != "default,web," {
 		t.Fatalf("two groups, one repeated: %+v %v", got.SecurityGroups, err)
 	}

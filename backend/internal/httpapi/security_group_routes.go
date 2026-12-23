@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/kloudia/kloudia/backend/internal/domain"
@@ -65,6 +66,15 @@ func (s securityGroupRoutes) register(router chi.Router) {
 	router.Put("/api/v1/projects/{projectID}/vms/{vmID}/security-groups", s.setVirtualMachineGroups)
 }
 
+// changeTimeout bounds a change once it has started.
+const changeTimeout = 30 * time.Second
+
+// changeContext is the context to make a change in. It outlives the client: a request that stopped between
+// the database and the cluster would leave a rule saved but not enforced, or deleted but still open.
+func changeContext(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(r.Context()), changeTimeout)
+}
+
 // lock takes a VPC's lock, or answers 503 and returns nil.
 func (s securityGroupRoutes) lock(w http.ResponseWriter, r *http.Request, networkID string) func() {
 	unlock, err := s.locks.lock(r.Context(), networkID)
@@ -96,14 +106,16 @@ func (s securityGroupRoutes) apply(ctx context.Context, projectID, groupID strin
 }
 
 // applyOrUndo writes a changed group to the cluster. If that fails it undoes the change in the database and
-// writes the group again, even when the client has gone, and answers 502.
-func (s securityGroupRoutes) applyOrUndo(w http.ResponseWriter, r *http.Request, group domain.SecurityGroupDetail, undo func(ctx context.Context) error) bool {
-	err := s.apply(r.Context(), group.ProjectID, group.ID)
+// writes the group again, and answers 502.
+func (s securityGroupRoutes) applyOrUndo(ctx context.Context, w http.ResponseWriter, group domain.SecurityGroupDetail, undo func(ctx context.Context) error) bool {
+	err := s.apply(ctx, group.ProjectID, group.ID)
 	if err == nil {
 		return true
 	}
 	log.Printf("apply security group %s: %v", group.ID, err)
-	ctx := context.WithoutCancel(r.Context())
+	// The change may have used up its time.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeTimeout)
+	defer cancel()
 	if err := undo(ctx); err != nil {
 		log.Printf("undo change to security group %s: %v", group.ID, err)
 	} else if err := s.apply(ctx, group.ProjectID, group.ID); err != nil {
@@ -178,14 +190,17 @@ func (s securityGroupRoutes) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "NETWORK_NOT_FOUND", "network was not found")
 		return
 	}
-	group, err := s.store.CreateSecurityGroup(r.Context(), projectID, request.NetworkID, request.Name, request.Description)
+	ctx, cancel := changeContext(r)
+	defer cancel()
+	group, err := s.store.CreateSecurityGroup(ctx, projectID, request.NetworkID, request.Name, request.Description)
 	if err != nil {
 		securityGroupError("create security group", err).write(w)
 		return
 	}
-	if err := s.provisioner.ApplySecurityGroup(r.Context(), group); err != nil {
+	if err := s.provisioner.ApplySecurityGroup(ctx, group); err != nil {
 		log.Printf("apply security group %s: %v", group.ID, err)
-		ctx := context.WithoutCancel(r.Context())
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeTimeout)
+		defer cancel()
 		if err := s.store.DeleteSecurityGroup(ctx, projectID, group.ID); err != nil {
 			log.Printf("roll back security group %s: %v", group.ID, err)
 		}
@@ -202,11 +217,13 @@ func (s securityGroupRoutes) delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unlock()
-	if err := s.store.DeleteSecurityGroup(r.Context(), group.ProjectID, group.ID); err != nil {
+	ctx, cancel := changeContext(r)
+	defer cancel()
+	if err := s.store.DeleteSecurityGroup(ctx, group.ProjectID, group.ID); err != nil {
 		securityGroupError("delete security group", err).write(w)
 		return
 	}
-	deleteSecurityGroupResources(context.WithoutCancel(r.Context()), s.provisioner, []domain.SecurityGroup{group.SecurityGroup})
+	deleteSecurityGroupResources(ctx, s.provisioner, []domain.SecurityGroup{group.SecurityGroup})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -224,12 +241,14 @@ func (s securityGroupRoutes) addRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unlock()
-	rule, err := s.store.AddSecurityGroupRule(r.Context(), group.ProjectID, group.ID, request)
+	ctx, cancel := changeContext(r)
+	defer cancel()
+	rule, err := s.store.AddSecurityGroupRule(ctx, group.ProjectID, group.ID, request)
 	if err != nil {
 		securityGroupError("add security group rule", err).write(w)
 		return
 	}
-	if !s.applyOrUndo(w, r, group, func(ctx context.Context) error {
+	if !s.applyOrUndo(ctx, w, group, func(ctx context.Context) error {
 		_, err := s.store.DeleteSecurityGroupRule(ctx, group.ProjectID, group.ID, rule.ID)
 		return err
 	}) {
@@ -244,12 +263,14 @@ func (s securityGroupRoutes) deleteRule(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer unlock()
-	rule, err := s.store.DeleteSecurityGroupRule(r.Context(), group.ProjectID, group.ID, chi.URLParam(r, "ruleID"))
+	ctx, cancel := changeContext(r)
+	defer cancel()
+	rule, err := s.store.DeleteSecurityGroupRule(ctx, group.ProjectID, group.ID, chi.URLParam(r, "ruleID"))
 	if err != nil {
 		securityGroupError("delete security group rule", err).write(w)
 		return
 	}
-	if !s.applyOrUndo(w, r, group, func(ctx context.Context) error {
+	if !s.applyOrUndo(ctx, w, group, func(ctx context.Context) error {
 		return s.store.RestoreSecurityGroupRule(ctx, group.ID, rule)
 	}) {
 		return
@@ -293,12 +314,14 @@ func (s securityGroupRoutes) setVirtualMachineGroups(w http.ResponseWriter, r *h
 		return
 	}
 	defer unlock()
-	before, err := s.store.ListVirtualMachineSecurityGroups(r.Context(), projectID, vmID)
+	ctx, cancel := changeContext(r)
+	defer cancel()
+	before, err := s.store.ListVirtualMachineSecurityGroups(ctx, projectID, vmID)
 	if err != nil {
 		securityGroupError("list VM security groups", err).write(w)
 		return
 	}
-	groups, err := s.store.SetVirtualMachineSecurityGroups(r.Context(), projectID, vmID, request.SecurityGroupIDs)
+	groups, err := s.store.SetVirtualMachineSecurityGroups(ctx, projectID, vmID, request.SecurityGroupIDs)
 	if errors.Is(err, storepkg.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
 		return
@@ -307,9 +330,10 @@ func (s securityGroupRoutes) setVirtualMachineGroups(w http.ResponseWriter, r *h
 		securityGroupError("set VM security groups", err).write(w)
 		return
 	}
-	if err := s.provisioner.SetVirtualMachineSecurityGroups(r.Context(), vm, subnet, groups); err != nil {
+	if err := s.provisioner.SetVirtualMachineSecurityGroups(ctx, vm, subnet, groups); err != nil {
 		log.Printf("apply security groups of VM %s: %v", vmID, err)
-		ctx := context.WithoutCancel(r.Context())
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeTimeout)
+		defer cancel()
 		ids := make([]string, len(before))
 		for i, g := range before {
 			ids[i] = g.ID

@@ -107,7 +107,8 @@ VPC 서브넷에 붙은 VM으로 들어오고 나가는 트래픽을 보안 그�
 | `SECURITY_GROUP_IS_DEFAULT` | 409 | `default` 삭제 |
 | `SECURITY_GROUP_IN_USE` | 409 | VM에 붙어 있음 |
 | `SECURITY_GROUP_REFERENCED` | 409 | 다른 그룹의 규칙이 가리킴 |
-| `VPC_NETWORKING_UNAVAILABLE` | 409 | VPC 네트워킹이 없는 클러스터에서 만들거나 바꿈 |
+| `VPC_NETWORKING_UNAVAILABLE` | 409 | VPC 네트워킹이 없는 클러스터에서 그룹·규칙을 만들거나 VM의 그룹을 바꿈. 삭제는 서브넷처럼 허용한다 |
+| `VM_NAME_TAKEN` | 409 | `POST /vms`에 이미 있는 VM 이름. 전에는 기존 VM의 기록을 덮어썼는데, 그러면 실행 중인 VM의 실제 그룹과 기록이 달라진다 |
 | `SECURITY_GROUP_PROVISION_FAILED` | 502 | 클러스터 반영 실패. DB는 되돌린다 |
 
 ## 5. 데이터
@@ -139,7 +140,7 @@ virtual_machine_security_groups(vm_id → virtual_machines ON DELETE CASCADE,
 
 **실패.** DB를 먼저 저장하고 클러스터에 반영한다. 실패하면 DB를 되돌리고 이전 상태를 다시 적용한 뒤 502를 낸다. 요청이 끊겨도 되돌리기는 끝까지 한다. 그룹 삭제는 DB를 지운 뒤 클러스터 삭제가 실패하면 로그만 남긴다. 아무도 쓰지 않는 객체라 해가 없고, 다음 시작 때 지운다.
 
-**시작할 때 맞추기.** API가 뜰 때 DB의 모든 그룹을 다시 적용하고, `app.kubernetes.io/managed-by: kloudia` 라벨이 있는데 DB에 없는 `SecurityGroup`은 지운다. 기존 VPC의 `default`도 이때 클러스터에 생긴다. 실패해도 API는 뜨고 로그를 남긴다.
+**시작할 때 맞추기.** 배포 전략은 `Recreate`다. 두 API가 함께 돌면 새 쪽이 읽어 둔 규칙을 적용하면서, 그사이 옛 쪽이 지운 규칙을 되살릴 수 있다. API가 뜰 때 DB의 모든 그룹을 다시 적용하고, `app.kubernetes.io/managed-by: kloudia` 라벨이 있는데 DB에 없는 `SecurityGroup`은 지운다. 기존 VPC의 `default`도 이때 클러스터에 생긴다. 실패해도 API는 뜨고 로그를 남긴다.
 
 **권한** (`deploy/dev/kloudia.yaml`): ClusterRole의 `kubeovn.io`에 `security-groups`를 더하고, `pods`의 `patch`는 `kloudia-vms` 네임스페이스 Role로만 준다.
 
