@@ -143,9 +143,9 @@ func buildCloudInitUserData(cloudInit domain.CloudInitConfig) string {
 	}
 	if username != "cirros" {
 		// useradd falls back to /bin/sh, which is dash on Ubuntu and Debian: no line editing, so the console's
-		// arrow keys print escape codes. Use bash where the image has it; the name goes in as an argument, not
-		// into the script. JSON strings are valid YAML flow scalars.
-		args := []string{"sh", "-c", `if [ -x /bin/bash ]; then usermod -s /bin/bash "$1"; fi`, "sh", username}
+		// arrow keys print escape codes. Use bash where the image has it. The name reaches the script only as $1
+		// (cloud-init quotes each list element); JSON strings are valid YAML flow scalars.
+		args := []string{"sh", "-c", `if [ -x /bin/bash ]; then usermod -s /bin/bash -- "$1"; fi`, "sh", username}
 		quoted := make([]string, len(args))
 		for i, arg := range args {
 			q, _ := json.Marshal(arg)

@@ -193,7 +193,7 @@ func TestFormatBytesNeverRoundsDown(t *testing.T) {
 func TestCloudInitSwitchesLoginShellToBashWhenPresent(t *testing.T) {
 	userData := buildCloudInitUserData(domain.CloudInitConfig{Username: "dev'; rm -rf /", Password: "pw"})
 	want := `runcmd:
-  - ["sh", "-c", "if [ -x /bin/bash ]; then usermod -s /bin/bash \"$1\"; fi", "sh", "dev'; rm -rf /"]
+  - ["sh", "-c", "if [ -x /bin/bash ]; then usermod -s /bin/bash -- \"$1\"; fi", "sh", "dev'; rm -rf /"]
 `
 	if !strings.Contains(userData, want) {
 		t.Fatalf("expected runcmd\n%s\nin:\n%s", want, userData)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
@@ -303,5 +304,18 @@ func TestCreateVirtualMachineRejectsSubnetWithoutVPCNetworking(t *testing.T) {
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/projects/platform/vms", bytes.NewBufferString(`{"name":"web-2","imageId":"platform-cirros","machineTypeId":"small"}`)))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201 without a subnet, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// The user name goes into cloud-init user data, useradd and chpasswd, so only a plain Linux user name is taken.
+func TestCreateVirtualMachineRejectsInvalidUsername(t *testing.T) {
+	for _, name := range []string{"-oops", "a:b", "#x", "Admin", "a b", "x'y", "abcdefghijklmnopqrstuvwxyzabcdefg"} {
+		router := NewRouterWithProvisioner("test", &fakeCatalogStore{}, &recordingProvisioner{})
+		body, _ := json.Marshal(map[string]any{"name": "web", "imageId": "platform-cirros", "machineTypeId": "small", "cloudInit": map[string]string{"username": name}})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/projects/platform/vms", bytes.NewReader(body)))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "INVALID_USERNAME") {
+			t.Fatalf("username %q: got %d %s", name, rec.Code, rec.Body.String())
+		}
 	}
 }
