@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -105,10 +106,89 @@ func (a *DynamicApplier) Ensure(ctx context.Context, resource map[string]any) er
 		resourceClient = a.client.Resource(gvr).Namespace(obj.GetNamespace())
 	}
 	_, err = resourceClient.Create(ctx, obj, v1.CreateOptions{})
-	if apierrors.IsAlreadyExists(err) {
-		return nil
+	if !apierrors.IsAlreadyExists(err) {
+		return err
 	}
-	return err
+	current, err := resourceClient.Get(ctx, obj.GetName(), v1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if current.GetDeletionTimestamp() != nil {
+		return fmt.Errorf("%s %s is still being deleted", gvr.Resource, obj.GetName())
+	}
+	return nil
+}
+
+const (
+	deletePollInterval = 500 * time.Millisecond
+	// deleteNudgeInterval is how often DeleteAndWait touches an object that will not go.
+	deleteNudgeInterval = 5 * time.Second
+)
+
+func (a *DynamicApplier) DeleteAndWait(ctx context.Context, resource map[string]any, settle time.Duration) error {
+	if a == nil || a.client == nil {
+		return fmt.Errorf("dynamic client is not configured")
+	}
+	gvr, namespaced, err := resourceMapping(resource)
+	if err != nil {
+		return err
+	}
+	obj := &unstructured.Unstructured{Object: resource}
+	name := obj.GetName()
+	var resourceClient dynamic.ResourceInterface = a.client.Resource(gvr)
+	if namespaced {
+		resourceClient = a.client.Resource(gvr).Namespace(obj.GetNamespace())
+	}
+	pause := func() error {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for %s %s to be deleted: %w", gvr.Resource, name, ctx.Err())
+		case <-time.After(deletePollInterval):
+			return nil
+		}
+	}
+	for start := time.Now(); time.Since(start) < settle; {
+		current, err := resourceClient.Get(ctx, name, v1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if len(current.GetFinalizers()) > 0 || current.GetDeletionTimestamp() != nil {
+			break
+		}
+		if err := pause(); err != nil {
+			return err
+		}
+	}
+	if err := resourceClient.Delete(ctx, name, v1.DeleteOptions{}); apierrors.IsNotFound(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	nudged := time.Now()
+	for {
+		_, err := resourceClient.Get(ctx, name, v1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// A kube-ovn controller that was down when the object was deleted takes it for a finished one when it
+		// starts, and cleans it up only on its next change.
+		if time.Since(nudged) >= deleteNudgeInterval {
+			nudged = time.Now()
+			patch := fmt.Sprintf(`{"metadata":{"annotations":{"kloudia.io/delete-retry":"%d"}}}`, nudged.UnixNano())
+			if _, err := resourceClient.Patch(ctx, name, types.MergePatchType, []byte(patch), v1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
+				return err
+			}
+		}
+		if err := pause(); err != nil {
+			return err
+		}
+	}
 }
 
 func (a *DynamicApplier) ListFloatingIPs(ctx context.Context) ([]string, error) {

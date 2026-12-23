@@ -60,17 +60,15 @@ func (s *fakeCatalogStore) AttachFloatingIP(ctx context.Context, projectID, id s
 	if f.Target != nil {
 		return domain.FloatingIP{}, storepkg.ErrFloatingIPAttached
 	}
-	if target.OVNName == "" {
-		target.OVNName = "kloudia-" + id
-	}
+	target.OVNName = "kloudia-" + id
 	f.Target, f.Status = &target, "Provisioning"
 	return *f, nil
 }
 
-func (s *fakeCatalogStore) DetachFloatingIP(_ context.Context, _, id string) (domain.FloatingIP, error) {
+func (s *fakeCatalogStore) DetachFloatingIP(_ context.Context, _, id string) error {
 	f := s.floatingIP(func(f domain.FloatingIP) bool { return f.ID == id })
 	f.Target, f.Status = nil, "Available"
-	return *f, nil
+	return nil
 }
 
 func (p *recordingNetworkProvisioner) AttachFloatingIP(_ context.Context, vpc string, f domain.FloatingIP, public []domain.Subnet) error {
@@ -85,7 +83,9 @@ func (p *recordingNetworkProvisioner) DetachFloatingIP(_ context.Context, _ stri
 
 func (p *recordingNetworkProvisioner) failOnce() error {
 	err := p.floatingIPErr
-	p.floatingIPErr = nil
+	if p.floatingIPErrs--; p.floatingIPErrs < 0 {
+		p.floatingIPErr, p.floatingIPErrs = nil, 0
+	}
 	return err
 }
 
@@ -124,7 +124,7 @@ func newFloatingIPFixture(t *testing.T, change func(*Dependencies)) sgFixture {
 		}
 	})
 	f.store.networks[0].OVNVPCName = "kloudia-vpc-app"
-	f.store.subnets[0].Type = "public"
+	f.store.subnets[0].Type, f.store.subnets[0].CIDR = "public", "10.20.1.0/24"
 	f.store.subnets = append(f.store.subnets, domain.Subnet{ID: "platform-app-b", NetworkID: "platform-app", ProjectID: "platform", Name: "b", Type: "private"})
 	f.store.vms = append(f.store.vms,
 		domain.VirtualMachine{ID: "platform-off", ProjectID: "platform", Name: "off", SubnetID: "platform-app-a"},
@@ -176,14 +176,28 @@ func TestFloatingIPClusterFailureChangesNothing(t *testing.T) {
 	}
 	f.expect("PUT", target, body, 200, "")
 	f.provisioner.floatingIPErr = errors.New("no")
-	f.expect("DELETE", target, "", 502, "FLOATING_IP_PROVISION_FAILED")
+	f.expect("DELETE", target, "", 502, "FLOATING_IP_DETACH_FAILED")
 	if f.store.floatingIPs[0].Target == nil {
 		t.Error("a failed detach must leave it attached")
 	}
 	// A VM whose floating IP cannot be detached stays: its address could go to another VM.
 	f.provisioner.floatingIPErr = errors.New("no")
-	f.expect("DELETE", "/vms/platform-vm", "", 502, "FLOATING_IP_PROVISION_FAILED")
+	f.expect("DELETE", "/vms/platform-vm", "", 502, "FLOATING_IP_DETACH_FAILED")
 	f.expect("GET", "/vms/platform-vm", "", 200, "")
+	f.expect("DELETE", target, "", 200, "")
+
+	// When undoing an attach fails as well, the record keeps what is left in the cluster.
+	f.provisioner.floatingIPErr, f.provisioner.floatingIPErrs = errors.New("no"), 1
+	f.expect("PUT", target, body, 502, "FLOATING_IP_PROVISION_FAILED")
+	if f.store.floatingIPs[0].Target == nil {
+		t.Error("the leftovers have no owner")
+	}
+}
+
+func TestFloatingIPRefusesAnAddressOutsideTheSubnet(t *testing.T) {
+	f := newFloatingIPFixture(t, nil)
+	f.store.subnets[0].CIDR = "10.20.9.0/24" // the VM was replaced by one elsewhere
+	f.expect("PUT", "/floating-ips/fip-1/target", `{"type":"vm","id":"platform-vm"}`, 409, "TARGET_ADDRESS_UNKNOWN")
 }
 
 func TestDeletingAVMDetachesItsFloatingIPFirst(t *testing.T) {

@@ -25,7 +25,8 @@ Adjust before applying:
 - `external-network.sh`: the NIC, network and gateway default to the node's own; `--interface`, `--cidr` and
   `--gateway` choose another network. Nothing else on the network may use the two ranges.
   - `--floating-ips`: the addresses users get. Give the API the same range as `KLOUDIA_FLOATING_IP_RANGE`; the
-    script prints it.
+    script prints it. On a cluster that already has an external network, choose addresses no EIP uses yet
+    (`kubectl get iptables-eips`): Kloudia does not see those.
   - `--gateways`: addresses the gateways use themselves. With `KLOUDIA_EGRESS_MODE=node`, one per VPC that has
     a floating IP. With `eip`, one per VPC with a public subnet and one more per public subnet.
 

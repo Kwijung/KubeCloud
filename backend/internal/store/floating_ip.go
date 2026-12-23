@@ -189,13 +189,11 @@ func (p *Postgres) ReleaseFloatingIP(ctx context.Context, projectID, id string) 
 
 // AttachFloatingIP saves a floating IP's target. A VM must still exist.
 func (p *Postgres) AttachFloatingIP(ctx context.Context, projectID, id string, target domain.FloatingIPTarget) (domain.FloatingIP, error) {
-	if target.OVNName == "" {
-		suffix, err := randomID()
-		if err != nil {
-			return domain.FloatingIP{}, err
-		}
-		target.OVNName = "kloudia-" + id + "-" + suffix
+	suffix, err := randomID()
+	if err != nil {
+		return domain.FloatingIP{}, err
 	}
+	target.OVNName = "kloudia-" + id + "-" + suffix
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return domain.FloatingIP{}, err
@@ -233,12 +231,10 @@ UPDATE floating_ips SET target_type = $2, target_id = $3, network_id = $4, priva
 	return f, tx.Commit(ctx)
 }
 
-// DetachFloatingIP clears a floating IP's target. AttachFloatingIP with the old target undoes it.
-func (p *Postgres) DetachFloatingIP(ctx context.Context, projectID, id string) (domain.FloatingIP, error) {
-	if _, err := p.pool.Exec(ctx, `
+// DetachFloatingIP clears a floating IP's target.
+func (p *Postgres) DetachFloatingIP(ctx context.Context, projectID, id string) error {
+	_, err := p.pool.Exec(ctx, `
 UPDATE floating_ips SET target_type = NULL, target_id = NULL, network_id = NULL, private_ip = NULL, ovn_name = NULL
-WHERE project_id = $1 AND id = $2`, projectID, id); err != nil {
-		return domain.FloatingIP{}, err
-	}
-	return p.GetFloatingIP(ctx, projectID, id)
+WHERE project_id = $1 AND id = $2`, projectID, id)
+	return err
 }

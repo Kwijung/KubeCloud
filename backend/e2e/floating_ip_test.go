@@ -125,6 +125,9 @@ func TestFloatingIPs(t *testing.T) {
 		t.Logf("%s on %s ready after %s", f.Address, vm, time.Since(start).Round(time.Second))
 	}
 	attach(clientIP, client.vm)
+	// Detached while kube-ovn is still making the VPC's first gateway: the address must stay usable.
+	e.mustCall(t, http.MethodPut, base+"/floating-ips/"+serverIP.ID+"/target", map[string]string{"type": "vm", "id": server.vm}, http.StatusOK, nil)
+	e.mustCall(t, http.MethodDelete, base+"/floating-ips/"+serverIP.ID+"/target", nil, http.StatusOK, nil)
 	attach(serverIP, server.vm)
 
 	guest := e.openConsole(t, "platform", client.vm)

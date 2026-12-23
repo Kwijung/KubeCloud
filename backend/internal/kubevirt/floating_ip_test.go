@@ -2,13 +2,17 @@ package kubevirt
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
+	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
@@ -74,7 +78,10 @@ func TestFloatingIPInNodeEgressMode(t *testing.T) {
 		"ip4.src == 10.0.0.0/24": []any{"10.0.0.254", egressPolicyPriority},
 		"ip4.src == 10.0.0.5":    []any{"10.0.0.253", floatingIPPolicyPriority},
 	}
-	if got := routes(t, applier.patchedResources[0]); !reflect.DeepEqual(got, both) {
+	if reserved := applier.patchedResources[0]; kindOf(reserved) != "Subnet" || !reflect.DeepEqual(reserved["spec"], map[string]any{"excludeIps": []any{"10.0.0.254", "10.0.0.253"}}) {
+		t.Errorf("gateway address not reserved: %v", reserved)
+	}
+	if got := routes(t, applier.patchedResources[1]); !reflect.DeepEqual(got, both) {
 		t.Errorf("routes %v", got)
 	}
 
@@ -83,27 +90,35 @@ func TestFloatingIPInNodeEgressMode(t *testing.T) {
 	if err := p.CreateSubnet(ctx, "kloudia-vpc-x", second, append(public, second)); err != nil {
 		t.Fatal(err)
 	}
-	if got := routes(t, applier.patchedResources[1]); got["ip4.src == 10.0.0.5"] == nil || len(got) != 3 {
+	if got := routes(t, applier.patchedResources[2]); got["ip4.src == 10.0.0.5"] == nil || len(got) != 3 {
 		t.Errorf("routes after adding a subnet %v", got)
 	}
 
 	other := attachedIP("b", "172.31.50.244", "10.0.0.6")
-	inDB = []domain.FloatingIP{other}
+	inDB = []domain.FloatingIP{f, other} // the database still has the one being detached
+	applier.deleteErr = errors.New("still there")
+	if err := p.DetachFloatingIP(ctx, "kloudia-vpc-x", f, public); err == nil || len(applier.patchedResources) != 3 {
+		t.Errorf("a rule that did not go must fail the detach: %v", err)
+	}
+	applier.deleteErr = nil
 	if err := p.DetachFloatingIP(ctx, "kloudia-vpc-x", f, public); err != nil {
 		t.Fatal(err)
+	}
+	if got := routes(t, applier.patchedResources[3]); got["ip4.src == 10.0.0.5"] != nil || got["ip4.src == 10.0.0.6"] == nil {
+		t.Errorf("routes after detaching one of two %v", got)
 	}
 	if got, want := names(applier.deletedResources), []string{"IptablesFIPRule/kloudia-fip-a", "IptablesEIP/kloudia-fip-a"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("deleted %v, want %v", got, want)
 	}
 	applier.deletedResources = nil
-	inDB = nil
+	inDB = []domain.FloatingIP{other}
 	if err := p.DetachFloatingIP(ctx, "kloudia-vpc-x", other, public); err != nil {
 		t.Fatal(err)
 	}
 	if got := names(applier.deletedResources); len(got) != 3 || got[2] != "VpcNatGateway/"+gateway {
 		t.Errorf("the gateway must go with the last floating ip: %v", got)
 	}
-	if got := routes(t, applier.patchedResources[3]); len(got) != 1 {
+	if got := routes(t, applier.patchedResources[4]); len(got) != 1 {
 		t.Errorf("routes after the last detach %v", got)
 	}
 }
@@ -192,6 +207,33 @@ func TestDynamicFloatingIPs(t *testing.T) {
 	eip, _ := BuildFloatingIPResources("gw", "external", attachedIP("a", "172.31.50.243", "10.0.0.5"))
 	if err := applier.Ensure(ctx, eip); err != nil {
 		t.Fatal(err)
+	}
+	if err := applier.DeleteAndWait(ctx, eip, 0); err != nil { // the fake drops it at once
+		t.Fatal(err)
+	}
+	if err := applier.DeleteAndWait(ctx, eip, time.Minute); err != nil {
+		t.Errorf("deleting what is gone: %v", err)
+	}
+	add(ovnIptablesEIPs, object("IptablesEIP", "kloudia-fip-a", true))
+
+	// One that stays: the wait ends with ctx, and by then the controller was nudged.
+	client.PrependReactor("delete", "iptables-eips", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, nil })
+	short, cancel := context.WithTimeout(ctx, deleteNudgeInterval+2*deletePollInterval)
+	defer cancel()
+	if err := applier.DeleteAndWait(short, eip, 0); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("an object that stays: %v", err)
+	}
+	stuck, err := client.Tracker().Get(ovnIptablesEIPs, "", "kloudia-fip-a")
+	if err != nil || stuck.(*unstructured.Unstructured).GetAnnotations()["kloudia.io/delete-retry"] == "" {
+		t.Errorf("not nudged: %v %v", stuck, err)
+	}
+	now := metav1.Now()
+	stuck.(*unstructured.Unstructured).SetDeletionTimestamp(&now)
+	if err := client.Tracker().Update(ovnIptablesEIPs, stuck, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := applier.Ensure(ctx, eip); err == nil {
+		t.Error("an object being deleted must not count as there")
 	}
 	got, err := client.Tracker().Get(ovnIptablesEIPs, "", "kloudia-fip-a")
 	if err != nil || len(got.(*unstructured.Unstructured).GetFinalizers()) != 1 {

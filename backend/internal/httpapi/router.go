@@ -62,7 +62,7 @@ type Store interface {
 	AllocateFloatingIP(ctx context.Context, projectID string, ranges []domain.IPRange) (domain.FloatingIP, error)
 	ReleaseFloatingIP(ctx context.Context, projectID, id string) error
 	AttachFloatingIP(ctx context.Context, projectID, id string, target domain.FloatingIPTarget) (domain.FloatingIP, error)
-	DetachFloatingIP(ctx context.Context, projectID, id string) (domain.FloatingIP, error)
+	DetachFloatingIP(ctx context.Context, projectID, id string) error
 }
 
 // ImageProber reads an image's virtual disk size from its URL.
@@ -179,8 +179,7 @@ type NetworkProvisioner interface {
 	DeleteSecurityGroup(ctx context.Context, group domain.SecurityGroup) error
 	// SetVirtualMachineSecurityGroups replaces the groups of a VM, running or not, without restarting it.
 	SetVirtualMachineSecurityGroups(ctx context.Context, vm domain.VirtualMachine, subnet domain.Subnet, groups []domain.SecurityGroupRef) error
-	// AttachFloatingIP and DetachFloatingIP follow the database, which is changed first. publicSubnets are the
-	// VPC's public subnets.
+	// publicSubnets are the VPC's public subnets. DetachFloatingIP returns once the address leads nowhere.
 	AttachFloatingIP(ctx context.Context, ovnVPCName string, ip domain.FloatingIP, publicSubnets []domain.Subnet) error
 	DetachFloatingIP(ctx context.Context, ovnVPCName string, ip domain.FloatingIP, publicSubnets []domain.Subnet) error
 }

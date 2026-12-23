@@ -114,6 +114,7 @@ func main() {
 				log.Printf("sync floating ips: %v", err)
 			}
 			cancelSync()
+			go deleteLeftoverFloatingIPs(networkProvisioner, db, time.Minute)
 			log.Printf("floating ips: range=%q", cfg.FloatingIPRange)
 		} else {
 			deps.VPCNetworkingUnavailable = true
@@ -131,6 +132,17 @@ func main() {
 	log.Printf("kloudia api listening on %s", cfg.Addr)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("api server failed: %v", err)
+	}
+}
+
+// deleteLeftoverFloatingIPs keeps removing floating IPs from the cluster that the database does not have.
+func deleteLeftoverFloatingIPs(provisioner *kubevirt.NetworkProvisioner, db *store.Postgres, every time.Duration) {
+	for range time.Tick(every) {
+		ctx, cancel := context.WithTimeout(context.Background(), every)
+		if err := provisioner.DeleteLeftoverFloatingIPs(ctx, db.ListFloatingIPNetworks); err != nil {
+			log.Printf("delete leftover floating ips: %v", err)
+		}
+		cancel()
 	}
 }
 

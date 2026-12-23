@@ -108,16 +108,13 @@ SELECT $1, 'platform', 'web', 'platform-cirros', id, 'Running', $2, cpu, memory_
 		t.Errorf("networks %+v", networks)
 	}
 
-	detached, err := db.DetachFloatingIP(ctx, "platform", a.ID)
-	if err != nil || detached.Target != nil || detached.Status != "Available" {
-		t.Errorf("detached %+v %v", detached, err)
+	if err := db.DetachFloatingIP(ctx, "platform", a.ID); err != nil {
+		t.Fatal(err)
 	}
-	// Undoing keeps the cluster name; attaching anew gets another.
-	if undone, err := db.AttachFloatingIP(ctx, "platform", a.ID, *attached.Target); err != nil || undone.Target.OVNName != attached.Target.OVNName {
-		t.Errorf("undone %+v %v", undone.Target, err)
+	if f, err := db.GetFloatingIP(ctx, "platform", a.ID); err != nil || f.Target != nil || f.Status != "Available" {
+		t.Errorf("detached %+v %v", f, err)
 	}
-	_, _ = db.DetachFloatingIP(ctx, "platform", a.ID)
 	if again, err := db.AttachFloatingIP(ctx, "platform", a.ID, target); err != nil || again.Target.OVNName == attached.Target.OVNName {
-		t.Errorf("attached again %+v %v", again.Target, err)
+		t.Errorf("every attachment needs its own cluster name: %+v %v", again.Target, err)
 	}
 }

@@ -169,6 +169,18 @@ func (p *NetworkProvisioner) applyEgressGateway(ctx context.Context, ovnVPCName 
 // patchEgressRoutes reroutes every public subnet's traffic, by source, to the NAT gateway's LAN address on
 // the anchor subnet, or clears the egress policies when there are no public subnets.
 func (p *NetworkProvisioner) patchEgressRoutes(ctx context.Context, ovnVPCName string, publicSubnets []domain.Subnet) error {
+	var attached []domain.FloatingIP
+	if p.nodeEgress != nil && len(publicSubnets) > 0 {
+		var err error
+		if attached, err = p.lookUpFloatingIPs(ctx, ovnVPCName); err != nil {
+			return err
+		}
+	}
+	return p.patchEgressRoutesFor(ctx, ovnVPCName, publicSubnets, attached)
+}
+
+// patchEgressRoutesFor is patchEgressRoutes with the floating IPs, of the node egress mode, to route.
+func (p *NetworkProvisioner) patchEgressRoutesFor(ctx context.Context, ovnVPCName string, publicSubnets []domain.Subnet, attached []domain.FloatingIP) error {
 	anchor, ok := domain.NATGatewayAnchor(publicSubnets)
 	if !ok {
 		return p.applier.Patch(ctx, BuildVPCEgressRoutePatch(ovnVPCName, "", nil))
@@ -182,10 +194,8 @@ func (p *NetworkProvisioner) patchEgressRoutes(ctx context.Context, ovnVPCName s
 		cidrs = append(cidrs, s.CIDR)
 	}
 	patch := BuildVPCEgressRoutePatch(ovnVPCName, lanIP, cidrs)
-	if p.nodeEgress != nil {
-		if err := p.addFloatingIPRoutes(ctx, patch, ovnVPCName, anchor); err != nil {
-			return err
-		}
+	if err := addFloatingIPRoutes(patch, anchor, attached); err != nil {
+		return err
 	}
 	return p.applier.Patch(ctx, patch)
 }

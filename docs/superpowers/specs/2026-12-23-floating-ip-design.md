@@ -37,9 +37,10 @@ kube-ovn의 `VpcNatGateway` + `IptablesEIP` + `IptablesFIPRule`(1:1 DNAT·SNAT)�
 - `floating_ips`: 주소(유일), 프로젝트, 연결 정보(대상 종류·ID, VPC, 사설 IP, 클러스터 이름). 연결 정보는 모두 있거나 모두 없다. 대상 하나에 플로팅 IP는 하나다.
 - 할당은 DB에서만 한다. 대역에서 비어 있는 가장 낮은 주소를 준다. 대역은 외부망 `Subnet`의 `excludeIps`에 들어 있어 kube-ovn이 다른 곳에 자동으로 주지 않는다.
 - 연결할 때마다 새 이름으로 EIP와 규칙을 만든다. 있는 객체를 고치지 않으므로 kube-ovn이 붙인 finalizer를 건드리지 않는다.
-- 변경은 VPC 잠금 안에서 한다. 클러스터 반영이 실패하면 DB를 되돌리고 502를 준다.
+- 변경은 VPC 잠금 안에서 한다. 연결은 DB를 먼저 쓰고, 끊기는 클러스터를 먼저 정리한다. 그래서 클러스터에 남아 있는 연결은 항상 DB에도 있다.
+- 끊기는 kube-ovn이 NAT 규칙을 실제로 지운 것을 확인한 뒤 끝난다. 확인하지 못하면 502를 주고 연결 기록을 남긴다. 다시 요청하면 이어서 끝낸다. kube-ovn 컨트롤러가 꺼진 동안 삭제한 규칙은 컨트롤러가 다시 떠도 정리되지 않으므로(`kube-ovn@1f127ff:pkg/controller/vpc_nat_gw_nat.go`, `handleAddIptablesFip`), 기다리는 동안 객체를 건드려 다시 처리하게 한다.
 - VM을 지우면 먼저 연결을 끊는다. 순서가 반대면 그 사설 IP를 받은 다음 VM이 외부에 열린다. 플로팅 IP는 프로젝트에 남는다.
-- API가 시작할 때 DB의 연결을 클러스터에 다시 쓰고, DB에 없는 것을 지운다.
+- API가 시작할 때 DB의 연결 중 클러스터에 없는 것을 만든다. DB에 없는 EIP와 규칙은 시작할 때와 1분마다 지운다.
 
 ## 4. API
 
@@ -73,7 +74,8 @@ kube-ovn의 `VpcNatGateway` + `IptablesEIP` + `IptablesFIPRule`(1:1 DNAT·SNAT)�
 | `TARGET_HAS_FLOATING_IP` | 409 | 대상에 이미 플로팅 IP가 있다 |
 | `TARGET_NOT_PUBLIC` | 409 | 대상이 퍼블릭 서브넷에 있지 않다 |
 | `TARGET_ADDRESS_UNKNOWN` | 409 | 대상의 사설 IP를 모른다. VM을 켜고 다시 한다 |
-| `FLOATING_IP_PROVISION_FAILED` | 502 | 클러스터 반영 실패. 바뀐 것 없음 |
+| `FLOATING_IP_PROVISION_FAILED` | 502 | 연결 실패. 정리까지 실패하면 연결된 상태로 남으니, 목록을 다시 읽고 끊으면 된다 |
+| `FLOATING_IP_DETACH_FAILED` | 502 | 끊기가 끝나지 않았다. 다시 요청한다. VM 삭제에서도 나오며, 이때 VM은 지워지지 않는다 |
 
 ## 5. 설치 입력
 
@@ -86,4 +88,7 @@ API에는 `KLOUDIA_FLOATING_IP_RANGE`로 같은 대역을 준다. 비우면 기�
 ## 6. 알려진 제한
 
 - node 모드에서 VPC에 첫 플로팅 IP를 붙이면 게이트웨이가 뜰 때까지(실측 22초) 그 VM의 외부 통신이 끊긴다.
+- 같은 때, 게이트웨이가 뜨고 NAT 규칙이 들어가기 전의 짧은 동안 그 VM의 패킷이 사설 주소 그대로 외부망에 나갈 수 있다.
+- 플로팅 IP 기능 전에 만든 퍼블릭 서브넷에서 VM이 이미 끝에서 두 번째 주소를 쓰고 있으면 게이트웨이가 뜨지 못한다.
+- kube-ovn이 EIP를 만드는 도중에 끊으면(8초까지는 기다린다) kube-ovn 컨트롤러가 다시 뜰 때까지 그 주소를 다시 연결하지 못할 수 있다.
 - 게이트웨이는 파드 하나다. 노드가 죽으면 다른 노드에서 다시 뜰 때까지 끊긴다.

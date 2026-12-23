@@ -62,6 +62,7 @@ size=$((1 << (32 - bits)))
 base=$((base / size * size))
 first=$((base + 1)) last=$((base + size - 2))
 router=$(number "$gateway")
+[ "$router" -ge "$first" ] && [ "$router" -le "$last" ] || fail "gateway $gateway is outside $cidr"
 
 # Sets lo and hi from "first-last", which must be host addresses of the network without its gateway.
 range() {
