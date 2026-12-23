@@ -50,7 +50,9 @@ Kloudia 포털에서 사용자가 **VPC와 서브넷을 직접 생성(생성 시
 - **Multus CNI**가 설치되어 있어야 한다 (`NetworkAttachmentDefinition` CRD).
 - 기존 Cilium은 클러스터 기본 CNI로 유지한다 (교체하지 않음).
 - kube-ovn은 보조 CNI 모드(Helm `cni_conf.NON_PRIMARY_CNI: true`, `CNI_CONFIG_PRIORITY`를 Multus·Cilium 뒤로)로 설치하고, NetworkPolicy·Service LB는 Cilium/kube-proxy에 맡긴다(`func.ENABLE_NP`, `func.ENABLE_LB` 끔). Cilium은 `cni-exclusive=false`여야 Multus 설정 파일이 남는다.
-- **public 서브넷용 전제**: kube-ovn VPC NAT 게이트웨이 기능이 활성화되어 있고, egress용 외부 provider 네트워크(kube-ovn external network)가 인프라 계층에 구성되어 있어야 한다. private 서브넷만 사용할 경우에는 필요 없다.
+- **public 서브넷용 전제**: egress 방식(`KLOUDIA_EGRESS_MODE`)에 따라 다르다. private 서브넷만 사용할 경우에는 둘 다 필요 없다.
+  - `eip`(기본): kube-ovn VPC NAT 게이트웨이 기능이 활성화되어 있고, egress용 외부 provider 네트워크(kube-ovn external network)가 인프라 계층에 구성되어 있어야 한다.
+  - `node`: 외부망이 필요 없다. 노드가 외부에 닿고, CNI(Cilium 등)가 클러스터 밖으로 나가는 파드 트래픽을 노드 주소로 masquerade해야 한다.
   - 외부망은 `kube-system/ovn-vpc-external-network` NAD(노드 업링크 NIC 위 macvlan, IPAM은 kube-ovn)와 같은 이름의 kube-ovn Subnet(노드망 CIDR·게이트웨이, EIP로 쓸 범위 밖은 `excludeIps`)으로 구성한다. 이름은 `KLOUDIA_OVN_EXTERNAL_NETWORK`(기본 `ovn-vpc-external-network`)와 같아야 한다.
 - 이 전제는 preflight 체크로 검증하며, 미충족 시 네트워크 기능(또는 public 서브넷 생성)은 명확한 에러를 반환한다.
 
@@ -78,7 +80,9 @@ Kloudia 포털에서 사용자가 **VPC와 서브넷을 직접 생성(생성 시
 - IP는 kube-ovn IPAM이 서브넷 CIDR에서 자동 할당한다.
 - **서브넷 타입에 따른 외부 통신**:
   - private 서브넷: 외부 egress 경로 없음. 같은 VPC 내 통신만 가능.
-  - public 서브넷: 커스텀 VPC는 기본적으로 외부와 단절되므로, 해당 VPC에 kube-ovn `VpcNatGateway`(외부 provider 네트워크 연결)를 두고 서브넷 CIDR에 대한 SNAT 규칙으로 아웃바운드 egress를 제공한다. 인바운드(외부→VM) 경로는 만들지 않는다.
+  - public 서브넷: 커스텀 VPC는 기본적으로 외부와 단절된다. kube-ovn의 노드 SNAT(`natOutgoing`)은 기본 VPC에만 적용되고, 커스텀 VPC의 외부 경로는 모두 외부망 쪽 주소를 전제로 한다(kube-ovn v1.16.14 `pkg/controller/subnet.go:927-932, 1667-1670`). 그래서 두 방식 중 하나로 아웃바운드 egress를 제공한다. 인바운드(외부→VM) 경로는 어느 쪽도 만들지 않는다.
+    - `eip`: 해당 VPC에 kube-ovn `VpcNatGateway`(외부 provider 네트워크 연결)를 두고 서브넷 CIDR에 대한 SNAT 규칙을 건다.
+    - `node`: 해당 VPC에 kloudia egress 게이트웨이 파드(Deployment)를 둔다. 파드는 `net1`으로 앵커 서브넷에, `eth0`으로 클러스터 파드망에 붙는다. public 서브넷에서 온 트래픽을 파드 주소로 masquerade해 `eth0`으로 내보내고, CNI가 이를 다시 노드 주소로 masquerade한다.
 - 콘솔은 KubeVirt subresource(API 서버 경유 virt-launcher 연결)이므로 게스트 네트워크 구성과 무관하게 기존대로 동작한다.
 
 ## 5. 데이터 모델 (PostgreSQL)
@@ -199,7 +203,17 @@ DELETE /api/v1/projects/{projectID}/networks/{networkID}/subnets/{subnetID}
     - 출발지 기반 정적 경로(`policySrc`)도 쓰지 않는다. kube-ovn이 커스텀 VPC 서브넷마다 `src-ip <CIDR> → <서브넷 게이트웨이>` 정적 경로를 직접 관리해서, 같은 키의 경로를 덮어쓴다.
   - 서브넷 생성(public) → Subnet CR + NAD, (앵커면) `VpcNatGateway`, `IptablesEIP` + `IptablesSnatRule`(서브넷 CIDR을 EIP로 SNAT, 인바운드 없음)을 apply한 뒤 Vpc egress 정책을 public 서브넷 전체 기준으로 다시 쓴다. SNAT 규칙이 생긴 다음에 경로를 열어 SNAT 없이 나가는 트래픽이 없게 한다.
   - 서브넷 삭제(public) → Vpc egress 정책을 남은 public 서브넷 기준으로 먼저 다시 쓰고, SNAT 규칙·EIP를 지운다. 남은 public 서브넷이 없으면 `VpcNatGateway`도 지운다. 이어서 NAD delete + Subnet CR delete. 앵커는 마지막 public 서브넷일 때만 삭제되므로 게이트웨이는 그때만 사라진다.
-  - VPC 삭제 → `VpcNatGateway` delete(남아 있을 경우 대비) 후 Vpc CR delete.
+  - VPC 삭제 → `VpcNatGateway`(node 방식이면 egress 게이트웨이 Deployment) delete(남아 있을 경우 대비) 후 Vpc CR delete.
+  - node 방식(`KLOUDIA_EGRESS_MODE=node`)에서는 `VpcNatGateway`·EIP·SNAT 규칙 대신 `egress_gateway.go`의 Deployment `<vpc>-egress`를 쓴다. Vpc egress 정책(위의 reroute)과 앵커·LAN 주소 규칙은 같다.
+    - public 서브넷 집합이 바뀔 때마다(생성·삭제) 현재 public 서브넷 목록으로 Deployment를 다시 apply하고, 그다음에 Vpc egress 정책을 쓴다. 마지막 public 서브넷이 지워지면 정책을 비운 뒤 Deployment를 지운다.
+    - 파드 주소는 `<provider>.kubernetes.io/ip_address`로 LAN 주소에, MAC은 `<provider>.kubernetes.io/mac_address`로 VPC 이름에서 만든 고정값(`02:` 로컬 관리 주소)에 고정한다. kube-ovn은 VPC 라우터의 MAC binding을 300초 동안 유지하므로(v1.16.14 `pkg/controller/vpc.go:1320`), 파드가 새 MAC으로 다시 뜨면 그동안 egress가 끊긴다.
+    - 같은 LAN 주소를 두 파드가 가질 수 없으므로 업데이트 전략은 `Recreate`다.
+    - 파드 안 규칙(시작할 때마다 다시 만든다):
+      - `FORWARD` 기본 DROP. 응답(ESTABLISHED,RELATED)만 허용하고, `net1`에서 `KLOUDIA_RESERVED_CIDRS`와 `169.254.0.0/16`으로 가는 트래픽은 REJECT해 게스트가 기다리지 않고 바로 실패하게 한다.
+      - public 서브넷 출발지만 `eth0`으로 전달하고 MASQUERADE한다. private 서브넷이 게이트웨이를 직접 다음 홉으로 써도 나가지 못한다.
+      - `INPUT`은 public 서브넷에서 LAN 주소로 오는 ping만 받는다. 이 규칙이 없으면 VPC에서 게이트웨이 파드의 파드망 주소에 닿는다(2026-12-23 PoC에서 확인).
+      - 앵커가 아닌 public 서브넷은 VPC 라우터(앵커 게이트웨이) 경유 경로로, 앵커 서브넷은 `net1` 직접 연결로 돌아간다.
+    - 이미지는 `KLOUDIA_EGRESS_GATEWAY_IMAGE`(sh, ip, sysctl, iptables 필요)이고 privileged로 돈다. RBAC는 VM 네임스페이스의 `apps/deployments` Role이다.
   - 한 VPC 안의 서브넷 프로비저닝(public 서브넷 목록을 읽고 Vpc egress 정책을 다시 쓰는 구간)은 VPC 단위로 직렬화한다. 동시에 들어온 두 요청이 서로의 서브넷을 빠뜨린 목록으로 정책을 덮어쓰지 않게 하기 위해서다. API는 레플리카 1개로 돌기 때문에 프로세스 안의 잠금으로 충분하다. 레플리카를 늘리면 DB 잠금(예: VPC 행 `SELECT … FOR UPDATE`)으로 바꿔야 한다.
   - Vpc CR 변경은 전체 update가 아닌 merge patch로 한다. kube-ovn이 붙인 finalizer(`kubeovn.io/kube-ovn-controller`)와 annotation을 덮어쓰지 않기 위해서다.
 - `manifest.go BuildResources`: plan에 Subnet이 있으면 VM template에 다음을 주입한다.
@@ -231,7 +245,10 @@ DELETE /api/v1/projects/{projectID}/networks/{networkID}/subnets/{subnetID}
 
 ## 10. 설정
 
-- 신규 환경변수 없음. kube-ovn/Multus 연동은 기존 KUBECONFIG/dynamic client를 재사용한다.
+- kube-ovn/Multus 연동은 기존 KUBECONFIG/dynamic client를 재사용한다.
+- `KLOUDIA_EGRESS_MODE`: public 서브넷 egress 방식. `eip`(기본) 또는 `node`. 그 밖의 값이면 API가 시작하지 않는다.
+- `KLOUDIA_EGRESS_GATEWAY_IMAGE`: node 방식 게이트웨이 이미지. 기본값 `docker.io/kubeovn/kube-ovn:v1.16.14`(노드에 이미 있는 kube-ovn 이미지).
+- node 방식에서는 외부망 확인을 하지 않으므로 health의 `publicSubnets`가 항상 true다. `KLOUDIA_VM_DNS_SERVERS`에는 게이트웨이를 거쳐 닿는 DNS 서버(예: 노드의 상위 resolver)를 넣는다.
 - 기존 `KLOUDIA_KUBEVIRT_ENABLED`로 네트워킹 적용 여부를 함께 게이트한다 (false면 DB 메타데이터만).
 - NAD 생성 네임스페이스는 기존 `KLOUDIA_KUBEVIRT_NAMESPACE`를 사용한다.
 
@@ -256,3 +273,5 @@ DELETE /api/v1/projects/{projectID}/networks/{networkID}/subnets/{subnetID}
 
 - VPC에 NAT 게이트웨이가 새로 생기면, 게이트웨이 파드가 Ready가 된 뒤 약 10초 동안 그 VPC의 public 서브넷에서 외부로 나가지 못한다. EIP와 SNAT 규칙은 게이트웨이와 함께 만들어져 곧바로 ready이고, 이미 떠 있는 게이트웨이를 거치는 새 파드는 첫 패킷부터 나간다. 즉 VPC의 첫 public 서브넷을 만들 때 한 번만 생기는 게이트웨이 준비 시간이다. VM은 부팅에 이보다 오래 걸려 영향이 없으므로 기다리는 처리는 넣지 않는다.
 - 검증: 파드와 KubeVirt VM 모두로 확인했다(같은 VPC 서브넷 간 통신, public 서브넷의 SNAT egress와 DNS, private 서브넷 차단).
+- node 방식에서 public 서브넷 집합이 바뀌면 게이트웨이 파드가 다시 떠서 그 VPC의 egress가 잠깐 끊긴다. 2026-12-23 kvirt 클러스터(140.99)에서 public 서브넷을 하나 더한 동안 VM 안 ping 기준 약 9초 끊겼다(MAC 고정 전에는 1~5분).
+- node 방식 검증(2026-12-23, 140.99, Cilium vxlan): public 서브넷 CirrOS VM에서 8.8.8.8 ping, DNS(172.31.0.2), HTTP 200, 외부에서 본 출발지가 노드의 공인 주소와 같음. 서비스(10.96.0.1)·노드망(172.31.50.30)·169.254.169.254는 막힘. private 서브넷 VM은 외부로 못 나감.
