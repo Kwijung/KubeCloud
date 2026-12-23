@@ -17,7 +17,43 @@ var (
 	ovnSubnets  = schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "subnets"}
 	deployments = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
 	corePods    = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
+
+	ovnSecurityGroups = schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "security-groups"}
+	vmInstances       = schema.GroupVersionResource{Group: "kubevirt.io", Version: "v1", Resource: "virtualmachineinstances"}
 )
+
+// VirtualMachineIPs returns the address of each running VM of a project by VM ID. A VM that is off or has no
+// address yet is left out.
+func (r *StatusReader) VirtualMachineIPs(ctx context.Context, projectID string) (map[string]string, error) {
+	if r == nil || r.client == nil {
+		return nil, nil
+	}
+	list, err := r.client.Resource(vmInstances).Namespace(r.namespace).List(ctx, metav1.ListOptions{LabelSelector: "kloudia.io/project=" + projectID})
+	if err != nil {
+		return nil, err
+	}
+	ips := map[string]string{}
+	for i := range list.Items {
+		if list.Items[i].GetDeletionTimestamp() != nil { // its address is about to be free, or another VM's
+			continue
+		}
+		if ip := instanceIP(&list.Items[i]); ip != "" {
+			ips[list.Items[i].GetName()] = ip
+		}
+	}
+	return ips, nil
+}
+
+// instanceIP is the address of a VM instance's first interface.
+func instanceIP(vmi *unstructured.Unstructured) string {
+	interfaces, _, _ := unstructured.NestedSlice(vmi.Object, "status", "interfaces")
+	if len(interfaces) == 0 {
+		return ""
+	}
+	first, _ := interfaces[0].(map[string]any)
+	ip, _ := first["ipAddress"].(string)
+	return ip
+}
 
 // GetNetworkStatus reads a VPC's kube-ovn Vpc. kube-ovn sets status.standby once the VPC's logical router and
 // routes are in place and never sets it back; a Vpc it cannot set up has no error condition, it just stays not

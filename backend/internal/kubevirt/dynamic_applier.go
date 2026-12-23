@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -33,6 +35,10 @@ func NewDynamicApplier(kubeconfigPath string) (*DynamicApplier, error) {
 }
 
 func newDynamicApplierForConfig(cfg *rest.Config) (*DynamicApplier, error) {
+	// client-go allows 5 requests a second by default. Writing every security group when the API starts takes
+	// three each, so a few hundred groups would not finish in time.
+	cfg = rest.CopyConfig(cfg)
+	cfg.QPS, cfg.Burst = 50, 100
 	client, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -84,6 +90,137 @@ func (a *DynamicApplier) Apply(ctx context.Context, resource map[string]any) err
 		_, err = resourceClient.Update(ctx, obj, v1.UpdateOptions{})
 		return err
 	})
+}
+
+func (a *DynamicApplier) Ensure(ctx context.Context, resource map[string]any) error {
+	if a == nil || a.client == nil {
+		return fmt.Errorf("dynamic client is not configured")
+	}
+	gvr, namespaced, err := resourceMapping(resource)
+	if err != nil {
+		return err
+	}
+	obj := &unstructured.Unstructured{Object: resource}
+	var resourceClient dynamic.ResourceInterface = a.client.Resource(gvr)
+	if namespaced {
+		resourceClient = a.client.Resource(gvr).Namespace(obj.GetNamespace())
+	}
+	_, err = resourceClient.Create(ctx, obj, v1.CreateOptions{})
+	if !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	current, err := resourceClient.Get(ctx, obj.GetName(), v1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if current.GetDeletionTimestamp() != nil {
+		return fmt.Errorf("%s %s is still being deleted", gvr.Resource, obj.GetName())
+	}
+	// An EIP or rule left from an earlier attachment has the same name but leads elsewhere.
+	if gvr == ovnIptablesEIPs || gvr == ovnIptablesFIPRules {
+		spec, _, _ := unstructured.NestedMap(current.Object, "spec")
+		wanted, _ := resource["spec"].(map[string]any)
+		for key, value := range wanted {
+			if spec[key] != value {
+				return fmt.Errorf("%s %s exists with %s %v, not %v", gvr.Resource, obj.GetName(), key, spec[key], value)
+			}
+		}
+	}
+	return nil
+}
+
+const (
+	deletePollInterval = 500 * time.Millisecond
+	// deleteNudgeInterval is how often DeleteAndWait touches an object that will not go.
+	deleteNudgeInterval = 5 * time.Second
+)
+
+func (a *DynamicApplier) DeleteAndWait(ctx context.Context, resource map[string]any, settle time.Duration) error {
+	if a == nil || a.client == nil {
+		return fmt.Errorf("dynamic client is not configured")
+	}
+	gvr, namespaced, err := resourceMapping(resource)
+	if err != nil {
+		return err
+	}
+	obj := &unstructured.Unstructured{Object: resource}
+	name := obj.GetName()
+	var resourceClient dynamic.ResourceInterface = a.client.Resource(gvr)
+	if namespaced {
+		resourceClient = a.client.Resource(gvr).Namespace(obj.GetNamespace())
+	}
+	pause := func() error {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for %s %s to be deleted: %w", gvr.Resource, name, ctx.Err())
+		case <-time.After(deletePollInterval):
+			return nil
+		}
+	}
+	for start := time.Now(); time.Since(start) < settle; {
+		current, err := resourceClient.Get(ctx, name, v1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if len(current.GetFinalizers()) > 0 || current.GetDeletionTimestamp() != nil {
+			break
+		}
+		if err := pause(); err != nil {
+			return err
+		}
+	}
+	if err := resourceClient.Delete(ctx, name, v1.DeleteOptions{}); apierrors.IsNotFound(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	nudged := time.Now()
+	for {
+		_, err := resourceClient.Get(ctx, name, v1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// A kube-ovn controller that was down when the object was deleted takes it for a finished one when it
+		// starts, and cleans it up only on its next change.
+		if time.Since(nudged) >= deleteNudgeInterval {
+			nudged = time.Now()
+			patch := fmt.Sprintf(`{"metadata":{"annotations":{"kloudia.io/delete-retry":"%d"}}}`, nudged.UnixNano())
+			if _, err := resourceClient.Patch(ctx, name, types.MergePatchType, []byte(patch), v1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
+				return err
+			}
+		}
+		if err := pause(); err != nil {
+			return err
+		}
+	}
+}
+
+func (a *DynamicApplier) ListFloatingIPs(ctx context.Context) ([]string, error) {
+	if a == nil || a.client == nil {
+		return nil, fmt.Errorf("dynamic client is not configured")
+	}
+	var names []string
+	seen := map[string]bool{}
+	for _, gvr := range []schema.GroupVersionResource{ovnIptablesEIPs, ovnIptablesFIPRules} {
+		list, err := a.client.Resource(gvr).List(ctx, v1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		for i := range list.Items {
+			// By name, not label: kube-ovn writes its own labels on these.
+			if name := list.Items[i].GetName(); strings.HasPrefix(name, floatingIPPrefix) && !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	return names, nil
 }
 
 func (a *DynamicApplier) Delete(ctx context.Context, resource map[string]any) error {
@@ -141,6 +278,45 @@ func (a *DynamicApplier) Patch(ctx context.Context, resource map[string]any) err
 	}
 	_, err = resourceClient.Patch(ctx, name, types.MergePatchType, patch, v1.PatchOptions{})
 	return err
+}
+
+func (a *DynamicApplier) PatchPods(ctx context.Context, namespace string, selector string, patch map[string]any) error {
+	if a == nil || a.client == nil {
+		return fmt.Errorf("dynamic client is not configured")
+	}
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	pods := a.client.Resource(corePods).Namespace(namespace)
+	list, err := pods.List(ctx, v1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return err
+	}
+	for i := range list.Items {
+		if phase := statusField(&list.Items[i], "phase"); phase == "Succeeded" || phase == "Failed" {
+			continue
+		}
+		if _, err := pods.Patch(ctx, list.Items[i].GetName(), types.MergePatchType, raw, v1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *DynamicApplier) ListSecurityGroups(ctx context.Context) ([]string, error) {
+	if a == nil || a.client == nil {
+		return nil, fmt.Errorf("dynamic client is not configured")
+	}
+	list, err := a.client.Resource(ovnSecurityGroups).List(ctx, v1.ListOptions{LabelSelector: "app.kubernetes.io/managed-by=kloudia"})
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(list.Items))
+	for i := range list.Items {
+		names = append(names, list.Items[i].GetName())
+	}
+	return names, nil
 }
 
 func (a *DynamicApplier) SetVirtualMachineRunStrategy(ctx context.Context, namespace string, name string, runStrategy string) error {
@@ -217,6 +393,10 @@ func resourceMapping(resource map[string]any) (schema.GroupVersionResource, bool
 		return schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}, true, nil
 	case apiVersion == "kubevirt.io/v1" && kind == "VirtualMachine":
 		return schema.GroupVersionResource{Group: "kubevirt.io", Version: "v1", Resource: "virtualmachines"}, true, nil
+	case apiVersion == "kubevirt.io/v1" && kind == "VirtualMachineInstance":
+		return vmInstances, true, nil
+	case apiVersion == "kubeovn.io/v1" && kind == "SecurityGroup":
+		return ovnSecurityGroups, false, nil
 	case apiVersion == "kubeovn.io/v1" && kind == "Vpc":
 		return schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "vpcs"}, false, nil
 	case apiVersion == "kubeovn.io/v1" && kind == "Subnet":
@@ -226,7 +406,9 @@ func resourceMapping(resource map[string]any) (schema.GroupVersionResource, bool
 	case apiVersion == "kubeovn.io/v1" && kind == "VpcNatGateway":
 		return schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "vpc-nat-gateways"}, false, nil
 	case apiVersion == "kubeovn.io/v1" && kind == "IptablesEIP":
-		return schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "iptables-eips"}, false, nil
+		return ovnIptablesEIPs, false, nil
+	case apiVersion == "kubeovn.io/v1" && kind == "IptablesFIPRule":
+		return ovnIptablesFIPRules, false, nil
 	case apiVersion == "apps/v1" && kind == "Deployment":
 		return schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}, true, nil
 	case apiVersion == "kubeovn.io/v1" && kind == "IptablesSnatRule":

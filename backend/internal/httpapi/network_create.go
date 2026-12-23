@@ -165,10 +165,15 @@ func rollbackNetwork(ctx context.Context, store Store, provisioner NetworkProvis
 			log.Printf("roll back vpc %s: delete subnet %s resources: %v", network.ID, subnet.ID, err)
 		}
 	}
+	groups, err := store.ListSecurityGroups(ctx, network.ProjectID, network.ID)
+	if err != nil {
+		log.Printf("roll back vpc %s: list security groups: %v", network.ID, err)
+	}
 	if _, err := store.DeleteNetwork(ctx, network.ProjectID, network.ID); err != nil {
 		log.Printf("roll back vpc %s: %v", network.ID, err)
 		return
 	}
+	deleteSecurityGroupResources(ctx, provisioner, groups)
 	if err := provisioner.DeleteNetwork(ctx, network); err != nil {
 		log.Printf("roll back vpc %s resources: %v", network.ID, err)
 	}

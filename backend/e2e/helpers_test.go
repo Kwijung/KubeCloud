@@ -105,6 +105,19 @@ func (e *env) get(t *testing.T, gvr schema.GroupVersionResource, namespace, name
 	return e.kube.Resource(gvr).Namespace(namespace).Get(context.Background(), name, metav1.GetOptions{})
 }
 
+// list names the cluster-scoped objects of a kind.
+func (e *env) list(gvr schema.GroupVersionResource) ([]string, error) {
+	list, err := e.kube.Resource(gvr).List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, item := range list.Items {
+		names = append(names, item.GetName())
+	}
+	return names, nil
+}
+
 // eventually polls check until it returns true or the timeout passes.
 func eventually(t *testing.T, timeout time.Duration, what string, check func() (bool, string)) {
 	t.Helper()

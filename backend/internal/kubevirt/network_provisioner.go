@@ -3,6 +3,7 @@ package kubevirt
 import (
 	"context"
 	"errors"
+	"sync"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -16,6 +17,10 @@ type NetworkProvisioner struct {
 	// nodeEgress is set in the node egress mode: public subnets leave through a gateway pod instead of a
 	// kube-ovn NAT gateway with EIPs.
 	nodeEgress *nodeEgress
+	// floatingIPs lists a VPC's attached floating IPs; nil when there are none to keep.
+	floatingIPs FloatingIPLookup
+	// leftovers keeps DeleteLeftoverFloatingIPs from deleting what an attach is just making.
+	leftovers sync.Mutex
 }
 
 type nodeEgress struct {
@@ -54,6 +59,9 @@ func (p *NetworkProvisioner) DeleteNetwork(ctx context.Context, network domain.N
 	// left behind by a failed subnet deletion.
 	if p.nodeEgress != nil {
 		if err := p.applier.Delete(ctx, egressGatewayRef(p.namespace, network.OVNVPCName)); err != nil {
+			return err
+		}
+		if err := p.applier.Delete(ctx, kubeOVNReference("VpcNatGateway", floatingIPGatewayName(network.OVNVPCName))); err != nil {
 			return err
 		}
 	} else if err := p.applier.Delete(ctx, natGatewayRef(network.OVNVPCName)); err != nil {
@@ -164,6 +172,18 @@ func (p *NetworkProvisioner) applyEgressGateway(ctx context.Context, ovnVPCName 
 // patchEgressRoutes reroutes every public subnet's traffic, by source, to the NAT gateway's LAN address on
 // the anchor subnet, or clears the egress policies when there are no public subnets.
 func (p *NetworkProvisioner) patchEgressRoutes(ctx context.Context, ovnVPCName string, publicSubnets []domain.Subnet) error {
+	var attached []domain.FloatingIP
+	if p.nodeEgress != nil && len(publicSubnets) > 0 {
+		var err error
+		if attached, err = p.lookUpFloatingIPs(ctx, ovnVPCName); err != nil {
+			return err
+		}
+	}
+	return p.patchEgressRoutesFor(ctx, ovnVPCName, publicSubnets, attached)
+}
+
+// patchEgressRoutesFor is patchEgressRoutes with the floating IPs, of the node egress mode, to route.
+func (p *NetworkProvisioner) patchEgressRoutesFor(ctx context.Context, ovnVPCName string, publicSubnets []domain.Subnet, attached []domain.FloatingIP) error {
 	anchor, ok := domain.NATGatewayAnchor(publicSubnets)
 	if !ok {
 		return p.applier.Patch(ctx, BuildVPCEgressRoutePatch(ovnVPCName, "", nil))
@@ -176,5 +196,9 @@ func (p *NetworkProvisioner) patchEgressRoutes(ctx context.Context, ovnVPCName s
 	for _, s := range publicSubnets {
 		cidrs = append(cidrs, s.CIDR)
 	}
-	return p.applier.Patch(ctx, BuildVPCEgressRoutePatch(ovnVPCName, lanIP, cidrs))
+	patch := BuildVPCEgressRoutePatch(ovnVPCName, lanIP, cidrs)
+	if err := addFloatingIPRoutes(patch, anchor, attached); err != nil {
+		return err
+	}
+	return p.applier.Patch(ctx, patch)
 }

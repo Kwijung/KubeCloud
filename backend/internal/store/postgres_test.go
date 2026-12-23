@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -96,14 +97,16 @@ func TestPostgresCreatesVirtualMachineProvisioningPlan(t *testing.T) {
 		t.Fatalf("apply schema: %v", err)
 	}
 
+	name := fmt.Sprintf("web-%d", time.Now().UnixNano())
 	plan, err := db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{
-		Name:          "web-01",
+		Name:          name,
 		ImageID:       "platform-cirros",
 		MachineTypeID: "small",
 	})
 	if err != nil {
 		t.Fatalf("create virtual machine: %v", err)
 	}
+	defer func() { _ = db.DeleteVirtualMachine(context.Background(), "platform", plan.VirtualMachine.ID) }()
 	if plan.VirtualMachine.Status != "Provisioning" {
 		t.Fatalf("expected Provisioning status, got %q", plan.VirtualMachine.Status)
 	}
@@ -119,13 +122,13 @@ func TestPostgresCreatesVirtualMachineProvisioningPlan(t *testing.T) {
 	}
 	var found bool
 	for _, vm := range vms {
-		if vm.Name == "web-01" {
+		if vm.Name == name {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Fatalf("expected web-01 in VM list, got %#v", vms)
+		t.Fatalf("expected %s in VM list, got %#v", name, vms)
 	}
 }
 

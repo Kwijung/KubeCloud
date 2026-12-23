@@ -109,8 +109,18 @@ func TestVPCEgressDNSAndLiveMigratableDisks(t *testing.T) {
 	priv.login()
 	priv.waitForDefaultRoute()
 	// The private VM has a working network inside the VPC ...
-	if rc, out := priv.run(fmt.Sprintf("ping -c 2 -W 2 10.%d.3.1", octet), 30*time.Second); rc != 0 {
-		t.Errorf("private VM cannot reach its subnet gateway: %s", out)
+	vmi, err := e.get(t, gvrVMI, vmNamespace, pubVM)
+	if err != nil {
+		t.Fatalf("vmi %s: %v", pubVM, err)
+	}
+	interfaces, _, _ := unstructured.NestedSlice(vmi.Object, "status", "interfaces")
+	if len(interfaces) == 0 {
+		t.Fatalf("vmi %s has no interface status", pubVM)
+	}
+	// ... through the VPC router. The router's own address does not answer a VM whose security groups do not
+	// allow ICMP from it.
+	if rc, out := priv.run(fmt.Sprintf("ping -c 2 -W 2 %v", interfaces[0].(map[string]any)["ipAddress"]), 30*time.Second); rc != 0 {
+		t.Errorf("private VM cannot reach a VM in the VPC's other subnet: %s", out)
 	}
 	// ... but no way out of it.
 	if rc, out := priv.run("ping -c 2 -W 2 8.8.8.8", 30*time.Second); rc == 0 {

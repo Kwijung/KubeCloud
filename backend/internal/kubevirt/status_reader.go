@@ -230,6 +230,10 @@ func importFailure(events []*unstructured.Unstructured) string {
 		kind, _, _ := unstructured.NestedString(event.Object, "involvedObject", "kind")
 		reason := stringField(event, "reason")
 		count, _, _ := unstructured.NestedInt64(event.Object, "count")
+		// CDI also reports a failure to read a pod's progress as "Error"; the import itself goes on.
+		if strings.Contains(stringField(event, "message"), `/metrics"`) {
+			continue
+		}
 		final := (kind == "DataVolume" && reason == "Error") || (reason == "ErrImportFailed" && count >= repeatedImportErrors)
 		if !final {
 			continue
@@ -299,13 +303,7 @@ func runtimeDetail(vm domain.VirtualMachine, kubeVM *unstructured.Unstructured, 
 	if vmi == nil {
 		return detail
 	}
-	if interfaces, ok, _ := unstructured.NestedSlice(vmi.Object, "status", "interfaces"); ok && len(interfaces) > 0 {
-		if first, ok := interfaces[0].(map[string]any); ok {
-			if ip, ok := first["ipAddress"].(string); ok {
-				detail.VMIIP = ip
-			}
-		}
-	}
+	detail.VMIIP = instanceIP(vmi)
 	return detail
 }
 

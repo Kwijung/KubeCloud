@@ -3,6 +3,7 @@ package kubevirt
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
@@ -12,6 +13,12 @@ type recordingApplier struct {
 	deletedResources []map[string]any
 	patchedResources []map[string]any
 	patchErr         error
+	patchErrs        map[string]error // by kind
+	patchedPods      []podPatch
+	ensured          []map[string]any
+	deleteErr        error    // fails DeleteAndWait
+	floatingIPs      []string // what ListFloatingIPs returns
+	securityGroups   []string // what ListSecurityGroups returns
 	runStrategies    []string
 	restarted        []string
 	// vm is the VirtualMachine MutateVirtualMachine edits; nil means the VM does not exist.
@@ -31,6 +38,22 @@ func (a *recordingApplier) Apply(_ context.Context, resource map[string]any) err
 	return nil
 }
 
+func (a *recordingApplier) Ensure(_ context.Context, resource map[string]any) error {
+	a.ensured = append(a.ensured, resource)
+	return nil
+}
+
+func (a *recordingApplier) DeleteAndWait(ctx context.Context, resource map[string]any, _ time.Duration) error {
+	if a.deleteErr != nil {
+		return a.deleteErr
+	}
+	return a.Delete(ctx, resource)
+}
+
+func (a *recordingApplier) ListFloatingIPs(context.Context) ([]string, error) {
+	return a.floatingIPs, nil
+}
+
 func (a *recordingApplier) Delete(_ context.Context, resource map[string]any) error {
 	a.deletedResources = append(a.deletedResources, resource)
 	return nil
@@ -38,7 +61,24 @@ func (a *recordingApplier) Delete(_ context.Context, resource map[string]any) er
 
 func (a *recordingApplier) Patch(_ context.Context, resource map[string]any) error {
 	a.patchedResources = append(a.patchedResources, resource)
+	if err := a.patchErrs[resource["kind"].(string)]; err != nil {
+		return err
+	}
 	return a.patchErr
+}
+
+type podPatch struct {
+	selector string
+	patch    map[string]any
+}
+
+func (a *recordingApplier) PatchPods(_ context.Context, _ string, selector string, patch map[string]any) error {
+	a.patchedPods = append(a.patchedPods, podPatch{selector, patch})
+	return nil
+}
+
+func (a *recordingApplier) ListSecurityGroups(context.Context) ([]string, error) {
+	return a.securityGroups, nil
 }
 
 func (a *recordingApplier) SetVirtualMachineRunStrategy(_ context.Context, _ string, _ string, runStrategy string) error {

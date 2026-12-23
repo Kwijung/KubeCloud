@@ -64,6 +64,15 @@ type recordingNetworkProvisioner struct {
 	createdPublic [][]domain.Subnet
 	deletedPublic [][]domain.Subnet
 	createErr     error
+	appliedGroups []domain.SecurityGroupDetail
+	applyCtxErr   error // of the last applied group's context
+	deletedGroups []string
+	vmGroups      [][]string // OVN names of each write
+	groupErr      error      // fails the first security group write
+
+	floatingIPCalls []string
+	floatingIPErr   error // fails the next floating IP call
+	floatingIPErrs  int   // how many calls after that one fail too
 }
 
 func (p *recordingNetworkProvisioner) CreateNetwork(_ context.Context, n domain.Network) error {
