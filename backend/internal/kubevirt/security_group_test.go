@@ -45,7 +45,10 @@ func TestBuildSecurityGroupResource(t *testing.T) {
 	}
 }
 
-const sgAnnotation = "kloudia-net-data-web-a.kloudia-vms.ovn.kubernetes.io/security_groups"
+const (
+	sgAnnotation           = "kloudia-net-data-web-a.kloudia-vms.ovn.kubernetes.io/security_groups"
+	portSecurityAnnotation = "kloudia-net-data-web-a.kloudia-vms.ovn.kubernetes.io/port_security"
+)
 
 func TestVirtualMachineIsCreatedWithItsSecurityGroups(t *testing.T) {
 	plan := domain.VirtualMachineProvisioningPlan{
@@ -53,17 +56,18 @@ func TestVirtualMachineIsCreatedWithItsSecurityGroups(t *testing.T) {
 		Subnet:         &domain.Subnet{NADName: "kloudia-net-data-web-a"},
 		SecurityGroups: []domain.SecurityGroupRef{{OVNName: "kloudia-sg-1"}, {OVNName: "kloudia-sg-2"}},
 	}
-	annotation := func(plan domain.VirtualMachineProvisioningPlan) (string, bool) {
+	annotations := func(plan domain.VirtualMachineProvisioningPlan) map[string]any {
 		vm := BuildResources("kloudia-vms", "sc", plan).VirtualMachine
-		value, found, _ := unstructured.NestedString(vm, "spec", "template", "metadata", "annotations", sgAnnotation)
-		return value, found
+		got, _, _ := unstructured.NestedMap(vm, "spec", "template", "metadata", "annotations")
+		return got
 	}
-	if got, _ := annotation(plan); got != "kloudia-sg-1,kloudia-sg-2" {
-		t.Errorf("annotation %q", got)
+	// port_security keeps the VM from sending with another VM's address, which rules go by.
+	if got := annotations(plan); !reflect.DeepEqual(got, map[string]any{sgAnnotation: "kloudia-sg-1,kloudia-sg-2", portSecurityAnnotation: "true"}) {
+		t.Errorf("annotations %v", got)
 	}
 	plan.Subnet, plan.SecurityGroups = nil, nil
-	if got, found := annotation(plan); found {
-		t.Errorf("a VM on the pod network got groups %q", got)
+	if got := annotations(plan); len(got) != 0 {
+		t.Errorf("a VM on the pod network got %v", got)
 	}
 }
 
@@ -73,8 +77,8 @@ func TestSetVirtualMachineSecurityGroups(t *testing.T) {
 	run := func(applier *recordingApplier, groups ...domain.SecurityGroupRef) error {
 		return NewNetworkProvisioner("kloudia-vms", "", applier).SetVirtualMachineSecurityGroups(context.Background(), vm, subnet, groups)
 	}
-	annotations := func(value any) map[string]any {
-		return map[string]any{"annotations": map[string]any{sgAnnotation: value}}
+	annotations := func(groups, portSecurity any) map[string]any {
+		return map[string]any{"annotations": map[string]any{sgAnnotation: groups, portSecurityAnnotation: portSecurity}}
 	}
 
 	applier := &recordingApplier{}
@@ -86,19 +90,19 @@ func TestSetVirtualMachineSecurityGroups(t *testing.T) {
 		t.Fatalf("patched %v", applier.patchedResources)
 	}
 	template := applier.patchedResources[0]["spec"].(map[string]any)["template"].(map[string]any)
-	if !reflect.DeepEqual(template, map[string]any{"metadata": annotations("kloudia-sg-1")}) {
+	if !reflect.DeepEqual(template, map[string]any{"metadata": annotations("kloudia-sg-1", "true")}) {
 		t.Errorf("vm template patch %v", template)
 	}
-	if len(applier.patchedPods) != 1 || applier.patchedPods[0].selector != "kloudia.io/vm-id=data-vm" || !reflect.DeepEqual(applier.patchedPods[0].patch, map[string]any{"metadata": annotations("kloudia-sg-1")}) {
+	if len(applier.patchedPods) != 1 || applier.patchedPods[0].selector != "kloudia.io/vm-id=data-vm" || !reflect.DeepEqual(applier.patchedPods[0].patch, map[string]any{"metadata": annotations("kloudia-sg-1", "true")}) {
 		t.Errorf("pod patch %v", applier.patchedPods)
 	}
 
-	// No groups removes the annotation: an empty value would still be read as a group list.
+	// No groups removes both annotations, so a VM from before security groups is as it was.
 	applier = &recordingApplier{}
 	if err := run(applier); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(applier.patchedPods[0].patch, map[string]any{"metadata": annotations(nil)}) {
+	if !reflect.DeepEqual(applier.patchedPods[0].patch, map[string]any{"metadata": annotations(nil, nil)}) {
 		t.Errorf("pod patch without groups %v", applier.patchedPods)
 	}
 

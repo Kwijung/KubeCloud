@@ -135,6 +135,22 @@ func TestSecurityGroups(t *testing.T) {
 	setGroups(created.Data.ID)
 	expect(soon, "server back in one group", "ping blocked, ssh open")
 
+	// A guest cannot get past a rule by taking an address the rule allows. Without the check the server answers:
+	// the client also replies to ARP for the address it took.
+	taken := fmt.Sprintf("10.%d.1.200", octet)
+	e.mustCall(t, http.MethodPost, group+"/rules", map[string]any{"direction": "inbound", "protocol": "icmp", "remoteCidr": taken + "/32"}, http.StatusCreated, nil)
+	time.Sleep(5 * time.Second)
+	if rc, out := guest.run("sudo ip addr add "+taken+"/32 dev eth0", 10*time.Second); rc != 0 {
+		t.Fatalf("add an address in the guest: %s", out)
+	}
+	if rc, out := guest.run("ping -c 3 -W 1 -I "+taken+" "+serverIP, 15*time.Second); rc == 0 {
+		t.Errorf("the client reached the server from an address it does not own: %s", out)
+	} else {
+		t.Logf("ping from a taken address: %s", out)
+	}
+	guest.run("sudo ip addr del "+taken+"/32 dev eth0", 10*time.Second)
+	expect(soon, "client back on its own address", "ping blocked, ssh open")
+
 	before, err := e.get(t, gvrVMI, vmNamespace, server)
 	if err != nil {
 		t.Fatal(err)

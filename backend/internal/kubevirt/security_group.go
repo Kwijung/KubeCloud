@@ -45,18 +45,21 @@ func securityGroupReference(name string) map[string]any {
 	return map[string]any{"apiVersion": "kubeovn.io/v1", "kind": "SecurityGroup", "metadata": map[string]any{"name": name}}
 }
 
-// securityGroupAnnotations is the metadata that attaches groups to a VM's port on a subnet. No groups gives a
-// null, which removes the annotation in a merge patch.
+// securityGroupAnnotations is the metadata that attaches groups to a VM's port on a subnet. It also turns on
+// kube-ovn's port security, which drops what the VM sends or gets with a MAC or IP address other than its own:
+// rules go by address, so a VM that took another's would pass for it. No groups gives nulls, which remove the
+// annotations in a merge patch.
 func securityGroupAnnotations(namespace string, subnet domain.Subnet, groups []domain.SecurityGroupRef) map[string]any {
-	var value any
+	var value, portSecurity any
 	if len(groups) > 0 {
 		names := make([]string, len(groups))
 		for i, g := range groups {
 			names[i] = g.OVNName
 		}
-		value = strings.Join(names, ",")
+		value, portSecurity = strings.Join(names, ","), "true"
 	}
-	return map[string]any{"annotations": map[string]any{nadProvider(namespace, subnet) + ".kubernetes.io/security_groups": value}}
+	prefix := nadProvider(namespace, subnet) + ".kubernetes.io/"
+	return map[string]any{"annotations": map[string]any{prefix + "security_groups": value, prefix + "port_security": portSecurity}}
 }
 
 // ApplySecurityGroup writes a group and all of its rules to the cluster.
