@@ -51,6 +51,7 @@ func TestNodeEgressCreatePublicSubnetAppliesGatewayThenRoutes(t *testing.T) {
 		"LAN_IP":                      "10.0.0.254",
 		"LAN_GATEWAY":                 "10.0.0.1",
 		"PUBLIC_CIDRS":                "10.0.0.0/24 10.0.2.0/24",
+		"ROUTED_CIDRS":                "10.0.2.0/24",
 		"BLOCKED_CIDRS":               "10.96.0.0/12 169.254.0.0/16",
 		"k8s.v1.cni.cncf.io/networks": "kloudia-vms/kloudia-net-a",
 		"kloudia-net-a.kloudia-vms.ovn.kubernetes.io/ip_address": "10.0.0.254",
@@ -91,7 +92,7 @@ func TestNodeEgressDeletePublicSubnetUpdatesGateway(t *testing.T) {
 	}
 	assertKinds(t, "applied", applier.resources, []string{"Deployment"})
 	env := gatewayEnv(t, applier.resources[0])
-	if env["LAN_IP"] != "10.0.2.254" || env["PUBLIC_CIDRS"] != "10.0.2.0/24" {
+	if env["LAN_IP"] != "10.0.2.254" || env["PUBLIC_CIDRS"] != "10.0.2.0/24" || env["ROUTED_CIDRS"] != "" {
 		t.Fatalf("gateway env = %v", env)
 	}
 	assertKinds(t, "deleted", applier.deletedResources, []string{"NetworkAttachmentDefinition", "Subnet"})

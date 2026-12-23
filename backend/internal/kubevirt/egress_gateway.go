@@ -31,8 +31,10 @@ iptables -A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 for cidr in $BLOCKED_CIDRS; do
   iptables -A FORWARD -i net1 -d "$cidr" -j REJECT
 done
-for cidr in $PUBLIC_CIDRS; do
+for cidr in $ROUTED_CIDRS; do
   ip route replace "$cidr" via "$LAN_GATEWAY" dev net1
+done
+for cidr in $PUBLIC_CIDRS; do
   iptables -A FORWARD -i net1 -o eth0 -s "$cidr" -j ACCEPT
   iptables -t nat -A POSTROUTING -o eth0 -s "$cidr" -j MASQUERADE
   iptables -A INPUT -i net1 -s "$cidr" -d "$LAN_IP" -p icmp -j ACCEPT
@@ -61,11 +63,17 @@ func BuildEgressGatewayResource(namespace string, image string, ovnVPCName strin
 	if err != nil {
 		return nil, err
 	}
+	// The anchor's own subnet is on net1; the other public subnets are reached back through the VPC router.
 	public := make([]string, 0, len(publicSubnets))
+	var routed []string
 	for _, s := range publicSubnets {
 		public = append(public, s.CIDR)
+		if s.ID != anchor.ID {
+			routed = append(routed, s.CIDR)
+		}
 	}
 	sort.Strings(public)
+	sort.Strings(routed)
 	labels := map[string]any{
 		"app.kubernetes.io/managed-by": "kloudia",
 		"app.kubernetes.io/component":  "egress-gateway",
@@ -106,6 +114,7 @@ func BuildEgressGatewayResource(namespace string, image string, ovnVPCName strin
 							env("LAN_IP", lanIP),
 							env("LAN_GATEWAY", anchor.Gateway),
 							env("PUBLIC_CIDRS", strings.Join(public, " ")),
+							env("ROUTED_CIDRS", strings.Join(routed, " ")),
 							env("BLOCKED_CIDRS", strings.Join(blockedCIDRs, " ")),
 						},
 						"securityContext": map[string]any{"privileged": true},
