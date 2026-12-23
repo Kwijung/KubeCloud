@@ -13,6 +13,7 @@ export default defineConfig({
     baseURL: process.env.KLOUDIA_UI_URL ?? "http://localhost:5173",
     locale: "ko-KR",
     viewport: { width: 1440, height: 1000 },
+    actionTimeout: 60 * 1000,
     trace: "retain-on-failure",
   },
 });

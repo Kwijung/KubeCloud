@@ -18,7 +18,7 @@ export function FloatingIPs() {
   const { projectId, projectName } = useProject();
   const enabled = useFloatingIPsOn();
   const queryClient = useQueryClient();
-  const failureText = useDeleteFailureText();
+  const failureText = useDeleteFailureText(t.fipRelease);
   const ips = useFloatingIPs(projectId);
   const { ask, detach } = useDetachFloatingIP(projectId);
   const [search, setSearch] = useState("");
@@ -145,6 +145,7 @@ export function FloatingIPs() {
       {releasing && (
         <BulkDeleteDialog
           noun={t.nounFloatingIp}
+          verb={t.fipRelease}
           message={t.fipReleaseMessage}
           picks={selection.picked.map((ip) => ({
             id: ip.id,

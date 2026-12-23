@@ -152,7 +152,7 @@ func (fakeNetworkStatusReader) VirtualMachineIPs(context.Context, string) (map[s
 	return map[string]string{"platform-on": "10.20.1.5"}, nil
 }
 
-func (fakeNetworkStatusReader) SecurityGroupHasInstance(context.Context, domain.SecurityGroup) (bool, error) {
+func (fakeNetworkStatusReader) SecurityGroupsInUse(context.Context, string, []domain.SecurityGroup) (bool, error) {
 	return false, nil
 }
 
@@ -162,7 +162,7 @@ type stoppingVMReader struct {
 	err  error
 }
 
-func (r stoppingVMReader) SecurityGroupHasInstance(context.Context, domain.SecurityGroup) (bool, error) {
+func (r stoppingVMReader) SecurityGroupsInUse(context.Context, string, []domain.SecurityGroup) (bool, error) {
 	return r.used, r.err
 }
 
@@ -305,6 +305,12 @@ func TestSecurityGroupOfAStoppingVMStays(t *testing.T) {
 		f.expect("DELETE", "/security-groups/sg-web", "", c.status, c.code)
 		if len(f.provisioner.deletedGroups) != 0 || f.store.groupIndex("platform", "sg-web") < 0 {
 			t.Errorf("%s: the group was deleted", c.code)
+		}
+		// Neither does the VPC take its groups along.
+		f.store.subnets = nil
+		f.expect("DELETE", "/networks/platform-app", "", c.status, strings.Replace(c.code, "SECURITY_GROUP_VM", "NETWORK_VM", 1))
+		if len(f.provisioner.deletedGroups) != 0 || len(f.store.networks) != 1 {
+			t.Errorf("%s: the vpc was deleted", c.code)
 		}
 	}
 }

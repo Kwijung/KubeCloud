@@ -209,12 +209,12 @@ func TestVirtualMachineIPs(t *testing.T) {
 	}
 }
 
-func TestSecurityGroupHasInstance(t *testing.T) {
+func TestSecurityGroupsInUse(t *testing.T) {
 	vmi := clusterObject("kubevirt.io/v1", "VirtualMachineInstance", "kloudia-vms", "data-a", map[string]any{"kloudia.io/project": "data"}, nil)
 	vmi.SetAnnotations(map[string]string{"net.kloudia-vms.ovn.kubernetes.io/security_groups": "kloudia-sg-1,kloudia-sg-22"})
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{vmInstances: "VirtualMachineInstanceList"}, vmi)
 	for name, want := range map[string]bool{"kloudia-sg-1": true, "kloudia-sg-22": true, "kloudia-sg-2": false} {
-		got, err := NewStatusReader("kloudia-vms", "", client).SecurityGroupHasInstance(context.Background(), domain.SecurityGroup{ProjectID: "data", OVNName: name})
+		got, err := NewStatusReader("kloudia-vms", "", client).SecurityGroupsInUse(context.Background(), "data", []domain.SecurityGroup{{OVNName: "kloudia-sg-other"}, {OVNName: name}})
 		if err != nil || got != want {
 			t.Errorf("%s: %v %v", name, got, err)
 		}

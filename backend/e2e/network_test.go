@@ -28,7 +28,7 @@ func TestVPCEgressDNSAndLiveMigratableDisks(t *testing.T) {
 
 	e.mustCall(t, http.MethodPost, "/projects/"+project+"/networks",
 		map[string]string{"name": name, "cidr": fmt.Sprintf("10.%d.0.0/16", octet)}, http.StatusCreated, nil)
-	t.Cleanup(func() { e.call(t, http.MethodDelete, "/projects/"+project+"/networks/"+networkID, nil, nil) })
+	t.Cleanup(func() { e.deleteNetwork(t, "/projects/"+project+"/networks/"+networkID) })
 
 	subnetPath := "/projects/" + project + "/networks/" + networkID + "/subnets"
 	// Registered after the VPC's cleanup and before any subnet exists, so it runs before the VPC's cleanup
@@ -125,6 +125,21 @@ func TestVPCEgressDNSAndLiveMigratableDisks(t *testing.T) {
 	// ... but no way out of it.
 	if rc, out := priv.run("ping -c 2 -W 2 8.8.8.8", 30*time.Second); rc == 0 {
 		t.Errorf("private VM must not reach the internet: %s", out)
+	}
+}
+
+// deleteNetwork deletes a VPC without subnets, waiting for its deleted VMs to shut down.
+func (e *env) deleteNetwork(t *testing.T, path string) {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Minute); ; time.Sleep(3 * time.Second) {
+		status := e.call(t, http.MethodDelete, path, nil, nil)
+		if status == http.StatusNoContent || status == http.StatusNotFound {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("delete %s: %d", path, status)
+			return
+		}
 	}
 }
 

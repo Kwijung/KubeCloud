@@ -109,6 +109,7 @@ VPC 서브넷에 붙은 VM으로 들어오고 나가는 트래픽을 보안 그�
 | `SECURITY_GROUP_IS_DEFAULT` | 409 | `default` 삭제 |
 | `SECURITY_GROUP_IN_USE` | 409 | VM에 붙어 있음 |
 | `SECURITY_GROUP_VM_STOPPING` | 409 | 이 그룹을 쓰던 VM을 지웠지만 아직 꺼지는 중. 지금 지우면 꺼질 때까지 포트가 열린다. 잠시 뒤 다시 한다 |
+| `NETWORK_VM_STOPPING` | 409 | VPC 삭제에서 같은 경우. VPC와 함께 지울 그룹을 꺼지는 중인 VM이 아직 쓴다 |
 | `SECURITY_GROUP_REFERENCED` | 409 | 다른 그룹의 규칙이 가리킴 |
 | `VPC_NETWORKING_UNAVAILABLE` | 409 | VPC 네트워킹이 없는 클러스터에서 그룹·규칙을 만들거나 VM의 그룹을 바꿈. 삭제는 서브넷처럼 허용한다 |
 | `VM_NAME_TAKEN` | 409 | `POST /vms`에 이미 있는 VM 이름. 전에는 기존 VM의 기록을 덮어썼는데, 그러면 실행 중인 VM의 실제 그룹과 기록이 달라진다 |

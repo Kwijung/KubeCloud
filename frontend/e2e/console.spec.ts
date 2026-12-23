@@ -50,8 +50,8 @@ test("navigation and admin mode", async ({ page }) => {
   await nav.getByRole("link", { name: "서브넷" }).click();
   await expect(page.getByRole("heading", { name: "서브넷", exact: true })).toBeVisible();
   // Features not built yet are listed as planned, not as links.
-  await expect(nav.getByText("보안 그룹")).toBeVisible();
-  await expect(nav.getByRole("link", { name: "보안 그룹" })).toHaveCount(0);
+  await expect(nav.getByText("로드 밸런서")).toBeVisible();
+  await expect(nav.getByRole("link", { name: "로드 밸런서" })).toHaveCount(0);
 
   // Admin pages appear only in admin mode.
   await expect(nav.getByRole("link", { name: "클러스터" })).toHaveCount(0);
@@ -404,5 +404,6 @@ async function deleteVPC(request: APIRequestContext, networkId: string) {
       await request.delete(`${base}/subnets/${subnet.id}`);
     }
   }
-  await request.delete(base);
+  // A deleted VM of the VPC may still be shutting down.
+  await expect.poll(async () => [204, 404].includes((await request.delete(base)).status()), { timeout: 3 * 60 * 1000, intervals: [3000] }).toBeTruthy();
 }

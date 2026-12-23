@@ -12,10 +12,15 @@ import { Alert, Badge, Button, Card, Empty, PageHeader, Spinner, Tabs, useConfir
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
 import { protocolText, RuleAddDialog, rulePeer, rulePort, ruleService } from "./securityGroupParts";
 
+// SecurityGroupDetail starts afresh for each group: a rule links to another group's page.
 export function SecurityGroupDetail() {
+  const groupId = useParams().groupId ?? "";
+  return <GroupPage key={groupId} groupId={groupId} />;
+}
+
+function GroupPage({ groupId }: { groupId: string }) {
   const { t, errorText } = useI18n();
   const { projectId, projectName } = useProject();
-  const groupId = useParams().groupId ?? "";
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const confirm = useConfirm();

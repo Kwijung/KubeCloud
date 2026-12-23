@@ -55,14 +55,15 @@ export function AttachToVMDialog({ projectId, ip, onClose }: { projectId: string
   const subnets = useAllSubnets(projectId, networks.data);
   const ips = useFloatingIPs(projectId);
   const refresh = useRefreshFloatingIPs(projectId);
-  const [picked, setPicked] = useState("");
+  const [picked, setPicked] = useState<string>();
   const targets = (vms.data ?? []).filter(
     (vm) =>
       vm.status === "Running" &&
       subnets.byId.get(vm.subnetId ?? "")?.type === "public" &&
       !(ips.data ?? []).some((other) => other.target?.id === vm.id),
   );
-  const vmId = targets.some((vm) => vm.id === picked) ? picked : targets[0]?.id ?? "";
+  // A picked VM that can no longer be attached to clears the choice: another one must not take its place.
+  const vmId = targets.some((vm) => vm.id === (picked ?? targets[0]?.id)) ? picked ?? targets[0].id : "";
   const attach = useMutation({
     mutationFn: () => api.attachFloatingIp(projectId, ip.id, vmId),
     onSuccess: onClose,
@@ -95,6 +96,7 @@ export function AttachToVMDialog({ projectId, ip, onClose }: { projectId: string
             <Field label={t.vpcVms}>
               {(id) => (
                 <Select id={id} value={vmId} disabled={loading || attach.isPending} onChange={(event) => setPicked(event.target.value)}>
+                  {vmId === "" && <option value="">{t.createNotChosen}</option>}
                   {targets.map((vm) => {
                     const subnet = subnets.byId.get(vm.subnetId ?? "");
                     const network = networks.data?.find((item) => item.id === subnet?.networkId);
@@ -119,6 +121,7 @@ export function AttachToVMDialog({ projectId, ip, onClose }: { projectId: string
 // AttachToThisVMDialog attaches a free floating IP, or a new one, to the VM whose page it is on.
 export function AttachToThisVMDialog({ projectId, vmId, onClose }: { projectId: string; vmId: string; onClose: () => void }) {
   const { t, errorText } = useI18n();
+  const queryClient = useQueryClient();
   const ips = useFloatingIPs(projectId);
   const refresh = useRefreshFloatingIPs(projectId);
   // Undefined until the user picks: a free address, or a new one when there is none.
@@ -129,10 +132,12 @@ export function AttachToThisVMDialog({ projectId, vmId, onClose }: { projectId: 
     mutationFn: async () => {
       let id = ipId;
       if (id === "") {
-        id = (await api.allocateFloatingIp(projectId)).id;
+        const allocated = await api.allocateFloatingIp(projectId);
+        id = allocated.id;
         // Attaching can still fail: a retry then uses this address instead of allocating another.
+        await queryClient.cancelQueries({ queryKey: keys.floatingIps(projectId) });
+        queryClient.setQueryData<FloatingIP[]>(keys.floatingIps(projectId), (list) => [...(list ?? []), allocated]);
         setPicked(id);
-        refresh();
       }
       return api.attachFloatingIp(projectId, id, vmId);
     },

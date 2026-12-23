@@ -211,6 +211,24 @@ func (s securityGroupRoutes) create(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"data": group})
 }
 
+// refuseWhileVMStops answers 409 with code and returns true while an instance still has one of the groups. A
+// deleted VM runs on for a while as it shuts down, and without its groups its ports would be open until then.
+func refuseWhileVMStops(ctx context.Context, w http.ResponseWriter, deps Dependencies, projectID string, groups []domain.SecurityGroup, code, message string) bool {
+	if deps.NetworkStatusReader == nil || len(groups) == 0 {
+		return false
+	}
+	used, err := deps.NetworkStatusReader.SecurityGroupsInUse(ctx, projectID, groups)
+	if err != nil {
+		log.Printf("look for VM instances of security groups: %v", err)
+		errSecurityGroupProvision.write(w)
+		return true
+	}
+	if used {
+		writeError(w, http.StatusConflict, code, message)
+	}
+	return used
+}
+
 func (s securityGroupRoutes) delete(w http.ResponseWriter, r *http.Request) {
 	group, unlock := s.lockGroup(w, r)
 	if unlock == nil {
@@ -219,18 +237,15 @@ func (s securityGroupRoutes) delete(w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 	ctx, cancel := changeContext(r)
 	defer cancel()
-	// A deleted VM runs on for a while as it shuts down. Without its group its ports would be open until then.
-	if group.VMCount == 0 && s.deps.NetworkStatusReader != nil {
-		used, err := s.deps.NetworkStatusReader.SecurityGroupHasInstance(ctx, group.SecurityGroup)
-		if err != nil {
-			log.Printf("look for VM instances of security group %s: %v", group.ID, err)
-			errSecurityGroupProvision.write(w)
-			return
-		}
-		if used {
-			writeError(w, http.StatusConflict, "SECURITY_GROUP_VM_STOPPING", "a deleted virtual machine that used this group is still shutting down; try again shortly")
-			return
-		}
+	// Read it again: a VM may have been deleted while this waited for the lock.
+	group, err := s.store.GetSecurityGroup(ctx, group.ProjectID, group.ID)
+	if err != nil {
+		securityGroupError("read security group", err).write(w)
+		return
+	}
+	if group.VMCount == 0 && refuseWhileVMStops(ctx, w, s.deps, group.ProjectID, []domain.SecurityGroup{group.SecurityGroup},
+		"SECURITY_GROUP_VM_STOPPING", "a deleted virtual machine that used this group is still shutting down; try again shortly") {
+		return
 	}
 	if err := s.store.DeleteSecurityGroup(ctx, group.ProjectID, group.ID); err != nil {
 		securityGroupError("delete security group", err).write(w)
