@@ -211,7 +211,7 @@ VALUES
   ('platform-cirros', NULL, 'CirrOS 0.6.2', 'linux', 'https://download.cirros-cloud.net/0.6.2/cirros-0.6.2-x86_64-disk.img', 'Ready', 'public'),
   ('data-ubuntu-22', 'data', 'Ubuntu 22.04', 'linux', 'https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img', 'Ready', 'project')
 ON CONFLICT (id) DO NOTHING;
-`)
+`+securityGroupSchema+seedDefaultSecurityGroups)
 	return err
 }
 
@@ -435,6 +435,22 @@ RETURNING `+vmSelectColumns, vmID, projectID, name, imageID, nullableString(mach
 	if err != nil {
 		return domain.VirtualMachineProvisioningPlan{}, err
 	}
+	var networkID string
+	groupIDs := input.SecurityGroupIDs
+	if subnet != nil {
+		networkID = subnet.NetworkID
+		if len(groupIDs) == 0 {
+			id, err := defaultSecurityGroupID(ctx, tx, networkID)
+			if err != nil {
+				return domain.VirtualMachineProvisioningPlan{}, err
+			}
+			groupIDs = []string{id}
+		}
+	}
+	groups, err := replaceVirtualMachineSecurityGroups(ctx, tx, projectID, vm.ID, networkID, groupIDs)
+	if err != nil {
+		return domain.VirtualMachineProvisioningPlan{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.VirtualMachineProvisioningPlan{}, err
 	}
@@ -442,6 +458,7 @@ RETURNING `+vmSelectColumns, vmID, projectID, name, imageID, nullableString(mach
 		VirtualMachine: vm,
 		Image:          image,
 		Subnet:         subnet,
+		SecurityGroups: groups,
 		CloudInit:      normalizeCloudInit(input.CloudInit),
 	}, nil
 }

@@ -148,9 +148,11 @@ type CreateVirtualMachineInput struct {
 	ImageID       string
 	MachineTypeID string
 	// Custom is the size the user entered instead of a machine type; set exactly one of the two.
-	Custom    *MachineSize
-	SubnetID  string
-	CloudInit *CloudInitConfig
+	Custom   *MachineSize
+	SubnetID string
+	// SecurityGroupIDs are groups in the subnet's VPC; empty attaches the VPC's default group.
+	SecurityGroupIDs []string
+	CloudInit        *CloudInitConfig
 }
 
 // MachineSize is a VM size entered by the user (직접 입력) instead of picked from the machine types.
@@ -178,6 +180,7 @@ type VirtualMachineProvisioningPlan struct {
 	VirtualMachine VirtualMachine
 	Image          Image
 	Subnet         *Subnet
+	SecurityGroups []SecurityGroupRef
 	CloudInit      *CloudInitConfig
 }
 
@@ -198,6 +201,8 @@ type VirtualMachineDetail struct {
 	// Subnet and Network describe where the VM is attached; both are nil for a VM on the pod network.
 	Subnet  *Subnet  `json:"subnet,omitempty"`
 	Network *Network `json:"network,omitempty"`
+	// SecurityGroups is empty for a VM on the pod network and for one created before security groups existed.
+	SecurityGroups []SecurityGroupRef `json:"securityGroups"`
 }
 
 type RuntimeEvent struct {
