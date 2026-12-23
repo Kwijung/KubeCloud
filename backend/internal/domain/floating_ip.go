@@ -26,8 +26,8 @@ type FloatingIPTarget struct {
 	NetworkID   string `json:"networkId"`
 	NetworkName string `json:"networkName"`
 	PrivateIP   string `json:"privateIp"`
-	// OVNName names this attachment's EIP and rule in the cluster. Every attachment gets a new one, so an
-	// object still being deleted is never reused.
+	// OVNName names this attachment's EIP and rule in the cluster. It comes from the address: kube-ovn reserves
+	// an address for an EIP's name and may never let go of it, so another name could not use it again.
 	OVNName string `json:"-"`
 }
 

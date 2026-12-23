@@ -124,11 +124,8 @@ func (p *NetworkProvisioner) AttachFloatingIP(ctx context.Context, ovnVPCName st
 		}
 	}
 	eip, rule := BuildFloatingIPResources(gateway, p.externalNetwork, f)
-	if err := p.applier.Ensure(ctx, eip); err != nil {
-		return fmt.Errorf("create eip: %w", err)
-	}
-	if err := p.applier.Ensure(ctx, rule); err != nil {
-		return fmt.Errorf("create rule: %w", err)
+	if err := p.ensureAll(ctx, eip, rule); err != nil {
+		return err
 	}
 	if p.nodeEgress == nil { // the subnet's own route already leads to the shared gateway
 		return nil
@@ -136,8 +133,19 @@ func (p *NetworkProvisioner) AttachFloatingIP(ctx context.Context, ovnVPCName st
 	return p.patchEgressRoutes(ctx, ovnVPCName, publicSubnets)
 }
 
+func (p *NetworkProvisioner) ensureAll(ctx context.Context, resources ...map[string]any) error {
+	p.leftovers.Lock()
+	defer p.leftovers.Unlock()
+	for _, resource := range resources {
+		if err := p.applier.Ensure(ctx, resource); err != nil {
+			return fmt.Errorf("create %v: %w", resource["kind"], err)
+		}
+	}
+	return nil
+}
+
 // eipSettleTime is how long to wait for kube-ovn to finish setting up an EIP before deleting it. One deleted
-// in the middle can keep its address reserved, or be made again. An EIP whose gateway never came up has
+// in the middle can leave the address on the gateway, or be made again. An EIP whose gateway never came up has
 // nothing to wait for, so the wait ends.
 const eipSettleTime = 8 * time.Second
 
@@ -228,12 +236,14 @@ func (p *NetworkProvisioner) SyncFloatingIPs(ctx context.Context, list FloatingI
 }
 
 // DeleteLeftoverFloatingIPs deletes the attachments in the cluster that list does not return, such as an EIP
-// kube-ovn made again after it was deleted. It may run at any time: the cluster is listed before the database,
-// and an attachment is in the database for as long as it is in the cluster.
+// kube-ovn made again after it was deleted. It may run at any time: an attachment is in the database for as
+// long as it is in the cluster.
 func (p *NetworkProvisioner) DeleteLeftoverFloatingIPs(ctx context.Context, list FloatingIPNetworks) error {
 	if p == nil || p.applier == nil {
 		return errors.New("network applier is not configured")
 	}
+	p.leftovers.Lock()
+	defer p.leftovers.Unlock()
 	existing, err := p.applier.ListFloatingIPs(ctx)
 	if err != nil || len(existing) == 0 {
 		return err

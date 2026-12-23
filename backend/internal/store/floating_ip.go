@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/kloudia/kloudia/backend/internal/domain"
@@ -189,11 +190,6 @@ func (p *Postgres) ReleaseFloatingIP(ctx context.Context, projectID, id string) 
 
 // AttachFloatingIP saves a floating IP's target. A VM must still exist.
 func (p *Postgres) AttachFloatingIP(ctx context.Context, projectID, id string, target domain.FloatingIPTarget) (domain.FloatingIP, error) {
-	suffix, err := randomID()
-	if err != nil {
-		return domain.FloatingIP{}, err
-	}
-	target.OVNName = "kloudia-" + id + "-" + suffix
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return domain.FloatingIP{}, err
@@ -206,6 +202,7 @@ func (p *Postgres) AttachFloatingIP(ctx context.Context, projectID, id string, t
 	if before.Target != nil {
 		return domain.FloatingIP{}, ErrFloatingIPAttached
 	}
+	target.OVNName = "kloudia-fip-" + strings.ReplaceAll(before.Address, ".", "-")
 	if target.Type == domain.FloatingIPTargetVM {
 		tag, err := tx.Exec(ctx, `SELECT 1 FROM virtual_machines WHERE project_id = $1 AND id = $2 FOR SHARE`, projectID, target.ID)
 		if err != nil {

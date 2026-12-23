@@ -3,6 +3,7 @@ package kubevirt
 import (
 	"context"
 	"errors"
+	"sync"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -18,6 +19,8 @@ type NetworkProvisioner struct {
 	nodeEgress *nodeEgress
 	// floatingIPs lists a VPC's attached floating IPs; nil when there are none to keep.
 	floatingIPs FloatingIPLookup
+	// leftovers keeps DeleteLeftoverFloatingIPs from deleting what an attach is just making.
+	leftovers sync.Mutex
 }
 
 type nodeEgress struct {

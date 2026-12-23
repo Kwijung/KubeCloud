@@ -116,6 +116,16 @@ func (a *DynamicApplier) Ensure(ctx context.Context, resource map[string]any) er
 	if current.GetDeletionTimestamp() != nil {
 		return fmt.Errorf("%s %s is still being deleted", gvr.Resource, obj.GetName())
 	}
+	// An EIP or rule left from an earlier attachment has the same name but leads elsewhere.
+	if gvr == ovnIptablesEIPs || gvr == ovnIptablesFIPRules {
+		spec, _, _ := unstructured.NestedMap(current.Object, "spec")
+		wanted, _ := resource["spec"].(map[string]any)
+		for key, value := range wanted {
+			if spec[key] != value {
+				return fmt.Errorf("%s %s exists with %s %v, not %v", gvr.Resource, obj.GetName(), key, spec[key], value)
+			}
+		}
+	}
 	return nil
 }
 

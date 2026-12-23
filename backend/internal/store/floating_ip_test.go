@@ -114,7 +114,7 @@ SELECT $1, 'platform', 'web', 'platform-cirros', id, 'Running', $2, cpu, memory_
 	if f, err := db.GetFloatingIP(ctx, "platform", a.ID); err != nil || f.Target != nil || f.Status != "Available" {
 		t.Errorf("detached %+v %v", f, err)
 	}
-	if again, err := db.AttachFloatingIP(ctx, "platform", a.ID, target); err != nil || again.Target.OVNName == attached.Target.OVNName {
-		t.Errorf("every attachment needs its own cluster name: %+v %v", again.Target, err)
+	if again, err := db.AttachFloatingIP(ctx, "platform", a.ID, target); err != nil || again.Target.OVNName != attached.Target.OVNName {
+		t.Errorf("an address must keep its cluster name: %+v %v", again.Target, err)
 	}
 }

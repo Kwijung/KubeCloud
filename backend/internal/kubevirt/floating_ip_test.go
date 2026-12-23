@@ -205,6 +205,16 @@ func TestDynamicFloatingIPs(t *testing.T) {
 
 	// Ensure must not strip what kube-ovn wrote on an existing object.
 	eip, _ := BuildFloatingIPResources("gw", "external", attachedIP("a", "172.31.50.243", "10.0.0.5"))
+	elsewhere := object("IptablesEIP", "kloudia-fip-a", false).Object
+	elsewhere["spec"] = map[string]any{"natGwDp": "another"}
+	if err := applier.Ensure(ctx, elsewhere); err == nil {
+		t.Error("an eip on another gateway must not count as there")
+	}
+	existing := object("IptablesEIP", "kloudia-fip-a", true)
+	existing.Object["spec"] = eip["spec"]
+	if err := client.Tracker().Update(ovnIptablesEIPs, existing, ""); err != nil {
+		t.Fatal(err)
+	}
 	if err := applier.Ensure(ctx, eip); err != nil {
 		t.Fatal(err)
 	}
