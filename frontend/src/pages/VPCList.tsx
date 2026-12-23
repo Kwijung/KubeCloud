@@ -2,14 +2,16 @@ import { Network, Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { projectPath, useProject } from "../app/Layout";
-import { useAllSubnets, useNetworks, useVMs } from "../app/queries";
+import { useAllSubnets, useNetworks, useVMs, useVPCNetworking } from "../app/queries";
 import { fill, formatDateTime } from "../format";
 import { statusTone, useI18n } from "../i18n";
+import { NetworkingOffNotice } from "./networkingOff";
 import { Alert, Badge, Button, Card, Empty, Input, PageHeader, Spinner } from "../ui";
 
 export function VPCList() {
   const { t, language, statusText, errorText } = useI18n();
   const { projectId, projectName } = useProject();
+  const networking = useVPCNetworking();
   const navigate = useNavigate();
   const networks = useNetworks(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
@@ -29,11 +31,18 @@ export function VPCList() {
         title={t.vpcTitle}
         subtitle={t.vpcSubtitle}
         actions={
-          <Button variant="primary" icon={Plus} onClick={() => navigate(projectPath(projectId, "vpcs/new"))}>
+          <Button
+            variant="primary"
+            icon={Plus}
+            disabled={!networking}
+            title={networking ? undefined : t.networkingOffTitle}
+            onClick={() => navigate(projectPath(projectId, "vpcs/new"))}
+          >
             {t.vpcCreate}
           </Button>
         }
       />
+      {!networking && <NetworkingOffNotice />}
       <Card flush>
         <div className="toolbar">
           <div className="toolbar-search row" style={{ flexWrap: "nowrap" }}>

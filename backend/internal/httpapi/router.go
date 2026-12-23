@@ -283,10 +283,12 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 				status = "degraded"
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]string{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"service": "kloudia-api",
 			"status":  status,
 			"version": version,
+			// The console hides VPC and subnet creation when this is false.
+			"vpcNetworking": !deps.VPCNetworkingUnavailable,
 		})
 	})
 
@@ -432,7 +434,7 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			return
 		}
 		if request.SubnetID != "" && deps.VPCNetworkingUnavailable {
-			writeError(w, http.StatusConflict, "VPC_NETWORKING_UNAVAILABLE", "this cluster has no VPC networking; create the VM without a subnet")
+			writeError(w, http.StatusConflict, "VPC_NETWORKING_UNAVAILABLE", "this cluster has no VPC networking; create the VM on the default network")
 			return
 		}
 		plan, err := store.CreateVirtualMachine(r.Context(), chi.URLParam(r, "projectID"), domain.CreateVirtualMachineInput{
@@ -628,6 +630,9 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 	})
 
 	router.Post("/api/v1/projects/{projectID}/networks", func(w http.ResponseWriter, r *http.Request) {
+		if refuseWithoutVPCNetworking(w, deps) {
+			return
+		}
 		projectID := chi.URLParam(r, "projectID")
 		var request struct {
 			Name string `json:"name"`
@@ -743,6 +748,9 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 	})
 
 	router.Post("/api/v1/projects/{projectID}/networks/{networkID}/subnets", func(w http.ResponseWriter, r *http.Request) {
+		if refuseWithoutVPCNetworking(w, deps) {
+			return
+		}
 		projectID := chi.URLParam(r, "projectID")
 		networkID := chi.URLParam(r, "networkID")
 		var request subnetRequest

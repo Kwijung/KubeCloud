@@ -105,3 +105,10 @@ export function machineTypeName(vm: VirtualMachine, machineTypes: Map<string, Ma
 export function machineTypeMap(machineTypes: MachineType[] | undefined) {
   return new Map((machineTypes ?? []).map((machineType) => [machineType.id, machineType]));
 }
+
+// useVPCNetworking says whether this cluster can put VMs in VPCs. Until the API answers it says yes, as the API
+// still refuses what it cannot do.
+export function useVPCNetworking() {
+  const health = useQuery({ queryKey: keys.health, queryFn: api.health, refetchInterval: 30000, retry: 0 });
+  return health.data?.vpcNetworking !== false;
+}

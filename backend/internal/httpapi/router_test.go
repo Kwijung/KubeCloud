@@ -39,9 +39,12 @@ func TestAPIHealthIncludesVersion(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d", rec.Code)
 	}
-	var body map[string]string
+	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode response: %v", err)
+	}
+	if body["vpcNetworking"] != true {
+		t.Fatalf("expected vpcNetworking true by default, got %v", body["vpcNetworking"])
 	}
 	if body["version"] != "dev" {
 		t.Fatalf("expected version dev, got %q", body["version"])

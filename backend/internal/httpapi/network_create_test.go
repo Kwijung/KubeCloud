@@ -176,3 +176,31 @@ func TestFailedPublicSubnetKeepsOtherPublicSubnets(t *testing.T) {
 		t.Fatalf("records left: %v", got)
 	}
 }
+
+// Without VPC networking, health says so and VPCs and subnets are refused instead of stored as dead records.
+func TestVPCNetworkingOff(t *testing.T) {
+	store := &fakeCatalogStore{}
+	router := NewRouterWithDependencies(Dependencies{Version: "test", Store: store, VPCNetworkingUnavailable: true})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/health", nil))
+	var health struct {
+		VPCNetworking *bool `json:"vpcNetworking"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil || health.VPCNetworking == nil || *health.VPCNetworking {
+		t.Fatalf("health: %s", rec.Body.String())
+	}
+
+	rec = createNetworkRequest(router, `{"name":"app","cidr":"10.20.0.0/16"}`)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "VPC_NETWORKING_UNAVAILABLE") {
+		t.Fatalf("create vpc: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/projects/platform/networks/platform-app/subnets", bytes.NewBufferString(`{"name":"a","cidr":"10.20.1.0/24"}`)))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("create subnet: %d %s", rec.Code, rec.Body.String())
+	}
+	if len(store.networks) != 0 || len(store.subnets) != 0 {
+		t.Fatalf("stored %v %v", store.networks, store.subnets)
+	}
+}

@@ -6,7 +6,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import type { Image, MachineSize, MachineType } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useAllSubnets, useCustomMachineType, useImages, useMachineTypes, useNetworks } from "../app/queries";
+import { keys, useAllSubnets, useCustomMachineType, useImages, useMachineTypes, useNetworks, useVPCNetworking } from "../app/queries";
 import { bytesToGib, fill, formatBytes, gibToBytes } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, DescriptionList, Field, Input, PageHeader, Select, Tabs, Textarea } from "../ui";
@@ -14,6 +14,7 @@ import { Alert, Badge, Button, Card, DescriptionList, Field, Input, PageHeader, 
 export function VMCreate() {
   const { t, statusText, errorText } = useI18n();
   const { projectId, projectName } = useProject();
+  const networking = useVPCNetworking();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const images = useImages(projectId);
@@ -277,58 +278,64 @@ export function VMCreate() {
 
           <Card title={<Step n={4}>{t.createStepNetwork}</Step>}>
             <div className="stack">
-              <Field label={t.detailVpc}>
-                {(id) => (
-                  <Select
-                    id={id}
-                    value={networkId}
-                    onChange={(event) => {
-                      setNetworkId(event.target.value);
-                      setSubnetId("");
-                    }}
-                  >
-                    <option value="">{t.createNoVpc}</option>
-                    {(networks.data ?? []).map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                        {item.cidr ? ` (${item.cidr})` : ""}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </Field>
-              {networkId !== "" && (
-                <div role="radiogroup" aria-label={t.createSubnetLabel}>
-                  <div className="choice-group-label">{t.createSubnetLabel}</div>
-                  {vpcSubnets.length === 0 ? (
-                    <Alert tone="warning">{t.createNoSubnets}</Alert>
-                  ) : (
-                    <div className="choice-grid">
-                      {vpcSubnets.map((item) => (
-                        <label className="choice" key={item.id}>
-                          <input
-                            type="radio"
-                            name="subnet"
-                            value={item.id}
-                            checked={item.id === subnetId}
-                            onChange={() => setSubnetId(item.id)}
-                          />
-                          <span className="row spread">
-                            <span className="choice-title">{item.name}</span>
-                            <Badge tone={item.type === "public" ? "info" : "neutral"}>
-                              {item.type === "public" ? t.subnetPublic : t.subnetPrivate}
-                            </Badge>
-                          </span>
-                          <span className="choice-sub">
-                            {item.cidr} · {item.type === "public" ? t.subnetPublicHint : t.subnetPrivateHint}
-                          </span>
-                        </label>
-                      ))}
+              {!networking ? (
+                <Alert tone="info">{t.networkingOffVm}</Alert>
+              ) : (
+                <>
+                  <Field label={t.detailVpc}>
+                    {(id) => (
+                      <Select
+                        id={id}
+                        value={networkId}
+                        onChange={(event) => {
+                          setNetworkId(event.target.value);
+                          setSubnetId("");
+                        }}
+                      >
+                        <option value="">{t.createNoVpc}</option>
+                        {(networks.data ?? []).map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name}
+                            {item.cidr ? ` (${item.cidr})` : ""}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+                  {networkId !== "" && (
+                    <div role="radiogroup" aria-label={t.createSubnetLabel}>
+                      <div className="choice-group-label">{t.createSubnetLabel}</div>
+                      {vpcSubnets.length === 0 ? (
+                        <Alert tone="warning">{t.createNoSubnets}</Alert>
+                      ) : (
+                        <div className="choice-grid">
+                          {vpcSubnets.map((item) => (
+                            <label className="choice" key={item.id}>
+                              <input
+                                type="radio"
+                                name="subnet"
+                                value={item.id}
+                                checked={item.id === subnetId}
+                                onChange={() => setSubnetId(item.id)}
+                              />
+                              <span className="row spread">
+                                <span className="choice-title">{item.name}</span>
+                                <Badge tone={item.type === "public" ? "info" : "neutral"}>
+                                  {item.type === "public" ? t.subnetPublic : t.subnetPrivate}
+                                </Badge>
+                              </span>
+                              <span className="choice-sub">
+                                {item.cidr} · {item.type === "public" ? t.subnetPublicHint : t.subnetPrivateHint}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
-                </div>
+                  <Alert tone="info">{networkId ? t.createDnsNote : t.createPodNetworkNote}</Alert>
+                </>
               )}
-              <Alert tone="info">{networkId ? t.createDnsNote : t.createPodNetworkNote}</Alert>
             </div>
           </Card>
 

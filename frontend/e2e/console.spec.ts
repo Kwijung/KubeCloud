@@ -13,6 +13,12 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+// vpcNetworking says whether the cluster under test has VPC networking (kube-ovn) turned on.
+async function vpcNetworking(request: APIRequestContext) {
+  const health = await (await request.get("/api/v1/health")).json();
+  return health.vpcNetworking !== false;
+}
+
 async function confirmDialog(page: Page, button: string) {
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
@@ -144,7 +150,24 @@ test("custom VM size", async ({ page, request }) => {
   }
 });
 
+test("VPC networking off", async ({ page, request }) => {
+  test.skip(await vpcNetworking(request), "the cluster has VPC networking");
+  // The network pages say why nothing can be made, and the API agrees.
+  await page.goto(`/projects/${project}/vpcs`);
+  await expect(page.getByText("이 클러스터는 VPC 네트워크가 꺼져 있습니다").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "VPC 만들기" })).toBeDisabled();
+  await page.goto(`/projects/${project}/subnets`);
+  await expect(page.getByRole("button", { name: "서브넷 추가" })).toBeDisabled();
+  const refused = await request.post(`/api/v1/projects/${project}/networks`, { data: { name: `off${suffix}`, cidr: "172.30.0.0/16" } });
+  expect(refused.status()).toBe(409);
+  // VM creation offers the default pod network only.
+  await page.goto(`/projects/${project}/vms/new`);
+  await expect(page.getByText("이 클러스터는 VPC 네트워크가 꺼져 있어 기본 파드 네트워크에 붙습니다.")).toBeVisible();
+  await expect(page.getByLabel("VPC", { exact: true })).toHaveCount(0);
+});
+
 test("VPC and subnet lifecycle", async ({ page, request }) => {
+  test.skip(!(await vpcNetworking(request)), "the cluster has no VPC networking");
   const name = `ui${suffix}`;
   // 172.20-29/16: private, and clear of the cluster ranges in KLOUDIA_RESERVED_CIDRS and the API e2e VPCs (10.60-89).
   const octet = 20 + (Number(suffix) % 10);
