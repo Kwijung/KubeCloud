@@ -4,14 +4,14 @@ import { Link } from "react-router-dom";
 import { projectPath, useProject } from "../app/Layout";
 import { useAllSubnets, useNetworks, useVMs, useVPCNetworking } from "../app/queries";
 import { fill, formatDateTime } from "../format";
-import { statusTone, useI18n } from "../i18n";
+import { useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, Empty, Input, PageHeader, Select, Spinner } from "../ui";
 import { NetworkingOffNotice } from "./networkingOff";
-import { SubnetAddDialog } from "./subnetParts";
+import { NetworkStatus, SubnetAddDialog } from "./subnetParts";
 
 // Subnets lists the subnets of every VPC of the project in one table, and adds a subnet to a VPC the user picks.
 export function Subnets() {
-  const { t, language, statusText, errorText } = useI18n();
+  const { t, language, errorText } = useI18n();
   const { projectId, projectName } = useProject();
   const networking = useVPCNetworking();
   const networks = useNetworks(projectId);
@@ -115,9 +115,7 @@ export function Subnets() {
                     <td className="mono">{subnet.gateway}</td>
                     <td>{vmCount(subnet.id)}</td>
                     <td>
-                      <Badge tone={statusTone(subnet.status)} dot>
-                        {statusText(subnet.status)}
-                      </Badge>
+                      <NetworkStatus status={subnet.status} message={subnet.statusMessage} />
                     </td>
                     <td className="muted">{formatDateTime(subnet.createdAt, language)}</td>
                   </tr>

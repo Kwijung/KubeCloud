@@ -6,8 +6,8 @@ import { api } from "../api";
 import { keys } from "../app/queries";
 import { nextFreeBlock, parseCidr } from "../cidr";
 import { fill } from "../format";
-import { useI18n } from "../i18n";
-import { Alert, Button, Field, Input, Modal, Segmented, Select } from "../ui";
+import { statusTone, useI18n } from "../i18n";
+import { Alert, Badge, Button, Field, Input, Modal, Segmented, Select } from "../ui";
 
 // suggestCidr is the next /24 of the VPC that none of its subnets uses yet.
 function suggestCidr(network: Network | undefined, subnets: Subnet[]) {
@@ -123,5 +123,18 @@ export function SubnetAddDialog({
         {create.isError && <Alert tone="error">{errorText(create.error)}</Alert>}
       </form>
     </Modal>
+  );
+}
+
+// NetworkStatus shows a VPC's or subnet's state in the cluster, with kube-ovn's reason when it failed.
+export function NetworkStatus({ status, message }: { status: string; message?: string }) {
+  const { statusText } = useI18n();
+  return (
+    <span className="stack-xs">
+      <Badge tone={statusTone(status)} dot title={message}>
+        {statusText(status)}
+      </Badge>
+      {message && <span className="muted small">{message}</span>}
+    </span>
   );
 }

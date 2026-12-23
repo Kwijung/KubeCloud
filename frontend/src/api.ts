@@ -36,7 +36,9 @@ export type Network = {
   projectId: string;
   name: string;
   cidr: string; // empty for VPCs created before VPC CIDRs existed
+  // Ready, Provisioning, Failed, Missing (not in the cluster) or Unavailable (no VPC networking), read from the cluster.
   status: string;
+  statusMessage?: string;
   createdAt: string;
 };
 
@@ -49,6 +51,7 @@ export type Subnet = {
   gateway: string;
   type: "private" | "public";
   status: string;
+  statusMessage?: string;
   createdAt: string;
 };
 

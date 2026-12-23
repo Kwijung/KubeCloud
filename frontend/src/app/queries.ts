@@ -62,10 +62,16 @@ export function useImages(projectId: string) {
   });
 }
 
+// whileSettingUp refetches every 5 seconds while kube-ovn is still setting up a VPC or subnet in the list.
+export function whileSettingUp(query: { state: { data?: { status: string }[] } }) {
+  return query.state.data?.some((item) => item.status === "Provisioning") ? 5000 : false;
+}
+
 export function useNetworks(projectId: string) {
   return useQuery({
     queryKey: keys.networks(projectId),
     queryFn: () => api.networks(projectId),
+    refetchInterval: whileSettingUp,
     enabled: projectId !== "",
   });
 }
@@ -76,6 +82,7 @@ export function useAllSubnets(projectId: string, networks: Network[] | undefined
     queries: (networks ?? []).map((network) => ({
       queryKey: keys.subnets(projectId, network.id),
       queryFn: () => api.subnets(projectId, network.id),
+      refetchInterval: whileSettingUp,
     })),
   });
   const byNetwork = new Map<string, Subnet[]>();

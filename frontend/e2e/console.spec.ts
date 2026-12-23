@@ -160,6 +160,13 @@ test("VPC networking off", async ({ page, request }) => {
   await expect(page.getByRole("button", { name: "서브넷 추가" })).toBeDisabled();
   const refused = await request.post(`/api/v1/projects/${project}/networks`, { data: { name: `off${suffix}`, cidr: "172.30.0.0/16" } });
   expect(refused.status()).toBe(409);
+  // VPCs left from before are shown as unavailable, not as ready.
+  for (const projectId of ["platform", "data"]) {
+    const listed = (await (await request.get(`/api/v1/projects/${projectId}/networks`)).json()).data ?? [];
+    for (const network of listed) {
+      expect(network.status).toBe("Unavailable");
+    }
+  }
   // VM creation offers the default pod network only.
   await page.goto(`/projects/${project}/vms/new`);
   await expect(page.getByText("이 클러스터는 VPC 네트워크가 꺼져 있어 기본 파드 네트워크에 붙습니다.")).toBeVisible();

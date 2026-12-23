@@ -82,26 +82,30 @@ type CreateImageInput struct {
 }
 
 type Network struct {
-	ID         string    `json:"id"`
-	ProjectID  string    `json:"projectId"`
-	Name       string    `json:"name"`
-	CIDR       string    `json:"cidr"` // empty for VPCs created before VPC CIDRs existed
-	OVNVPCName string    `json:"-"`
-	Status     string    `json:"status"`
-	CreatedAt  time.Time `json:"createdAt"`
+	ID         string `json:"id"`
+	ProjectID  string `json:"projectId"`
+	Name       string `json:"name"`
+	CIDR       string `json:"cidr"` // empty for VPCs created before VPC CIDRs existed
+	OVNVPCName string `json:"-"`
+	Status     string `json:"status"`
+	// StatusMessage says why a VPC is not ready, when the cluster says.
+	StatusMessage string    `json:"statusMessage,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
 }
 
 type Subnet struct {
-	ID            string    `json:"id"`
-	NetworkID     string    `json:"networkId"`
-	ProjectID     string    `json:"projectId"`
-	Name          string    `json:"name"`
-	CIDR          string    `json:"cidr"`
-	Gateway       string    `json:"gateway"`
-	Type          string    `json:"type"` // private | public
-	OVNSubnetName string    `json:"-"`
-	NADName       string    `json:"-"`
-	Status        string    `json:"status"`
+	ID            string `json:"id"`
+	NetworkID     string `json:"networkId"`
+	ProjectID     string `json:"projectId"`
+	Name          string `json:"name"`
+	CIDR          string `json:"cidr"`
+	Gateway       string `json:"gateway"`
+	Type          string `json:"type"` // private | public
+	OVNSubnetName string `json:"-"`
+	NADName       string `json:"-"`
+	Status        string `json:"status"`
+	// StatusMessage says why a subnet is not ready, when the cluster says.
+	StatusMessage string    `json:"statusMessage,omitempty"`
 	CreatedAt     time.Time `json:"createdAt"`
 }
 

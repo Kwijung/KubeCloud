@@ -4,12 +4,13 @@ import { Link, useNavigate } from "react-router-dom";
 import { projectPath, useProject } from "../app/Layout";
 import { useAllSubnets, useNetworks, useVMs, useVPCNetworking } from "../app/queries";
 import { fill, formatDateTime } from "../format";
-import { statusTone, useI18n } from "../i18n";
+import { useI18n } from "../i18n";
 import { NetworkingOffNotice } from "./networkingOff";
-import { Alert, Badge, Button, Card, Empty, Input, PageHeader, Spinner } from "../ui";
+import { NetworkStatus } from "./subnetParts";
+import { Alert, Button, Card, Empty, Input, PageHeader, Spinner } from "../ui";
 
 export function VPCList() {
-  const { t, language, statusText, errorText } = useI18n();
+  const { t, language, errorText } = useI18n();
   const { projectId, projectName } = useProject();
   const networking = useVPCNetworking();
   const navigate = useNavigate();
@@ -85,9 +86,7 @@ export function VPCList() {
                     <td>{subnets.byNetwork.get(network.id)?.length ?? "–"}</td>
                     <td>{vmCount(network.id)}</td>
                     <td>
-                      <Badge tone={statusTone(network.status)} dot>
-                        {statusText(network.status)}
-                      </Badge>
+                      <NetworkStatus status={network.status} message={network.statusMessage} />
                     </td>
                     <td className="muted">{formatDateTime(network.createdAt, language)}</td>
                   </tr>
