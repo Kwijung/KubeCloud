@@ -12,6 +12,10 @@ type Applier interface {
 	Delete(ctx context.Context, resource map[string]any) error
 	// Patch merge-patches resource onto the existing object with the same name.
 	Patch(ctx context.Context, resource map[string]any) error
+	// PatchPods merge-patches every unfinished pod that matches selector; matching none is not an error.
+	PatchPods(ctx context.Context, namespace string, selector string, patch map[string]any) error
+	// ListSecurityGroups names the kube-ovn SecurityGroups Kloudia manages.
+	ListSecurityGroups(ctx context.Context) ([]string, error)
 	SetVirtualMachineRunStrategy(ctx context.Context, namespace string, name string, runStrategy string) error
 	// RestartVirtualMachine reboots a running VM through KubeVirt's restart subresource.
 	RestartVirtualMachine(ctx context.Context, namespace string, name string) error
