@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { Plus, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import type { CreateImageRequest, Image } from "../api";
@@ -7,16 +7,24 @@ import { projectPath, useProject } from "../app/Layout";
 import { keys, useImages, useVMs } from "../app/queries";
 import { fill } from "../format";
 import { useI18n } from "../i18n";
-import { Alert, Badge, Button, Card, PageHeader } from "../ui";
+import { Alert, Breadcrumbs, Button, Input, ListCard, Tabs, useSelection } from "../ui";
 import { ImageRegisterDialog, ImageTable } from "./imageParts";
+import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
+
+type Scope = "project" | "public";
 
 export function Images() {
   const { t, errorText } = useI18n();
   const { projectId, projectName } = useProject();
   const queryClient = useQueryClient();
+  const failureText = useDeleteFailureText();
   const images = useImages(projectId);
-  const [registering, setRegistering] = useState(false);
   const vms = useVMs(projectId);
+  const [scope, setScope] = useState<Scope>("project");
+  const [search, setSearch] = useState("");
+  const [registering, setRegistering] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const invalidate = () => queryClient.invalidateQueries({ queryKey: keys.images(projectId) });
   const create = useMutation({
     mutationFn: ({ image }: { image: CreateImageRequest; reset: () => void }) => api.createImage(projectId, image),
@@ -25,54 +33,84 @@ export function Images() {
       void invalidate();
     },
   });
-  const remove = useMutation({
-    mutationFn: (image: Image) => api.deleteImage(projectId, image.id),
-    onSettled: () => invalidate(),
-  });
 
   const all = images.data ?? [];
-  const projectImages = all.filter((image) => image.scope === "project");
-  const publicImages = all.filter((image) => image.scope === "public");
+  const inScope = (value: Scope) => all.filter((image) => image.scope === value);
+  const query = search.trim().toLowerCase();
+  const visible = inScope(scope).filter((image) => !query || image.name.toLowerCase().includes(query));
+  const isPublic = scope === "public";
+  // Public images are deleted in admin mode, so only project images can be picked here.
+  const selection = useSelection(isPublic ? [] : visible, (image) => image.id);
   // VM counts in this project; the API only counts across projects for admins.
   const used = (image: Image) => (vms.data ?? []).filter((vm) => vm.imageId === image.id).length;
 
   return (
     <>
-      <PageHeader
-        crumbs={[{ label: projectName, to: projectPath(projectId) }, { label: t.navImages }]}
-        title={t.imgTitle}
-        subtitle={t.imgSubtitle}
-        actions={
-          <Button variant="primary" icon={Plus} onClick={() => setRegistering(true)}>
-            {t.imgRegister}
-          </Button>
-        }
-      />
+      <Breadcrumbs crumbs={[{ label: projectName, to: projectPath(projectId) }, { label: t.navImages }]} />
       {images.isError && <Alert tone="error">{errorText(images.error)}</Alert>}
-      <Card title={t.imgProject} description={fill(t.imgProjectDesc, { project: projectName, n: projectImages.length })} flush>
-        {remove.isError && (
-          <div style={{ padding: "12px 16px 0" }}>
-            <Alert tone="error">{errorText(remove.error)}</Alert>
+      {deleteError && <Alert tone="error">{deleteError}</Alert>}
+      <ListCard
+        title={t.imgTitle}
+        count={images.isSuccess ? all.length : undefined}
+        description={t.imgSubtitle}
+        actions={
+          <>
+            {/* Whether an image is in use is only known once the VM list is in. */}
+            <Button
+              icon={Trash2}
+              disabled={selection.picked.length === 0 || !vms.isSuccess}
+              onClick={() => {
+                setDeleteError("");
+                setDeleting(true);
+              }}
+            >
+              {t.delete}
+            </Button>
+            <Button
+              variant="primary"
+              icon={Plus}
+              disabled={isPublic}
+              title={isPublic ? t.imgPublicReadOnly : undefined}
+              onClick={() => setRegistering(true)}
+            >
+              {t.imgRegister}
+            </Button>
+          </>
+        }
+        filters={
+          <div className="toolbar-search row" style={{ flexWrap: "nowrap" }}>
+            <Search size={16} className="muted" aria-hidden />
+            <Input type="search" aria-label={t.imgSearch} placeholder={t.imgSearch} value={search} onChange={(event) => setSearch(event.target.value)} />
+          </div>
+        }
+        tabs={
+          <Tabs
+            label={t.imgTabs}
+            value={scope}
+            onChange={setScope}
+            tabs={[
+              { value: "project", label: `${t.imgProject} ${inScope("project").length}` },
+              { value: "public", label: `${t.imgPublic} ${inScope("public").length}` },
+            ]}
+          />
+        }
+        selected={selection.picked.length > 0 ? fill(t.selectedCount, { n: selection.picked.length }) : undefined}
+      >
+        {isPublic && (
+          <div className="list-card-note">
+            <Alert tone="info">{t.imgPublicReadOnly}</Alert>
           </div>
         )}
         <ImageTable
-          images={projectImages}
+          images={visible}
           loading={images.isLoading}
-          empty={t.imgProjectEmpty}
+          empty={query ? t.noMatch : isPublic ? t.imgPublicEmpty : t.imgProjectEmpty}
           usageLabel={t.imgInUse}
           usage={used}
-          onDelete={(image) => remove.mutate(image)}
-          deleting={remove.isPending ? remove.variables?.id : undefined}
+          selection={{ ...selection, locked: isPublic ? t.imgPublicReadOnly : undefined }}
         />
-      </Card>
-      <Card
-        title={t.imgPublic}
-        description={fill(t.imgPublicDesc, { n: publicImages.length })}
-        actions={<Badge>{t.imgAllProjects}</Badge>}
-        flush
-      >
-        <ImageTable images={publicImages} loading={images.isLoading} empty={t.imgPublicEmpty} usageLabel={t.imgInUse} usage={used} />
-      </Card>
+      </ListCard>
+
       {registering && (
         <ImageRegisterDialog
           title={t.imgRegisterProject}
@@ -87,6 +125,27 @@ export function Images() {
               create.reset();
               setRegistering(false);
             }
+          }}
+        />
+      )}
+
+      {deleting && (
+        <BulkDeleteDialog
+          noun={t.nounImage}
+          message={t.imgDeleteMessage}
+          picks={selection.picked.map((image) => {
+            const n = used(image);
+            return { id: image.id, name: image.name, detail: image.osType, skip: n > 0 ? fill(t.imgSkipVms, { n }) : undefined };
+          })}
+          skipTitle={t.imgSkipTitle}
+          skipBody={t.imgSkipBody}
+          remove={(pick) => api.deleteImage(projectId, pick.id)}
+          onClose={() => setDeleting(false)}
+          onDone={(failures) => {
+            setDeleting(false);
+            setDeleteError(failureText(failures));
+            selection.clear();
+            void invalidate();
           }}
         />
       )}

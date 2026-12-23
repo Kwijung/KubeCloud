@@ -752,3 +752,200 @@ code,
   align-items: flex-start;
   gap: 2px;
 }
+
+/* Resource lists: the card is the page, its header holds the title, count and actions */
+.list-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px 16px;
+}
+
+.list-card-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.list-card-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.list-card-title-row h1 {
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.list-card-count {
+  font-size: 18px;
+  color: var(--c-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.list-card-description {
+  margin: 0;
+  color: var(--c-text-2);
+}
+
+.list-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.list-card-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 24px 16px;
+}
+
+.list-card-filters .input {
+  height: 36px;
+}
+
+.list-card-tabs {
+  padding: 0 24px;
+  margin-bottom: 16px;
+}
+
+.list-card-note {
+  padding: 0 24px 16px;
+}
+
+.list-card-body {
+  border-top: 1px solid var(--c-border);
+}
+
+.list-card .table th:first-child,
+.list-card .table td:first-child {
+  padding-left: 24px;
+}
+
+.list-card .table th:last-child,
+.list-card .table td:last-child {
+  padding-right: 24px;
+}
+
+.table tbody tr.is-selected,
+.table tbody tr.is-selected:hover {
+  background: var(--c-primary-soft);
+}
+
+.table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Action menu */
+.menu {
+  position: relative;
+}
+
+.menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  min-width: 200px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:hover:not(:disabled),
+.menu-item:focus-visible {
+  background: var(--c-surface-2);
+  outline: none;
+}
+
+.menu-item:disabled {
+  color: var(--c-text-3);
+  cursor: not-allowed;
+}
+
+.menu-item-danger:not(:disabled) {
+  color: var(--c-error);
+}
+
+.menu-item-label {
+  flex: 1;
+}
+
+.menu-item-hint {
+  color: var(--c-text-2);
+  font-size: 12.5px;
+}
+
+.menu-separator {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--c-border);
+}
+
+/* Delete dialog: each pick, and whether it is deleted or skipped */
+.pick-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.pick-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+}
+
+.pick-list li + li {
+  border-top: 1px solid var(--c-border);
+}
+
+.pick-list li.is-skipped {
+  background: var(--c-surface-2);
+}
+
+.pick-verdict {
+  font-size: 13px;
+  color: var(--c-error);
+  white-space: nowrap;
+}
+
+.is-skipped .pick-verdict {
+  color: var(--c-text-2);
+  white-space: normal;
+  text-align: right;
+}
