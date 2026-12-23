@@ -20,6 +20,7 @@ import (
 // subnets kept their egress route and that root disks are ReadWriteMany and live-migratable.
 func TestVPCEgressDNSAndLiveMigratableDisks(t *testing.T) {
 	e := newEnv(t)
+	e.requireVPCNetworking(t)
 	const project = "platform"
 	octet := 60 + rand.Intn(30)
 	name := fmt.Sprintf("e2e%d", time.Now().Unix()%100000)

@@ -60,7 +60,7 @@ export function VPCList() {
           </div>
         ) : all.length === 0 ? (
           <Empty icon={Network} title={t.vpcEmpty}>
-            {t.vpcEmptyHint}
+            {networking ? t.vpcEmptyHint : null}
           </Empty>
         ) : (
           <div className="table-wrap">

@@ -297,3 +297,15 @@ func (c *console) run(cmd string, timeout time.Duration) (int, string) {
 	fmt.Sscanf(text[i:], "__RC=%d__", &rc)
 	return rc, text[:i]
 }
+
+// requireVPCNetworking skips a test that needs VPC networking on a cluster installed without it.
+func (e *env) requireVPCNetworking(t *testing.T) {
+	t.Helper()
+	var health struct {
+		VPCNetworking *bool `json:"vpcNetworking"`
+	}
+	e.call(t, http.MethodGet, "/health", nil, &health)
+	if health.VPCNetworking != nil && !*health.VPCNetworking {
+		t.Skip("the cluster has no VPC networking")
+	}
+}

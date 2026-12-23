@@ -59,8 +59,9 @@ export function VMCreate() {
     : machineType && fits(machineType)
       ? machineType
       : undefined;
-  const network = networks.data?.find((item) => item.id === networkId);
-  const vpcSubnets = networkId ? subnets.byNetwork.get(networkId) ?? [] : [];
+  // A VPC picked before the API said the cluster has no VPC networking no longer counts.
+  const network = networking ? networks.data?.find((item) => item.id === networkId) : undefined;
+  const vpcSubnets = network ? subnets.byNetwork.get(network.id) ?? [] : [];
   const subnet = vpcSubnets.find((item) => item.id === subnetId);
 
   // Pick the first ready image, then keep the machine type one whose disk holds the image.
@@ -98,7 +99,7 @@ export function VMCreate() {
         name: name.trim(),
         imageId,
         ...(useCustom ? { custom: customSize } : { machineTypeId }),
-        subnetId: subnetId || undefined,
+        subnetId: subnet?.id,
         cloudInit: {
           username: username.trim() || undefined,
           password: password || undefined,
@@ -111,7 +112,7 @@ export function VMCreate() {
     },
   });
 
-  const subnetMissing = networkId !== "" && !subnet;
+  const subnetMissing = network !== undefined && !subnet;
   const canCreate = name.trim() !== "" && Boolean(image) && Boolean(size) && !subnetMissing;
 
   function submit(event: FormEvent) {
