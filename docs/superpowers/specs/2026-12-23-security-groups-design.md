@@ -136,6 +136,8 @@ virtual_machine_security_groups(vm_id → virtual_machines ON DELETE CASCADE,
 
 **VM 생성.** VM 템플릿에 `<NAD>.<네임스페이스>.ovn.kubernetes.io/security_groups: <ovn_name,...>`를 붙인다. 처음 부팅할 때부터 막혀 있다.
 
+**주소 위조 차단.** 그룹과 함께 `<NAD>.<네임스페이스>.ovn.kubernetes.io/port_security: "true"`를 붙인다. 규칙이 상대를 IP로 판정하므로, 게스트가 다른 VM의 주소로 보내면 그 VM으로 통과할 수 있기 때문이다. 대신 VM이 자기 것이 아닌 IP나 MAC을 쓰는 구성(VIP, 브리지를 쓰는 중첩 가상화)은 통신되지 않는다. 그룹이 없는 VM에는 붙이지 않는다.
+
 **VM의 그룹 변경.** VM 템플릿 → VMI → launcher 파드 순서로 patch한다. 이 순서면 도중에 파드가 새로 생겨도 새 값을 갖는다. 꺼진 VM은 VMI와 파드가 없으므로 템플릿만 바꾼다. 파드는 `kloudia.io/vm-id` 라벨로 찾아 모두 바꾼다(마이그레이션 중에는 둘이다).
 
 **동시성.** 그룹과 규칙 변경, VM의 그룹 변경은 VPC별 잠금(`httpapi/vpc_lock.go`) 안에서 한다. 전체 상태를 적용하므로 두 요청이 겹치면 늦은 쪽이 앞의 규칙을 지울 수 있기 때문이다.
@@ -157,4 +159,5 @@ virtual_machine_security_groups(vm_id → virtual_machines ON DELETE CASCADE,
   4. 상대를 그룹으로 지정한 규칙이 동작한다.
   5. VM을 재시작해도 유지된다.
   6. 사용 중인 그룹 삭제가 거절된다.
+  7. 게스트가 규칙이 허용한 다른 주소를 자기 것처럼 써도 막힌다.
 - 배포 후 기존 `data-qqw` VM의 인터넷 접속이 그대로인지 확인한다.
