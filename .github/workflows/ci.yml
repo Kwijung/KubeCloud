@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 
-# A newer push replaces a branch's running build. On main every commit keeps its own.
+# A newer push replaces a branch's running build. On main every push keeps its own.
 concurrency:
   group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
@@ -94,8 +94,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # A commit pushed to two branches is built once: a rebuild could move its tag to newer base images.
+      - id: existing
+        env:
+          IMAGE: ghcr.io/kwijung/${{ matrix.name }}:${{ github.sha }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE"; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
       # Only the commit hash is a tag: a moving tag such as :dev lets one branch overwrite another's image.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.existing.outputs.found != 'true'
         with:
           context: ${{ matrix.context }}
           platforms: linux/amd64
