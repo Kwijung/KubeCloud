@@ -20,9 +20,11 @@ type Volume struct {
 	// VMID is the attached virtual machine, empty when detached.
 	VMID string `json:"vmId,omitempty"`
 	// Status and StatusMessage come from the cluster; the store leaves them empty.
-	Status        string    `json:"status,omitempty"`
-	StatusMessage string    `json:"statusMessage,omitempty"`
-	CreatedAt     time.Time `json:"createdAt"`
+	Status        string `json:"status,omitempty"`
+	StatusMessage string `json:"statusMessage,omitempty"`
+	// DevicePath is where an attached volume shows up inside the guest.
+	DevicePath string    `json:"devicePath,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
 }
 
 type CreateVolumeInput struct {

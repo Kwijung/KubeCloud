@@ -70,7 +70,7 @@ func TestVolumeStateTable(t *testing.T) {
 
 func TestVolumeStatesDetachingWhileOldVMIHoldsIt(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		{Group: "cdi.kubevirt.io", Version: "v1beta1", Resource: "datavolumes"}:        "DataVolumeList",
+		{Group: "cdi.kubevirt.io", Version: "v1beta1", Resource: "datavolumes"}:    "DataVolumeList",
 		{Group: "kubevirt.io", Version: "v1", Resource: "virtualmachineinstances"}: "VirtualMachineInstanceList",
 	}, dvObject("v1", "Succeeded"), dvObject("v2", "Succeeded"), vmiObject("vm-gone", map[string]string{"v1": "Ready"}))
 	r := NewStatusReader("kloudia-vms", "kvirt", client)

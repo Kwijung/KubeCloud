@@ -73,6 +73,8 @@ func main() {
 			ImageProber:     prober,
 			BootLogReader:   bootLogReader,
 			ImageCache:      imageCache,
+			// The status reader also works out volumes' status.
+			VolumeStateReader: statusReader,
 		}
 		if cfg.NetworkProvisioningEnabled {
 			if err := cfg.CheckEgressMode(); err != nil {

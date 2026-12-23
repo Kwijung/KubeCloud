@@ -1,0 +1,302 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/kloudia/kloudia/backend/internal/kubevirt"
+	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+)
+
+// VolumeStateReader works out volumes' status from the cluster, keyed by volume ID.
+type VolumeStateReader interface {
+	VolumeStates(ctx context.Context, volumes []domain.Volume) (map[string]kubevirt.VolumeState, error)
+}
+
+// withVolumeState fills in status and the guest device path. Without a reader, or when the cluster cannot be
+// read, an attached volume is in use and a detached one available.
+func withVolumeState(ctx context.Context, reader VolumeStateReader, volumes []domain.Volume) []domain.Volume {
+	var states map[string]kubevirt.VolumeState
+	if reader != nil {
+		var err error
+		if states, err = reader.VolumeStates(ctx, volumes); err != nil {
+			log.Printf("read volume states: %v", err)
+		}
+	}
+	for i := range volumes {
+		v := &volumes[i]
+		if st, ok := states[v.ID]; ok {
+			v.Status, v.StatusMessage = st.Status, st.Message
+		} else if v.VMID != "" {
+			v.Status = kubevirt.VolumeInUse
+		} else {
+			v.Status = kubevirt.VolumeAvailable
+		}
+		if v.VMID != "" {
+			v.DevicePath = kubevirt.VolumeDevicePath(v.ID)
+		}
+	}
+	return volumes
+}
+
+// checkNewVolumes vets the volumes a VM create request asks for before anything is made.
+func checkNewVolumes(volumes []domain.CreateVolumeInput) error {
+	if len(volumes) > domain.MaxVolumesPerVM {
+		return fmt.Errorf("at most %d volumes", domain.MaxVolumesPerVM)
+	}
+	seen := map[string]bool{}
+	for _, v := range volumes {
+		if err := storepkg.ValidateVolumeInput(v); err != nil {
+			return fmt.Errorf("volume %q: %w", v.Name, err)
+		}
+		name := strings.TrimSpace(v.Name)
+		if seen[name] {
+			return fmt.Errorf("volume %q is listed twice", name)
+		}
+		seen[name] = true
+	}
+	return nil
+}
+
+// createVolume records a volume and creates it in the cluster, removing the record if the cluster refuses.
+// The int is the HTTP status for the error.
+func createVolume(ctx context.Context, store Store, provisioner Provisioner, projectID string, in domain.CreateVolumeInput) (domain.Volume, int, error) {
+	v, err := store.CreateVolume(ctx, projectID, in)
+	if err != nil {
+		return domain.Volume{}, 0, err
+	}
+	if err := provisioner.CreateVolume(ctx, v); err != nil {
+		log.Printf("provision volume %s: %v", v.ID, err)
+		if derr := store.DeleteVolume(ctx, projectID, v.ID, func(domain.Volume) error { return nil }); derr != nil {
+			log.Printf("roll back volume %s: %v", v.ID, derr)
+		}
+		return domain.Volume{}, http.StatusBadGateway, errVolumeProvision
+	}
+	return v, 0, nil
+}
+
+var errVolumeProvision = errors.New("failed to create the volume in the cluster")
+
+// createVolumes creates several volumes, removing the ones already made if one fails.
+func createVolumes(ctx context.Context, store Store, provisioner Provisioner, projectID string, inputs []domain.CreateVolumeInput) ([]domain.Volume, int, error) {
+	var made []domain.Volume
+	for _, in := range inputs {
+		v, code, err := createVolume(ctx, store, provisioner, projectID, in)
+		if err != nil {
+			removeVolumes(ctx, store, provisioner, made)
+			return nil, code, err
+		}
+		made = append(made, v)
+	}
+	return made, 0, nil
+}
+
+// removeVolumes undoes volumes made for a request that failed: detached, then deleted from the cluster and
+// the store.
+func removeVolumes(ctx context.Context, store Store, provisioner Provisioner, volumes []domain.Volume) {
+	for _, v := range volumes {
+		if err := store.DetachVolume(ctx, v.ProjectID, v.ID); err != nil {
+			log.Printf("roll back volume %s: detach: %v", v.ID, err)
+		}
+		if err := store.DeleteVolume(ctx, v.ProjectID, v.ID, func(v domain.Volume) error { return provisioner.DeleteVolume(ctx, v) }); err != nil {
+			log.Printf("roll back volume %s: %v", v.ID, err)
+		}
+	}
+}
+
+// writeVolumeError answers a volume store error, or err with status code when code is set.
+func writeVolumeError(w http.ResponseWriter, code int, err error) {
+	switch {
+	case code != 0:
+		writeError(w, code, "VOLUME_PROVISION_FAILED", err.Error())
+	case errors.Is(err, storepkg.ErrVolumeNameInvalid):
+		writeError(w, http.StatusBadRequest, "INVALID_VOLUME_NAME", err.Error())
+	case errors.Is(err, storepkg.ErrVolumeSizeOutOfRange):
+		writeError(w, http.StatusBadRequest, "VOLUME_SIZE_OUT_OF_RANGE", err.Error())
+	case errors.Is(err, storepkg.ErrVolumeNameTaken):
+		writeError(w, http.StatusConflict, "VOLUME_NAME_TAKEN", err.Error())
+	case errors.Is(err, storepkg.ErrVolumeNotFound):
+		writeError(w, http.StatusNotFound, "VOLUME_NOT_FOUND", "volume was not found")
+	case errors.Is(err, storepkg.ErrNotFound):
+		writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
+	case errors.Is(err, storepkg.ErrVolumeAttached):
+		writeError(w, http.StatusConflict, "VOLUME_ATTACHED", "detach the volume before deleting it")
+	case errors.Is(err, storepkg.ErrVolumeOtherVM):
+		writeError(w, http.StatusConflict, "VOLUME_ATTACHED_ELSEWHERE", err.Error())
+	case errors.Is(err, storepkg.ErrVolumeLimitReached):
+		writeError(w, http.StatusConflict, "VOLUME_LIMIT_REACHED", err.Error())
+	default:
+		log.Printf("volume request: %v", err)
+		writeError(w, http.StatusInternalServerError, "VOLUME_REQUEST_FAILED", "failed to handle the volume request")
+	}
+}
+
+// attachVolume attaches a volume that is available, in the store and then the cluster; if the cluster
+// refuses, the store goes back to detached.
+func attachVolume(ctx context.Context, w http.ResponseWriter, store Store, provisioner Provisioner, reader VolumeStateReader, v domain.Volume, vmID string) bool {
+	if v.VMID == vmID {
+		return true
+	}
+	if state := withVolumeState(ctx, reader, []domain.Volume{v})[0]; v.VMID == "" && state.Status != kubevirt.VolumeAvailable {
+		writeError(w, http.StatusConflict, "VOLUME_NOT_AVAILABLE", "only an available volume can be attached; it is "+state.Status)
+		return false
+	}
+	if err := store.AttachVolume(ctx, v.ProjectID, v.ID, vmID); err != nil {
+		writeVolumeError(w, 0, err)
+		return false
+	}
+	if err := provisioner.AttachVolume(ctx, vmID, v); err != nil {
+		log.Printf("attach volume %s to %s: %v", v.ID, vmID, err)
+		if derr := store.DetachVolume(ctx, v.ProjectID, v.ID); derr != nil {
+			log.Printf("roll back attach of %s: %v", v.ID, derr)
+		}
+		writeError(w, http.StatusBadGateway, "VOLUME_ATTACH_FAILED", "failed to attach the volume in the cluster")
+		return false
+	}
+	return true
+}
+
+func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisioner, reader VolumeStateReader) {
+	const base = "/api/v1/projects/{projectID}/volumes"
+
+	router.Get(base, func(w http.ResponseWriter, r *http.Request) {
+		volumes, err := store.ListVolumes(r.Context(), chi.URLParam(r, "projectID"))
+		if err != nil {
+			writeVolumeError(w, 0, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": withVolumeState(r.Context(), reader, volumes)})
+	})
+
+	router.Get(base+"/{volumeID}", func(w http.ResponseWriter, r *http.Request) {
+		v, err := store.GetVolume(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "volumeID"))
+		if err != nil {
+			writeVolumeError(w, 0, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": withVolumeState(r.Context(), reader, []domain.Volume{v})[0]})
+	})
+
+	router.Post(base, func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			domain.CreateVolumeInput
+			VMID string `json:"vmId"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must be valid JSON")
+			return
+		}
+		projectID := chi.URLParam(r, "projectID")
+		if request.VMID != "" {
+			if _, err := store.GetVirtualMachine(r.Context(), projectID, request.VMID); err != nil {
+				writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
+				return
+			}
+		}
+		v, code, err := createVolume(r.Context(), store, provisioner, projectID, request.CreateVolumeInput)
+		if err != nil {
+			writeVolumeError(w, code, err)
+			return
+		}
+		// A new volume is still being created, so it is attached without waiting for it to be available.
+		if request.VMID != "" {
+			if err := store.AttachVolume(r.Context(), projectID, v.ID, request.VMID); err != nil {
+				writeVolumeError(w, 0, err)
+				return
+			}
+			if err := provisioner.AttachVolume(r.Context(), request.VMID, v); err != nil {
+				log.Printf("attach new volume %s to %s: %v", v.ID, request.VMID, err)
+				_ = store.DetachVolume(r.Context(), projectID, v.ID)
+				writeError(w, http.StatusBadGateway, "VOLUME_ATTACH_FAILED", "the volume was created but could not be attached")
+				return
+			}
+			v.VMID = request.VMID
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"data": withVolumeState(r.Context(), reader, []domain.Volume{v})[0]})
+	})
+
+	router.Delete(base+"/{volumeID}", func(w http.ResponseWriter, r *http.Request) {
+		err := store.DeleteVolume(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "volumeID"), func(v domain.Volume) error {
+			return provisioner.DeleteVolume(r.Context(), v)
+		})
+		if err != nil {
+			if !isStoreVolumeError(err) {
+				log.Printf("delete volume %s: %v", chi.URLParam(r, "volumeID"), err)
+				writeError(w, http.StatusBadGateway, "VOLUME_DELETE_FAILED", "failed to delete the volume in the cluster")
+				return
+			}
+			writeVolumeError(w, 0, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	router.Post(base+"/{volumeID}/attach", func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			VMID string `json:"vmId"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.VMID == "" {
+			writeError(w, http.StatusBadRequest, "INVALID_ATTACH_REQUEST", "vmId is required")
+			return
+		}
+		projectID := chi.URLParam(r, "projectID")
+		v, err := store.GetVolume(r.Context(), projectID, chi.URLParam(r, "volumeID"))
+		if err != nil {
+			writeVolumeError(w, 0, err)
+			return
+		}
+		if _, err := store.GetVirtualMachine(r.Context(), projectID, request.VMID); err != nil {
+			writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
+			return
+		}
+		if v.VMID != "" && v.VMID != request.VMID {
+			writeVolumeError(w, 0, storepkg.ErrVolumeOtherVM)
+			return
+		}
+		if attachVolume(r.Context(), w, store, provisioner, reader, v, request.VMID) {
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
+
+	router.Post(base+"/{volumeID}/detach", func(w http.ResponseWriter, r *http.Request) {
+		projectID := chi.URLParam(r, "projectID")
+		v, err := store.GetVolume(r.Context(), projectID, chi.URLParam(r, "volumeID"))
+		if err != nil {
+			writeVolumeError(w, 0, err)
+			return
+		}
+		if v.VMID == "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if err := provisioner.DetachVolume(r.Context(), v.VMID, v.ID); err != nil {
+			log.Printf("detach volume %s from %s: %v", v.ID, v.VMID, err)
+			writeError(w, http.StatusBadGateway, "VOLUME_DETACH_FAILED", "failed to detach the volume in the cluster")
+			return
+		}
+		if err := store.DetachVolume(r.Context(), projectID, v.ID); err != nil {
+			writeVolumeError(w, 0, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+// isStoreVolumeError says whether err is one of the store's own refusals rather than a cluster failure
+// passed back from the delete callback.
+func isStoreVolumeError(err error) bool {
+	for _, known := range []error{storepkg.ErrVolumeNotFound, storepkg.ErrVolumeAttached} {
+		if errors.Is(err, known) {
+			return true
+		}
+	}
+	return false
+}

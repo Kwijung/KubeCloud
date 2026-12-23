@@ -44,14 +44,22 @@ func scanVolume(row pgx.Row) (domain.Volume, error) {
 	return v, err
 }
 
-func (p *Postgres) CreateVolume(ctx context.Context, projectID string, in domain.CreateVolumeInput) (domain.Volume, error) {
-	name := strings.TrimSpace(in.Name)
-	if !volumeName.MatchString(name) {
-		return domain.Volume{}, ErrVolumeNameInvalid
+// ValidateVolumeInput checks a volume's name and size before anything is created.
+func ValidateVolumeInput(in domain.CreateVolumeInput) error {
+	if !volumeName.MatchString(strings.TrimSpace(in.Name)) {
+		return ErrVolumeNameInvalid
 	}
 	if in.SizeGiB < domain.VolumeMinGiB || in.SizeGiB > domain.VolumeMaxGiB {
-		return domain.Volume{}, ErrVolumeSizeOutOfRange
+		return ErrVolumeSizeOutOfRange
 	}
+	return nil
+}
+
+func (p *Postgres) CreateVolume(ctx context.Context, projectID string, in domain.CreateVolumeInput) (domain.Volume, error) {
+	if err := ValidateVolumeInput(in); err != nil {
+		return domain.Volume{}, err
+	}
+	name := strings.TrimSpace(in.Name)
 	v, err := scanVolume(p.pool.QueryRow(ctx, `
 INSERT INTO volumes (id, project_id, name, size_bytes)
 VALUES ($1, $2, $3, $4)
