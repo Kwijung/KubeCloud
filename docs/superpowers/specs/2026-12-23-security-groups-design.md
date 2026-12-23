@@ -74,7 +74,7 @@ VPC 서브넷에 붙은 VM으로 들어오고 나가는 트래픽을 보안 그�
 
 ```jsonc
 // 목록 항목
-{"id": "data-web-app", "projectId": "data", "networkId": "data-web", "networkName": "web",
+{"id": "sg-3f9a1c0b7d2e", "projectId": "data", "networkId": "data-web", "networkName": "web",
  "name": "app", "description": "", "isDefault": false,
  "inboundRuleCount": 2, "outboundRuleCount": 1, "vmCount": 3, "createdAt": "..."}
 
@@ -97,7 +97,7 @@ VPC 서브넷에 붙은 VM으로 들어오고 나가는 트래픽을 보안 그�
 
 | 코드 | 상태 | 경우 |
 |---|---|---|
-| `INVALID_SECURITY_GROUP_REQUEST` | 400 | 이름이나 VPC가 없음, 이름에 영문자·숫자가 없음 |
+| `INVALID_SECURITY_GROUP_REQUEST` | 400 | 이름이나 VPC가 없음, 이름이나 설명이 너무 긺 |
 | `INVALID_SECURITY_GROUP_RULE` | 400 | 규칙 검증 실패 |
 | `INVALID_SECURITY_GROUP` | 400 | VM에 줄 그룹이 없거나 서브넷과 다른 VPC에 있음, 서브넷 없는 VM |
 | `SECURITY_GROUP_REQUIRED` | 400 | `PUT`의 목록이 비어 있음 |
@@ -114,7 +114,7 @@ VPC 서브넷에 붙은 VM으로 들어오고 나가는 트래픽을 보안 그�
 
 ```sql
 security_groups(id PK, network_id → networks ON DELETE CASCADE, project_id, name, description,
-                is_default, ovn_name, created_at, UNIQUE(network_id, name))
+                is_default, ovn_name, created_at, UNIQUE(network_id, lower(name)))
 security_group_rules(id PK, security_group_id → security_groups ON DELETE CASCADE,
                      direction, protocol, port_min, port_max,
                      remote_cidr, remote_group_id → security_groups, description, created_at)
@@ -122,7 +122,8 @@ virtual_machine_security_groups(vm_id → virtual_machines ON DELETE CASCADE,
                                 security_group_id → security_groups, PRIMARY KEY(vm_id, security_group_id))
 ```
 
-- 그룹 ID는 서브넷처럼 `makeResourceID(networkID, name)`, `ovn_name`은 `kloudia-sg-<ID>`. 규칙 ID는 UUID.
+- 그룹 ID는 `sg-<무작위 16진수 12자>`, `ovn_name`은 `kloudia-<ID>`. 규칙 ID는 UUID. 서브넷처럼 이름을 이어 붙이면 VPC `a`의 `b-default`와 VPC `a-b`의 `default`가 같은 ID가 된다. 이름이 ID에 들어가지 않으므로 한글 이름도 된다.
+- 이름은 1~63자, 설명은 255자까지. 같은 VPC에서 이름은 대소문자를 구분하지 않고 겹칠 수 없다.
 - 붙어 있거나 참조되는 그룹의 삭제는 외래 키가 막는다. VM 생성과 그룹 삭제가 겹쳐도 한쪽이 실패한다.
 - VPC를 만드는 트랜잭션에서 `default`도 만든다. 기존 VPC에는 스키마 적용 때 한 번 채운다(이미 있으면 건너뜀).
 
