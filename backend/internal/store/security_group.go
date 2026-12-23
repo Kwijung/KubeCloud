@@ -153,6 +153,12 @@ func violatesForeignKey(err error, constraint string) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == constraint
 }
 
+// violatesUnique reports whether err is a violation of the named unique constraint or index.
+func violatesUnique(err error, constraint string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint
+}
+
 // ListSecurityGroups lists a project's groups, of one VPC when networkID is set; the default group comes
 // first in each VPC.
 func (p *Postgres) ListSecurityGroups(ctx context.Context, projectID, networkID string) ([]domain.SecurityGroup, error) {

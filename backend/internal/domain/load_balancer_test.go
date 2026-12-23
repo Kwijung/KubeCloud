@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ func TestNormalizeListeners(t *testing.T) {
 		return LoadBalancerListenerInput{Port: 80, TargetPort: 8080}
 	}
 	got, err := NormalizeListeners([]LoadBalancerListenerInput{
-		{Port: 80, TargetPort: 8080, AllowedCIDRs: []string{"10.0.0.7/24", "10.0.0.0/24"}, VMIDs: []string{"a", "b", "a"}},
+		{Port: 80, TargetPort: 8080, AllowedCIDRs: []string{"10.0.0.7/24", "10.0.0.0/24", " 192.168.1.5 "}, VMIDs: []string{"a", "b", "a"}},
 		{Port: 443, TargetPort: 8443, Algorithm: AlgorithmSourceIP},
 	})
 	if err != nil {
@@ -22,7 +23,7 @@ func TestNormalizeListeners(t *testing.T) {
 	if got[0].Algorithm != AlgorithmRoundRobin || got[1].Algorithm != AlgorithmSourceIP {
 		t.Errorf("algorithms: %q %q", got[0].Algorithm, got[1].Algorithm)
 	}
-	if strings.Join(got[0].AllowedCIDRs, ",") != "10.0.0.0/24" || strings.Join(got[1].AllowedCIDRs, ",") != "0.0.0.0/0" {
+	if strings.Join(got[0].AllowedCIDRs, ",") != "10.0.0.0/24,192.168.1.5/32" || strings.Join(got[1].AllowedCIDRs, ",") != "0.0.0.0/0" {
 		t.Errorf("cidrs: %v %v", got[0].AllowedCIDRs, got[1].AllowedCIDRs)
 	}
 	if strings.Join(got[0].VMIDs, ",") != "a,b" || got[1].VMIDs == nil || len(got[1].VMIDs) != 0 {
@@ -48,6 +49,16 @@ func TestNormalizeListeners(t *testing.T) {
 	if _, err := NormalizeListeners(many(10)); err != nil {
 		t.Errorf("ten listeners: %v", err)
 	}
+	cidrs := func(n int) []string {
+		var l []string
+		for i := 0; i < n; i++ {
+			l = append(l, fmt.Sprintf("10.%d.0.0/16", i))
+		}
+		return l
+	}
+	if _, err := NormalizeListeners(with(func(in *LoadBalancerListenerInput) { in.AllowedCIDRs = append(cidrs(20), cidrs(20)...) })); err != nil {
+		t.Errorf("twenty cidrs, repeated: %v", err)
+	}
 	if _, err := NormalizeListeners(with(func(in *LoadBalancerListenerInput) { in.VMIDs = vms[:50] })); err != nil {
 		t.Errorf("fifty targets: %v", err)
 	}
@@ -62,6 +73,7 @@ func TestNormalizeListeners(t *testing.T) {
 		"unknown algorithm": with(func(in *LoadBalancerListenerInput) { in.Algorithm = "random" }),
 		"ipv6 cidr":         with(func(in *LoadBalancerListenerInput) { in.AllowedCIDRs = []string{"::/0"} }),
 		"bad cidr":          with(func(in *LoadBalancerListenerInput) { in.AllowedCIDRs = []string{"10.0.0.0/33"} }),
+		"21 cidrs":          with(func(in *LoadBalancerListenerInput) { in.AllowedCIDRs = cidrs(21) }),
 		"51 targets":        with(func(in *LoadBalancerListenerInput) { in.VMIDs = vms }),
 		"empty vm id":       with(func(in *LoadBalancerListenerInput) { in.VMIDs = []string{""} }),
 	}

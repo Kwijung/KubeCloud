@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
@@ -243,5 +245,61 @@ func TestAttachFloatingIPToLoadBalancer(t *testing.T) {
 	got, err := db.GetLoadBalancer(ctx, "platform", lb.ID)
 	if err != nil || got.FloatingIP == nil || got.FloatingIP.ID != fip.ID || got.FloatingIP.Address != "203.0.113.40" {
 		t.Errorf("load balancer %+v %v", got.FloatingIP, err)
+	}
+}
+
+func TestLoadBalancerNameIsValidated(t *testing.T) {
+	db := sgTestDB(t)
+	ctx := context.Background()
+	_, subnet := sgTestVPC(t, db, "lbname", 57)
+	for name, bad := range map[string]string{"blank": "  ", "empty": "", "64 characters": strings.Repeat("a", 64)} {
+		if _, err := db.CreateLoadBalancer(ctx, "platform", subnet.ID, bad, "10.57.1.10", []domain.LoadBalancerListenerInput{listener(80, 80)}); !errors.Is(err, ErrInvalidLoadBalancerName) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	lb, err := db.CreateLoadBalancer(ctx, "platform", subnet.ID, "  "+strings.Repeat("a", 63)+" ", "10.57.1.10", []domain.LoadBalancerListenerInput{listener(80, 80)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.pool.Exec(ctx, `DELETE FROM load_balancers WHERE id = $1`, lb.ID) })
+	if lb.Name != strings.Repeat("a", 63) {
+		t.Errorf("name %q was not trimmed", lb.Name)
+	}
+}
+
+// Replacing listeners and deleting a target VM take the same rows; they must not wait on each other in a
+// circle. The interleaving is up to the scheduler, so this is a stress test.
+func TestReplacingListenersWhileDeletingVMDoesNotDeadlock(t *testing.T) {
+	db := sgTestDB(t)
+	ctx := context.Background()
+	network, subnet := sgTestVPC(t, db, "lbrace", 58)
+	keep := network.ID + "-keep"
+	lbTestVM(t, db, keep, "keep", subnet.ID)
+	lb, err := db.CreateLoadBalancer(ctx, "platform", subnet.ID, "web", "10.58.1.10", []domain.LoadBalancerListenerInput{listener(80, 80, keep)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.pool.Exec(ctx, `DELETE FROM load_balancers WHERE id = $1`, lb.ID) })
+	for i := 0; i < 40; i++ {
+		doomed := fmt.Sprintf("%s-doomed%d", network.ID, i)
+		lbTestVM(t, db, doomed, "doomed", subnet.ID)
+		if _, err := db.ReplaceLoadBalancerListeners(ctx, "platform", lb.ID, []domain.LoadBalancerListenerInput{listener(80, 80, keep, doomed)}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, errs[0] = db.ReplaceLoadBalancerListeners(ctx, "platform", lb.ID, []domain.LoadBalancerListenerInput{listener(80, 80, keep, doomed), listener(81, 81, doomed)})
+		}()
+		go func() {
+			defer wg.Done()
+			errs[1] = db.DeleteVirtualMachine(ctx, "platform", doomed)
+		}()
+		wg.Wait()
+		if errs[0] != nil && !errors.Is(errs[0], ErrLoadBalancerTarget) || errs[1] != nil {
+			t.Fatalf("round %d: replace %v, delete %v", i, errs[0], errs[1])
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
 )
 
@@ -19,6 +20,7 @@ const (
 const (
 	MaxLoadBalancerListeners = 10
 	MaxListenerTargets       = 50
+	MaxListenerCIDRs         = 20
 )
 
 // ErrInvalidListeners is returned for a malformed listener list; the wrapping error says what is wrong.
@@ -100,6 +102,11 @@ func NormalizeListeners(in []LoadBalancerListenerInput) ([]LoadBalancerListenerI
 		cidrs := []string{}
 		seen := map[string]bool{}
 		for _, c := range l.AllowedCIDRs {
+			// A bare address means that one host, as in security group rules.
+			c = strings.TrimSpace(c)
+			if addr, err := netip.ParseAddr(c); err == nil && addr.Is4() {
+				c += "/32"
+			}
 			prefix, err := netip.ParsePrefix(c)
 			if err != nil || !prefix.Addr().Is4() {
 				return invalid("allowedCidrs must be ipv4 cidrs")
@@ -108,6 +115,9 @@ func NormalizeListeners(in []LoadBalancerListenerInput) ([]LoadBalancerListenerI
 				seen[masked] = true
 				cidrs = append(cidrs, masked)
 			}
+		}
+		if len(cidrs) > MaxListenerCIDRs {
+			return invalid("a listener takes at most %d allowedCidrs", MaxListenerCIDRs)
 		}
 		if len(cidrs) == 0 {
 			cidrs = []string{"0.0.0.0/0"}
