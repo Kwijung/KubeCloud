@@ -78,7 +78,16 @@
 
 - 볼륨 하나는 빈 DataVolume 하나(`source: blank`)다. 루트 디스크처럼 가상 머신과 따로 만든다(`backend/internal/kubevirt/provisioner.go` `CreateVirtualMachine`, main `1d31be0`). 가상 머신 삭제는 가상 머신과 루트 디스크 DataVolume만 지우므로(`DeleteVirtualMachine`) 볼륨은 남는다. 볼륨 DataVolume에 가상 머신을 owner로 걸지 않는다.
 - 붙이기는 가상 머신 정의에 디스크와 볼륨 한 쌍을 더하는 것이다. 볼륨에는 `hotpluggable: true`, 디스크에는 `serial`(볼륨 id에서 만든 짧은 값)을 넣는다. 떼기는 그 쌍을 뺀다. 실행 중이면 KubeVirt가 핫플러그·언플러그하고, 중지 중이면 다음 부팅 때 반영된다.
-- bus와 serial로 게스트 안에서 어떤 장치 경로(`/dev/disk/by-id/...`)가 생기는지는 구현 첫 단계에서 실제 클러스터로 확인한 뒤 정한다. 화면 안내는 그 경로를 쓴다.
+- **bus는 `scsi`, serial은 `kv-` + 볼륨 id SHA-256 앞 12자(15자)**로 한다. 게스트 경로는 `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<serial>`이고, 화면 안내는 이 경로를 쓴다. `sda`·`sdb` 같은 이름은 붙인 순서에 따라 바뀌므로 안내에 쓰지 않는다.
+- **DataVolume 크기는 `spec.storage`로 요청한다.** `spec.pvc`로 1Gi를 요청하면 게스트에 966M로 보였다. `spec.storage`로 요청하면 CDI가 PVC를 늘려(1138166334바이트) 게스트에 정확히 1 GiB(1073741824바이트)가 보였다. 루트 디스크는 지금처럼 `spec.pvc`를 쓴다.
+- **실측** (2026-12-23, kvirt 클러스터 CP 192.168.140.85, KubeVirt v1.9.1, CDI v1.66.1, SC `kvirt`, 네임스페이스 `kloudia-vms`, Ubuntu 22.04 가상 머신 `data-zz-volspike`, 매니페스트는 `scratchpad/volspike/`):
+  - 실행 중 붙이기: `kubectl patch vm --type json`으로 쌍을 더하자 VMI `status.volumeStatus`가 `Ready`가 됐다. scsi는 `sda`, virtio는 `vdc`로 붙었다.
+  - 게스트 by-id: scsi는 `scsi-0QEMU_QEMU_HARDDISK_<serial>`과 `scsi-SQEMU_QEMU_HARDDISK_<serial>`, virtio는 `virtio-<serial>`. scsi에서 32자 serial이 잘리지 않았다.
+  - 포맷 전에는 `df`에 나오지 않고 `lsblk`에만 나왔다.
+  - 실행 중 떼기: `kubectl replace`로 쌍을 빼자 VMI에서 사라졌다.
+  - 중지 중 붙이기: 쌍을 넣고 시작하자 핫플러그 볼륨으로 붙었다.
+  - 가상 머신 삭제(kloudia API `DELETE`): VM과 VMI는 지워지고 볼륨 DataVolume·PVC 3개는 남았다.
+  - scsi를 고른 이유: 두 bus 모두 serial로 경로가 정해진다. scsi는 32자 serial이 그대로 들어갔다. virtio의 serial 길이 제한은 확인하지 않았다(작성자 판단).
 - 가상 머신 정의는 배열(disks, volumes)을 바꿔야 하므로 merge patch가 아니라 읽고-고치고-쓰기로 바꾸고, 충돌이 나면 다시 시도한다. 같은 가상 머신에 대한 붙이기·떼기·삭제는 서버 안에서 순서대로 처리한다.
 
 ### 5.3 상태
@@ -142,6 +151,5 @@
 
 - 표의 정확한 열 타입과 인덱스, 클러스터 리소스 이름 규칙
 - 상태 계산에 쓸 KubeVirt·CDI 필드(DataVolume phase, VMI `volumeStatus`의 hotplug phase 등)
-- 볼륨 serial 값 형식(가상 머신 안에서 길이 제한에 걸리지 않게)
 - 같은 가상 머신 작업을 순서대로 처리하는 방법(기존 `vpc_lock.go` 같은 방식 참고)
 - 화면 문구 세부와 i18n 키 이름
