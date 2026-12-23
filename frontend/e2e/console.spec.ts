@@ -245,13 +245,14 @@ test("VPC and subnet lifecycle", async ({ page, request }) => {
     await dialog.getByLabel("이름").fill("priv");
     await dialog.getByRole("button", { name: "서브넷 추가" }).click();
     await expect(dialog).toBeHidden({ timeout: 60000 });
-    await expect(page.getByRole("row", { name: new RegExp(`priv.*${name}`) })).toContainText("프라이빗");
+    // The list deletes subnets too, without going to the VPC.
+    const privListed = page.getByRole("row", { name: new RegExp(`priv.*${name}`) });
+    await expect(privListed).toContainText("프라이빗");
+    await privListed.getByRole("button", { name: "priv 삭제" }).click();
+    await confirmDialog(page, "삭제");
+    await expect(privListed).toHaveCount(0, { timeout: 60000 });
     await listed.getByRole("link", { name, exact: true }).click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
-    const privRow = page.getByRole("row", { name: /priv/ });
-    await privRow.getByRole("button", { name: "priv 삭제" }).click();
-    await confirmDialog(page, "삭제");
-    await expect(privRow).toHaveCount(0, { timeout: 60000 });
 
     // A VPC with subnets cannot be deleted.
     await page.getByRole("button", { name: "VPC 삭제" }).click();

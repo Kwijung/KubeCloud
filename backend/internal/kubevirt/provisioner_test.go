@@ -11,6 +11,7 @@ type recordingApplier struct {
 	resources        []map[string]any
 	deletedResources []map[string]any
 	patchedResources []map[string]any
+	patchErr         error
 	runStrategies    []string
 	restarted        []string
 }
@@ -27,7 +28,7 @@ func (a *recordingApplier) Delete(_ context.Context, resource map[string]any) er
 
 func (a *recordingApplier) Patch(_ context.Context, resource map[string]any) error {
 	a.patchedResources = append(a.patchedResources, resource)
-	return nil
+	return a.patchErr
 }
 
 func (a *recordingApplier) SetVirtualMachineRunStrategy(_ context.Context, _ string, _ string, runStrategy string) error {

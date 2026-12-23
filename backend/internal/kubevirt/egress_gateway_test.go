@@ -2,7 +2,11 @@ package kubevirt
 
 import (
 	"context"
+	"errors"
 	"testing"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
@@ -150,4 +154,45 @@ func TestPublicSubnetExcludesGatewayAddress(t *testing.T) {
 	if _, ok := BuildSubnetResource("kloudia-vms", "kloudia-vpc-x", private)["spec"].(map[string]any)["excludeIps"]; ok {
 		t.Fatal("private subnets need no excluded address")
 	}
+}
+
+// A VPC whose kube-ovn Vpc is already gone (created while networking was off, or removed by hand) must still
+// let its public subnets be deleted: there are no routes left to clear.
+func TestDeletePublicSubnetToleratesMissingVpc(t *testing.T) {
+	gone := apierrors.NewNotFound(schema.GroupResource{Group: "kubeovn.io", Resource: "vpcs"}, "kloudia-vpc-x")
+	for name, p := range map[string]func(Applier) *NetworkProvisioner{
+		"node": nodeEgressProvisioner,
+		"eip": func(a Applier) *NetworkProvisioner {
+			return NewNetworkProvisioner("kloudia-vms", "ovn-vpc-external-network", a)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			applier := &recordingApplier{patchErr: gone}
+			if err := p(applier).DeleteSubnet(context.Background(), "kloudia-vpc-x", publicSubnet("a", "10.0.0.0/24", 0), nil); err != nil {
+				t.Fatalf("DeleteSubnet: %v", err)
+			}
+			kinds := applier.deletedResources[len(applier.deletedResources)-2:]
+			assertKinds(t, "deleted", kinds, []string{"NetworkAttachmentDefinition", "Subnet"})
+		})
+	}
+}
+
+func TestDeletePublicSubnetReportsOtherPatchErrors(t *testing.T) {
+	applier := &recordingApplier{patchErr: errors.New("boom")}
+	if err := nodeEgressProvisioner(applier).DeleteSubnet(context.Background(), "kloudia-vpc-x", publicSubnet("a", "10.0.0.0/24", 0), nil); err == nil {
+		t.Fatal("expected the patch error")
+	}
+}
+
+func TestDeletePublicSubnetOfMissingVpcAppliesNoGateway(t *testing.T) {
+	gone := apierrors.NewNotFound(schema.GroupResource{Group: "kubeovn.io", Resource: "vpcs"}, "kloudia-vpc-x")
+	applier := &recordingApplier{patchErr: gone}
+	remaining := []domain.Subnet{publicSubnet("a", "10.0.0.0/24", 0)}
+	if err := nodeEgressProvisioner(applier).DeleteSubnet(context.Background(), "kloudia-vpc-x", publicSubnet("b", "10.0.1.0/24", 1), remaining); err != nil {
+		t.Fatalf("DeleteSubnet: %v", err)
+	}
+	if len(applier.resources) != 0 {
+		t.Fatalf("applied %d resources for a missing vpc", len(applier.resources))
+	}
+	assertKinds(t, "deleted", applier.deletedResources, []string{"NetworkAttachmentDefinition", "Subnet"})
 }

@@ -15,6 +15,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/util/retry"
 )
 
 type DynamicApplier struct {
@@ -72,13 +73,17 @@ func (a *DynamicApplier) Apply(ctx context.Context, resource map[string]any) err
 	if !apierrors.IsAlreadyExists(err) {
 		return err
 	}
-	current, err := resourceClient.Get(ctx, name, v1.GetOptions{})
-	if err != nil {
+	// A controller can change the object between the read and the update (a new Deployment's status, say), so
+	// retry on a conflict with the latest version.
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, err := resourceClient.Get(ctx, name, v1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		obj.SetResourceVersion(current.GetResourceVersion())
+		_, err = resourceClient.Update(ctx, obj, v1.UpdateOptions{})
 		return err
-	}
-	obj.SetResourceVersion(current.GetResourceVersion())
-	_, err = resourceClient.Update(ctx, obj, v1.UpdateOptions{})
-	return err
+	})
 }
 
 func (a *DynamicApplier) Delete(ctx context.Context, resource map[string]any) error {
