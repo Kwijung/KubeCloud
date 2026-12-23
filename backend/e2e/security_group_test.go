@@ -82,7 +82,7 @@ func TestSecurityGroups(t *testing.T) {
 			return "blocked"
 		}
 		ping, _ := guest.run("ping -c 1 -W 1 "+serverIP+" >/dev/null 2>&1", 15*time.Second)
-		ssh, _ := guest.run("timeout 3 nc "+serverIP+" 22 </dev/null 2>/dev/null | grep -q SSH", 15*time.Second)
+		ssh, _ := guest.run("nc -w 3 "+serverIP+" 22 </dev/null 2>/dev/null | grep -q SSH", 15*time.Second)
 		return "ping " + state(ping) + ", ssh " + state(ssh)
 	}
 	expect := func(timeout time.Duration, when, want string) {
