@@ -53,7 +53,7 @@ export function Subnets() {
             {/* Whether a subnet has VMs is only known once the VM list is in. */}
             <Button
               icon={Trash2}
-              disabled={selection.picked.length === 0 || !vms.isSuccess}
+              disabled={selection.picked.length === 0 || !vms.isSuccess || !loaded}
               onClick={() => {
                 setDeleteError("");
                 setDeleting(true);
@@ -193,8 +193,9 @@ export function Subnets() {
           skipTitle={t.subnetSkipTitle}
           skipBody={t.subnetSkipBody}
           remove={(pick) => {
-            const subnet = all.find((row) => row.subnet.id === pick.id)!.subnet;
-            return api.deleteSubnet(projectId, subnet.networkId, subnet.id);
+            // A subnet gone since the dialog opened has nothing left to delete.
+            const row = all.find((item) => item.subnet.id === pick.id);
+            return row ? api.deleteSubnet(projectId, row.subnet.networkId, row.subnet.id) : Promise.resolve();
           }}
           onClose={() => setDeleting(false)}
           onDone={(failures) => {

@@ -47,7 +47,7 @@ export function VPCList() {
             {/* Whether a VPC still has subnets is only known once every subnet list is in. */}
             <Button
               icon={Trash2}
-              disabled={selection.picked.length === 0 || subnets.loading}
+              disabled={selection.picked.length === 0 || subnets.loading || subnets.error !== undefined}
               onClick={() => {
                 setDeleteError("");
                 setDeleting(true);

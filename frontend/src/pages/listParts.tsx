@@ -12,12 +12,13 @@ export type DeletePick = {
 
 export type DeleteFailure = { pick: DeletePick; error: unknown };
 
-// BulkDeleteDialog lists the checked rows, says which are skipped and why, and deletes the rest one by one.
+// BulkDeleteDialog lists the checked rows, says which are skipped and why, and deletes the rest together.
+// The list is fixed when the dialog opens, so a refresh behind it does not change what the user confirms.
 // onDone gets the deletes that failed; the dialog stays open while they run.
 export function BulkDeleteDialog({
   noun,
   message,
-  picks,
+  picks: initialPicks,
   skipTitle,
   skipBody,
   remove,
@@ -35,6 +36,7 @@ export function BulkDeleteDialog({
 }) {
   const { t } = useI18n();
   const [running, setRunning] = useState(false);
+  const [picks] = useState(initialPicks);
   const deletable = picks.filter((pick) => !pick.skip);
 
   async function run() {

@@ -308,7 +308,7 @@ test("VM lifecycle with console and boot log", async ({ page, browser, request }
     // The actions menu offers only what applies to the picked VMs.
     await page.getByRole("checkbox", { name: `${name} 선택` }).check();
     await page.getByRole("button", { name: "작업" }).click();
-    await expect(page.getByRole("menuitem", { name: /시작/ }).first()).toBeDisabled();
+    await expect(page.getByRole("menuitem", { name: "시작", exact: true })).toBeDisabled();
     await expect(page.getByRole("menuitem", { name: /중지/ })).toBeEnabled();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);

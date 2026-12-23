@@ -72,6 +72,15 @@ export function ListCard({
 // filtered out is never acted on.
 export function useSelection<T>(visible: T[], idOf: (item: T) => string) {
   const [ids, setIds] = useState<Set<string>>(new Set());
+  // A pick hidden by a filter, search or tab is dropped, so it never comes back unnoticed when the filter is cleared.
+  const visibleKey = visible.map(idOf).join("\n");
+  useEffect(() => {
+    const shown = new Set(visibleKey ? visibleKey.split("\n") : []);
+    setIds((current) => {
+      const kept = [...current].filter((id) => shown.has(id));
+      return kept.length === current.size ? current : new Set(kept);
+    });
+  }, [visibleKey]);
   const picked = visible.filter((item) => ids.has(idOf(item)));
   const allPicked = visible.length > 0 && picked.length === visible.length;
   return {
@@ -124,7 +133,8 @@ export function ActionMenu({ label, items, disabled, loading }: { label: string;
     if (!open) {
       return;
     }
-    ref.current?.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus();
+    const enabledItems = () => [...(ref.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)") ?? [])];
+    enabledItems()[0]?.focus();
     const onDown = (event: MouseEvent) => {
       if (!ref.current?.contains(event.target as Node)) {
         setOpen(false);
@@ -134,6 +144,14 @@ export function ActionMenu({ label, items, disabled, loading }: { label: string;
       if (event.key === "Escape") {
         setOpen(false);
         ref.current?.querySelector<HTMLButtonElement>("[aria-haspopup]")?.focus();
+        return;
+      }
+      const items = enabledItems();
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[event.key];
+      if (to !== undefined && items.length > 0) {
+        event.preventDefault();
+        items[(to + items.length) % items.length].focus();
       }
     };
     document.addEventListener("mousedown", onDown);
@@ -149,7 +167,16 @@ export function ActionMenu({ label, items, disabled, loading }: { label: string;
     }
   }, [disabled]);
   return (
-    <div className="menu" ref={ref}>
+    <div
+      className="menu"
+      ref={ref}
+      onBlur={(event) => {
+        // Tabbing out of the menu closes it.
+        if (open && !ref.current?.contains(event.relatedTarget as Node | null)) {
+          setOpen(false);
+        }
+      }}
+    >
       <button
         type="button"
         className="btn btn-secondary btn-md"
@@ -174,6 +201,7 @@ export function ActionMenu({ label, items, disabled, loading }: { label: string;
                 disabled={item.disabled}
                 onClick={() => {
                   setOpen(false);
+                  ref.current?.querySelector<HTMLButtonElement>("[aria-haspopup]")?.focus();
                   item.onSelect();
                 }}
               >
