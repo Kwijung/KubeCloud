@@ -1,7 +1,7 @@
 # 로드 밸런서 설계
 
 작성일: 2026-12-23
-상태: 초안. 실험(9절)을 마쳤고 사용자 승인을 기다린다.
+상태: 2026-12-23 사용자 승인. 실험(9절)을 마쳤다.
 
 ## 1. 목표
 
@@ -20,7 +20,7 @@ VPC 서브넷에 있는 여러 VM으로 TCP 연결을 나눠 보내고, 응답�
 
 OpenStack Octavia도 전용 프록시 방식이고 HAProxy를 쓴다(`octavia@3a4942c:octavia/common/jinja/haproxy/combined_listeners/templates/`).
 
-## 3. 정한 것 (모두 제안)
+## 3. 정한 것
 
 | 항목 | 결정 | 이유 |
 |---|---|---|
@@ -28,7 +28,7 @@ OpenStack Octavia도 전용 프록시 방식이고 HAProxy를 쓴다(`octavia@3a
 | 주소 | 만들 때 사설 IP를 하나 정해 DB에 저장하고 지울 때까지 유지한다 | 사용자와 플로팅 IP가 이 주소를 가리킨다. 이미 쓰는 주소와 서브넷의 마지막 사용 가능 주소 2개(NAT·플로팅 IP 게이트웨이용)는 피한다 |
 | 네트워크 | 파드는 VPC 서브넷만 갖는다. 클러스터 파드 네트워크에는 붙이지 않는다 | 프록시가 뚫려도 클러스터 쪽으로 나갈 길이 없다 |
 | 개수 | 파드 1개. 죽으면 같은 IP로 다시 띄운다 | Octavia도 기본값은 1대(`SINGLE`)다(`octavia@3a4942c:octavia/common/config.py:518-524`). 2대 구성은 IP를 넘겨주는 장치가 필요해 나중에 한다 |
-| 분산 | 라운드 로빈 | 첫 버전에서는 고르게 하지 않는다 |
+| 분산 | 리스너마다 라운드 로빈(기본)·최소 연결·소스 IP 중에서 고르고, 나중에 바꿀 수 있다. HAProxy의 `roundrobin`·`leastconn`·`source`로 옮긴다. 가중치는 나중에 한다 | Octavia도 이 셋을 이렇게 옮긴다(`octavia@3a4942c:octavia/common/jinja/haproxy/combined_listeners/jinja_cfg.py:42-46`) |
 | 상태 확인 | 대상 포트에 TCP 접속. 5초 간격, 3번 실패하면 제외, 2번 성공하면 복귀 | 값은 고정한다 |
 | 대상이 보는 클라이언트 주소 | 로드 밸런서의 사설 IP | 원본 주소 전달(PROXY protocol)은 대상 앱도 지원해야 해서 나중에 한다 |
 
@@ -54,9 +54,10 @@ OpenStack Octavia도 전용 프록시 방식이고 HAProxy를 쓴다(`octavia@3a
 ```jsonc
 // POST
 {"name": "web", "subnetId": "...",
- "listeners": [{"port": 80, "targetPort": 8080, "allowedCidrs": ["0.0.0.0/0"], "vmIds": ["...", "..."]}]}
+ "listeners": [{"port": 80, "targetPort": 8080, "algorithm": "round_robin", "allowedCidrs": ["0.0.0.0/0"], "vmIds": ["...", "..."]}]}
 ```
 
+- `algorithm`: `round_robin`(생략하면 이 값) / `least_connections` / `source_ip`.
 - 리스너는 1~10개이고 포트가 겹칠 수 없다. 리스너마다 대상은 0~50개다.
 - 대상 상태: `healthy` / `unhealthy` / `unknown`(꺼진 VM이거나 아직 확인 전).
 - 로드 밸런서가 있는 서브넷은 지울 수 없다(409). VM을 지우면 대상에서도 빠진다.
