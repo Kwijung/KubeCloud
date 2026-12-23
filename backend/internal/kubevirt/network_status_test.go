@@ -35,6 +35,9 @@ func TestNetworkAndSubnetStatus(t *testing.T) {
 			map[string]any{"type": "Ready", "status": "False", "reason": "NoReadyGateway"},
 		}}),
 		ovnObject("Subnet", "sub-new", nil),
+		ovnObject("Subnet", "sub-unobserved", map[string]any{"conditions": []any{
+			map[string]any{"type": "Ready", "status": "Unknown", "message": "Not Observed"},
+		}}),
 	}
 	scheme := runtime.NewScheme()
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{
@@ -50,11 +53,12 @@ func TestNetworkAndSubnetStatus(t *testing.T) {
 		}
 	}
 	for name, want := range map[string][2]string{
-		"sub-ready":   {"Ready", ""},
-		"sub-failed":  {"Failed", "cidr conflict"},
-		"sub-waiting": {"Provisioning", ""},
-		"sub-new":     {"Provisioning", ""},
-		"sub-gone":    {"Missing", ""},
+		"sub-ready":      {"Ready", ""},
+		"sub-failed":     {"Failed", "cidr conflict"},
+		"sub-waiting":    {"Provisioning", ""},
+		"sub-new":        {"Provisioning", ""},
+		"sub-unobserved": {"Provisioning", ""},
+		"sub-gone":       {"Missing", ""},
 	} {
 		got, message, err := reader.GetSubnetStatus(ctx, domain.Subnet{OVNSubnetName: name})
 		if err != nil || got != want[0] || message != want[1] {

@@ -62,9 +62,15 @@ export function useImages(projectId: string) {
   });
 }
 
-// whileSettingUp refetches every 5 seconds while kube-ovn is still setting up a VPC or subnet in the list.
+// whileSettingUp refetches every 5 seconds while kube-ovn is still setting up a VPC or subnet in the list, and
+// every 15 while one is Failed or Missing: kube-ovn retries failures, and a record is Missing for a moment
+// between being saved and being applied.
 export function whileSettingUp(query: { state: { data?: { status: string }[] } }) {
-  return query.state.data?.some((item) => item.status === "Provisioning") ? 5000 : false;
+  const statuses = query.state.data?.map((item) => item.status) ?? [];
+  if (statuses.includes("Provisioning")) {
+    return 5000;
+  }
+  return statuses.includes("Failed") || statuses.includes("Missing") ? 15000 : false;
 }
 
 export function useNetworks(projectId: string) {

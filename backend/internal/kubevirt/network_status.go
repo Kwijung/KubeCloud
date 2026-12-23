@@ -17,7 +17,8 @@ var (
 )
 
 // GetNetworkStatus reads a VPC's kube-ovn Vpc. kube-ovn sets status.standby once the VPC's logical router and
-// routes are in place; a Vpc it cannot set up has no error condition, it just stays not standby.
+// routes are in place and never sets it back; a Vpc it cannot set up has no error condition, it just stays not
+// standby, so such a VPC shows Provisioning until it is deleted.
 func (r *StatusReader) GetNetworkStatus(ctx context.Context, network domain.Network) (string, string, error) {
 	if r == nil || r.client == nil {
 		return network.Status, "", nil
@@ -68,7 +69,8 @@ func subnetStatus(subnet *unstructured.Unstructured) (string, string) {
 		if condition["status"] == "True" {
 			return "Ready", ""
 		}
-		if message, _ := condition["message"].(string); message != "" {
+		// Unknown ("Not Observed") is how kube-ovn seeds the condition, not an error.
+		if message, _ := condition["message"].(string); condition["status"] == "False" && message != "" {
 			return "Failed", message
 		}
 	}
