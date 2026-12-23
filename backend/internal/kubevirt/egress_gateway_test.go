@@ -183,3 +183,16 @@ func TestDeletePublicSubnetReportsOtherPatchErrors(t *testing.T) {
 		t.Fatal("expected the patch error")
 	}
 }
+
+func TestDeletePublicSubnetOfMissingVpcAppliesNoGateway(t *testing.T) {
+	gone := apierrors.NewNotFound(schema.GroupResource{Group: "kubeovn.io", Resource: "vpcs"}, "kloudia-vpc-x")
+	applier := &recordingApplier{patchErr: gone}
+	remaining := []domain.Subnet{publicSubnet("a", "10.0.0.0/24", 0)}
+	if err := nodeEgressProvisioner(applier).DeleteSubnet(context.Background(), "kloudia-vpc-x", publicSubnet("b", "10.0.1.0/24", 1), remaining); err != nil {
+		t.Fatalf("DeleteSubnet: %v", err)
+	}
+	if len(applier.resources) != 0 {
+		t.Fatalf("applied %d resources for a missing vpc", len(applier.resources))
+	}
+	assertKinds(t, "deleted", applier.deletedResources, []string{"NetworkAttachmentDefinition", "Subnet"})
+}

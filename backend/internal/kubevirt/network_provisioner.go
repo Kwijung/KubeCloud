@@ -112,7 +112,10 @@ func (p *NetworkProvisioner) DeleteSubnet(ctx context.Context, ovnVPCName string
 	}
 	if subnet.Type == "public" {
 		// A Vpc that is already gone has no routes left to clear; its subnets must still be deletable.
-		if err := p.patchEgressRoutes(ctx, ovnVPCName, remainingPublicSubnets); err != nil && !apierrors.IsNotFound(err) {
+		// Leave its gateway alone too, so no gateway is made for a VPC that is not there.
+		if err := p.patchEgressRoutes(ctx, ovnVPCName, remainingPublicSubnets); apierrors.IsNotFound(err) {
+			return p.deleteSubnetResources(ctx, ovnVPCName, subnet)
+		} else if err != nil {
 			return err
 		}
 		if p.nodeEgress != nil {
