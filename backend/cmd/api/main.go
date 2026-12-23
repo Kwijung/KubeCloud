@@ -82,13 +82,14 @@ func main() {
 			deps.NetworkProvisioner = networkProvisioner
 			deps.NetworkStatusReader = statusReader
 			if cfg.EgressMode == kubevirt.EgressNode {
-				blocked, err := cfg.EgressBlockedCIDRs()
+				blocked, err := cfg.EgressBlockedList()
 				if err != nil {
 					log.Fatalf("config: %v", err)
 				}
-				networkProvisioner.UseNodeEgress(cfg.EgressGatewayImage, blocked)
+				// The DNS servers VPC VMs are given stay reachable even inside a blocked range.
+				networkProvisioner.UseNodeEgress(cfg.EgressGatewayImage, blocked, vmDNSServers)
 				// No external network to look up: public subnets are always available.
-				log.Printf("network provisioning enabled: node egress through %s, blocking %v", cfg.EgressGatewayImage, blocked)
+				log.Printf("network provisioning enabled: node egress through %s, blocking %v except DNS to %v", cfg.EgressGatewayImage, blocked, vmDNSServers)
 			} else {
 				deps.OVNExternalNetwork = cfg.OVNExternalNetwork
 				log.Printf("network provisioning enabled: externalNetwork=%s", cfg.OVNExternalNetwork)

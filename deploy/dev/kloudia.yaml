@@ -128,7 +128,8 @@ spec:
               value: ovn-vpc-external-network
             # How public subnets get out: eip (kube-ovn NAT gateway and EIPs on the external network above) or
             # node (a gateway pod per VPC masquerading to the node address; needs no external network, and
-            # refuses the reserved ranges below and link-local). Node egress pods use the image in
+            # refuses the reserved ranges below, KLOUDIA_EGRESS_BLOCKED_CIDRS (default: every private and shared
+            # range) and link-local, except DNS to KLOUDIA_VM_DNS_SERVERS). Node egress pods use the image in
             # KLOUDIA_EGRESS_GATEWAY_IMAGE (default docker.io/kubeovn/kube-ovn:v1.16.14).
             - name: KLOUDIA_EGRESS_MODE
               value: eip

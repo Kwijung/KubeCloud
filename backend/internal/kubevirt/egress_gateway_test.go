@@ -9,7 +9,7 @@ import (
 
 func nodeEgressProvisioner(applier Applier) *NetworkProvisioner {
 	p := NewNetworkProvisioner("kloudia-vms", "ovn-vpc-external-network", applier)
-	p.UseNodeEgress("gw:1", []string{"10.96.0.0/12", "169.254.0.0/16"})
+	p.UseNodeEgress("gw:1", []string{"10.96.0.0/12", "169.254.0.0/16"}, []string{"10.0.0.2"})
 	return p
 }
 
@@ -53,6 +53,7 @@ func TestNodeEgressCreatePublicSubnetAppliesGatewayThenRoutes(t *testing.T) {
 		"PUBLIC_CIDRS":                "10.0.0.0/24 10.0.2.0/24",
 		"ROUTED_CIDRS":                "10.0.2.0/24",
 		"BLOCKED_CIDRS":               "10.96.0.0/12 169.254.0.0/16",
+		"DNS_SERVERS":                 "10.0.0.2",
 		"k8s.v1.cni.cncf.io/networks": "kloudia-vms/kloudia-net-a",
 		"kloudia-net-a.kloudia-vms.ovn.kubernetes.io/ip_address":  "10.0.0.254",
 		"kloudia-net-a.kloudia-vms.ovn.kubernetes.io/mac_address": egressGatewayMAC("kloudia-vpc-x"),
@@ -135,5 +136,18 @@ func TestEgressGatewayMACIsStableAndLocal(t *testing.T) {
 	}
 	if egressGatewayMAC("kloudia-vpc-y") == a {
 		t.Fatal("different VPCs should get different MACs")
+	}
+}
+
+func TestPublicSubnetExcludesGatewayAddress(t *testing.T) {
+	public := BuildSubnetResource("kloudia-vms", "kloudia-vpc-x", publicSubnet("a", "10.0.0.0/24", 0))
+	excluded := public["spec"].(map[string]any)["excludeIps"]
+	if ips, ok := excluded.([]any); !ok || len(ips) != 1 || ips[0] != "10.0.0.254" {
+		t.Fatalf("public excludeIps = %#v", excluded)
+	}
+	private := publicSubnet("b", "10.0.1.0/24", 0)
+	private.Type = "private"
+	if _, ok := BuildSubnetResource("kloudia-vms", "kloudia-vpc-x", private)["spec"].(map[string]any)["excludeIps"]; ok {
+		t.Fatal("private subnets need no excluded address")
 	}
 }

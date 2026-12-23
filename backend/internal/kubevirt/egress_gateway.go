@@ -19,10 +19,11 @@ const (
 )
 
 // egressGatewayScript sets up the node egress gateway pod: net1 is the pod's interface on the VPC's anchor
-// subnet, eth0 the cluster pod network. Only the public subnets are forwarded and masqueraded; the cluster,
-// the nodes and link-local are refused (with a reject, so guests fail fast instead of waiting), and nothing in
-// the VPC can reach the pod itself beyond a ping of its LAN address from a public subnet (the
-// pod has no route back to the others). The rules are rebuilt on every start.
+// subnet, eth0 the cluster pod network. Only the public subnets (the anchor's on net1, the others routed back
+// through the VPC router) are forwarded and masqueraded. The blocked ranges are refused with a reject, so guests
+// fail fast instead of waiting, except DNS to the servers VPC VMs are given. Nothing in the VPC can reach the
+// pod itself beyond a ping of its LAN address from a public subnet (the pod has no route back to the others).
+// The rules are rebuilt on every start, with forwarding dropped before they are flushed.
 const egressGatewayScript = `set -eu
 sysctl -w net.ipv4.ip_forward=1 net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0
 iptables -P FORWARD DROP
@@ -30,6 +31,12 @@ iptables -F FORWARD
 iptables -F INPUT
 iptables -t nat -F POSTROUTING
 iptables -A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+for cidr in $PUBLIC_CIDRS; do
+  for dns in $DNS_SERVERS; do
+    iptables -A FORWARD -i net1 -o eth0 -s "$cidr" -d "$dns" -p udp --dport 53 -j ACCEPT
+    iptables -A FORWARD -i net1 -o eth0 -s "$cidr" -d "$dns" -p tcp --dport 53 -j ACCEPT
+  done
+done
 for cidr in $BLOCKED_CIDRS; do
   iptables -A FORWARD -i net1 -d "$cidr" -j REJECT
 done
@@ -68,7 +75,7 @@ func egressGatewayRef(namespace string, ovnVPCName string) map[string]any {
 // BuildEgressGatewayResource builds the node egress gateway of a VPC for its current public subnets: one pod with a fixed LAN address on the
 // anchor subnet (the address the VPC's egress policy routes point at). Recreate, not a rolling update, as two
 // pods cannot hold the same address.
-func BuildEgressGatewayResource(namespace string, image string, ovnVPCName string, anchor domain.Subnet, publicSubnets []domain.Subnet, blockedCIDRs []string) (map[string]any, error) {
+func BuildEgressGatewayResource(namespace string, image string, ovnVPCName string, anchor domain.Subnet, publicSubnets []domain.Subnet, blockedCIDRs []string, dnsServers []string) (map[string]any, error) {
 	lanIP, err := natGatewayLanIP(anchor)
 	if err != nil {
 		return nil, err
@@ -116,6 +123,7 @@ func BuildEgressGatewayResource(namespace string, image string, ovnVPCName strin
 				},
 				"spec": map[string]any{
 					"terminationGracePeriodSeconds": int64(5),
+					"automountServiceAccountToken":  false,
 					"containers": []any{map[string]any{
 						"name":            "gateway",
 						"image":           image,
@@ -127,6 +135,7 @@ func BuildEgressGatewayResource(namespace string, image string, ovnVPCName strin
 							env("PUBLIC_CIDRS", strings.Join(public, " ")),
 							env("ROUTED_CIDRS", strings.Join(routed, " ")),
 							env("BLOCKED_CIDRS", strings.Join(blockedCIDRs, " ")),
+							env("DNS_SERVERS", strings.Join(dnsServers, " ")),
 						},
 						"securityContext": map[string]any{"privileged": true},
 						"resources": map[string]any{

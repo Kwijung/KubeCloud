@@ -29,7 +29,22 @@ func BuildVPCResource(network domain.Network) map[string]any {
 	}
 }
 
+// BuildSubnetResource builds a subnet's kube-ovn Subnet. A public subnet keeps the egress gateway's LAN address
+// out of dynamic allocation, so no VM takes it while the gateway is down or restarting; the gateway still gets
+// it as a static address.
 func BuildSubnetResource(namespace string, ovnVPCName string, subnet domain.Subnet) map[string]any {
+	spec := map[string]any{
+		"vpc":       ovnVPCName,
+		"cidrBlock": subnet.CIDR,
+		"gateway":   subnet.Gateway,
+		"protocol":  "IPv4",
+		"provider":  nadProvider(namespace, subnet),
+	}
+	if subnet.Type == "public" {
+		if lanIP, err := natGatewayLanIP(subnet); err == nil {
+			spec["excludeIps"] = []any{lanIP}
+		}
+	}
 	return map[string]any{
 		"apiVersion": "kubeovn.io/v1",
 		"kind":       "Subnet",
@@ -41,13 +56,7 @@ func BuildSubnetResource(namespace string, ovnVPCName string, subnet domain.Subn
 				"kloudia.io/subnet-id":         subnet.ID,
 			},
 		},
-		"spec": map[string]any{
-			"vpc":       ovnVPCName,
-			"cidrBlock": subnet.CIDR,
-			"gateway":   subnet.Gateway,
-			"protocol":  "IPv4",
-			"provider":  nadProvider(namespace, subnet),
-		},
+		"spec": spec,
 	}
 }
 

@@ -209,11 +209,14 @@ DELETE /api/v1/projects/{projectID}/networks/{networkID}/subnets/{subnetID}
     - 파드 주소는 `<provider>.kubernetes.io/ip_address`로 LAN 주소에, MAC은 `<provider>.kubernetes.io/mac_address`로 VPC 이름에서 만든 고정값(`02:` 로컬 관리 주소)에 고정한다. kube-ovn은 VPC 라우터의 MAC binding을 300초 동안 유지하므로(v1.16.14 `pkg/controller/vpc.go:1320`), 파드가 새 MAC으로 다시 뜨면 그동안 egress가 끊긴다.
     - 같은 LAN 주소를 두 파드가 가질 수 없으므로 업데이트 전략은 `Recreate`다.
     - 파드 안 규칙(시작할 때마다 다시 만든다):
-      - `FORWARD` 기본 DROP. 응답(ESTABLISHED,RELATED)만 허용하고, `net1`에서 `KLOUDIA_RESERVED_CIDRS`와 `169.254.0.0/16`으로 가는 트래픽은 REJECT해 게스트가 기다리지 않고 바로 실패하게 한다.
+      - `FORWARD` 기본 DROP. 응답(ESTABLISHED,RELATED)과 public 서브넷에서 `KLOUDIA_VM_DNS_SERVERS`로 가는 DNS(53/udp·tcp)는 먼저 허용한다. 그다음 `net1`에서 차단 대역으로 가는 트래픽을 REJECT해 게스트가 기다리지 않고 바로 실패하게 한다. 차단 대역은 `KLOUDIA_RESERVED_CIDRS` + `KLOUDIA_EGRESS_BLOCKED_CIDRS`(기본: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10) + `169.254.0.0/16`이다. 기본값이 사설·공유 대역 전체라서, 노드망을 `KLOUDIA_RESERVED_CIDRS`에 넣지 않아도 노드(kube-apiserver, kubelet, NodePort)와 노드가 닿는 다른 사설망에 가지 못한다. 회사 사설망 등에 닿아야 하면 이 값을 좁혀 설정한다.
       - public 서브넷 출발지만 `eth0`으로 전달하고 MASQUERADE한다. private 서브넷이 게이트웨이를 직접 다음 홉으로 써도 나가지 못한다.
       - `INPUT`은 public 서브넷에서 LAN 주소로 오는 ping만 받는다. 이 규칙이 없으면 VPC에서 게이트웨이 파드의 파드망 주소에 닿는다(2026-12-23 PoC에서 확인).
       - 앵커가 아닌 public 서브넷은 VPC 라우터(앵커 게이트웨이) 경유 경로로, 앵커 서브넷은 `net1` 직접 연결로 돌아간다.
-    - 이미지는 `KLOUDIA_EGRESS_GATEWAY_IMAGE`(sh, ip, sysctl, iptables 필요)이고 privileged로 돈다. RBAC는 VM 네임스페이스의 `apps/deployments` Role이다.
+    - public 서브넷의 kube-ovn Subnet은 LAN 주소를 `excludeIps`에 넣는다. 게이트웨이가 다시 뜨는 동안 VM이 그 주소를 받아 가면 모든 public 서브넷의 egress가 그 VM으로 가고 게이트웨이도 못 뜨기 때문이다. kube-ovn은 제외 주소도 정적 할당은 허용한다(v1.16.14 `pkg/ipam/subnet.go:479-480`). eip 방식의 NAT 게이트웨이 LAN 주소도 같은 주소라 함께 보호된다.
+    - 게이트웨이 상태는 public 서브넷 상태에 반영한다(`network_status.go`). kube-ovn Subnet이 Ready여도 게이트웨이 Deployment가 Available이 아니면 Provisioning이고, ReplicaFailure(Pod Security 거부 등), Progressing=False, 파드의 CrashLoopBackOff·이미지 받기 실패면 Failed와 그 사유다. 게이트웨이가 없는 VPC(eip 방식)는 kube-ovn 상태 그대로다.
+    - 이미지는 `KLOUDIA_EGRESS_GATEWAY_IMAGE`(sh, ip, sysctl, iptables 필요)이고 privileged로 돌며 서비스 계정 토큰은 마운트하지 않는다. VM 네임스페이스가 Pod Security baseline·restricted를 강제하면 게이트웨이가 거부된다. RBAC는 VM 네임스페이스의 `apps/deployments` Role이다.
+    - 방식 전환(`eip` ↔ `node`)은 지원하지 않는다. 전환 전에 만든 VPC는 지울 때 이전 방식의 리소스(NAT 게이트웨이·EIP·SNAT 규칙 또는 egress Deployment)가 남고, 기존 public 서브넷은 다음 public 서브넷 변경 전까지 새 방식의 게이트웨이가 없다. 전환하려면 public 서브넷이 있는 VPC를 먼저 지운다.
   - 한 VPC 안의 서브넷 프로비저닝(public 서브넷 목록을 읽고 Vpc egress 정책을 다시 쓰는 구간)은 VPC 단위로 직렬화한다. 동시에 들어온 두 요청이 서로의 서브넷을 빠뜨린 목록으로 정책을 덮어쓰지 않게 하기 위해서다. API는 레플리카 1개로 돌기 때문에 프로세스 안의 잠금으로 충분하다. 레플리카를 늘리면 DB 잠금(예: VPC 행 `SELECT … FOR UPDATE`)으로 바꿔야 한다.
   - Vpc CR 변경은 전체 update가 아닌 merge patch로 한다. kube-ovn이 붙인 finalizer(`kubeovn.io/kube-ovn-controller`)와 annotation을 덮어쓰지 않기 위해서다.
 - `manifest.go BuildResources`: plan에 Subnet이 있으면 VM template에 다음을 주입한다.
@@ -248,6 +251,7 @@ DELETE /api/v1/projects/{projectID}/networks/{networkID}/subnets/{subnetID}
 - kube-ovn/Multus 연동은 기존 KUBECONFIG/dynamic client를 재사용한다.
 - `KLOUDIA_EGRESS_MODE`: public 서브넷 egress 방식. `eip`(기본) 또는 `node`. 그 밖의 값이면 API가 시작하지 않는다.
 - `KLOUDIA_EGRESS_GATEWAY_IMAGE`: node 방식 게이트웨이 이미지. 기본값 `docker.io/kubeovn/kube-ovn:v1.16.14`(노드에 이미 있는 kube-ovn 이미지).
+- `KLOUDIA_EGRESS_BLOCKED_CIDRS`: node 방식에서 public 서브넷이 게이트웨이를 거쳐 닿지 못하는 대역(예약 대역·링크 로컬에 더해). 기본값은 사설·공유 대역 전체.
 - node 방식에서는 외부망 확인을 하지 않으므로 health의 `publicSubnets`가 항상 true다. `KLOUDIA_VM_DNS_SERVERS`에는 게이트웨이를 거쳐 닿는 DNS 서버(예: 노드의 상위 resolver)를 넣는다.
 - 기존 `KLOUDIA_KUBEVIRT_ENABLED`로 네트워킹 적용 여부를 함께 게이트한다 (false면 DB 메타데이터만).
 - NAD 생성 네임스페이스는 기존 `KLOUDIA_KUBEVIRT_NAMESPACE`를 사용한다.

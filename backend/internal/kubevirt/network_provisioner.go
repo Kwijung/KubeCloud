@@ -17,8 +17,9 @@ type NetworkProvisioner struct {
 }
 
 type nodeEgress struct {
-	image   string
-	blocked []string
+	image      string
+	blocked    []string
+	dnsServers []string
 }
 
 func NewNetworkProvisioner(namespace string, externalNetwork string, applier Applier) *NetworkProvisioner {
@@ -26,9 +27,14 @@ func NewNetworkProvisioner(namespace string, externalNetwork string, applier App
 }
 
 // UseNodeEgress switches public subnets to the node egress mode: a gateway pod running image masquerades them
-// out through the cluster pod network, and refuses blockedCIDRs (the cluster and node ranges).
-func (p *NetworkProvisioner) UseNodeEgress(image string, blockedCIDRs []string) {
-	p.nodeEgress = &nodeEgress{image: image, blocked: append([]string(nil), blockedCIDRs...)}
+// out through the cluster pod network, and refuses blockedCIDRs (the cluster, node and other private ranges)
+// except DNS to dnsServers.
+func (p *NetworkProvisioner) UseNodeEgress(image string, blockedCIDRs []string, dnsServers []string) {
+	p.nodeEgress = &nodeEgress{
+		image:      image,
+		blocked:    append([]string(nil), blockedCIDRs...),
+		dnsServers: append([]string(nil), dnsServers...),
+	}
 }
 
 func (p *NetworkProvisioner) CreateNetwork(ctx context.Context, network domain.Network) error {
@@ -142,7 +148,7 @@ func (p *NetworkProvisioner) applyEgressGateway(ctx context.Context, ovnVPCName 
 	if !ok {
 		return nil
 	}
-	gateway, err := BuildEgressGatewayResource(p.namespace, p.nodeEgress.image, ovnVPCName, anchor, publicSubnets, p.nodeEgress.blocked)
+	gateway, err := BuildEgressGatewayResource(p.namespace, p.nodeEgress.image, ovnVPCName, anchor, publicSubnets, p.nodeEgress.blocked, p.nodeEgress.dnsServers)
 	if err != nil {
 		return err
 	}

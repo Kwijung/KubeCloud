@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLoadDisablesNetworkProvisioningByDefault(t *testing.T) {
 	t.Setenv("KLOUDIA_NETWORK_PROVISIONING_ENABLED", "")
@@ -86,19 +89,32 @@ func TestEgressModeDefaultsToEIP(t *testing.T) {
 	}
 }
 
-func TestEgressBlockedCIDRsAddLinkLocal(t *testing.T) {
-	t.Setenv("KLOUDIA_RESERVED_CIDRS", "10.96.0.0/12, 172.31.50.7/24")
-	got, err := Load().EgressBlockedCIDRs()
+func TestEgressBlockedListJoinsReservedExtraAndLinkLocal(t *testing.T) {
+	t.Setenv("KLOUDIA_RESERVED_CIDRS", "10.96.0.0/12")
+	t.Setenv("KLOUDIA_EGRESS_BLOCKED_CIDRS", " 172.31.50.7/24")
+	got, err := Load().EgressBlockedList()
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"10.96.0.0/12", "172.31.50.0/24", "169.254.0.0/16"}
-	if len(got) != len(want) {
-		t.Fatalf("got %v", got)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("got %v, want %v", got, want)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("got %v, want %v", got, want)
+	t.Setenv("KLOUDIA_EGRESS_BLOCKED_CIDRS", "nope")
+	if _, err := Load().EgressBlockedList(); err == nil {
+		t.Fatal("expected an invalid blocked cidr to be refused")
+	}
+}
+
+func TestEgressBlocksPrivateRangesByDefault(t *testing.T) {
+	got, err := Load().EgressBlockedList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(got, ",")
+	for _, cidr := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"} {
+		if !strings.Contains(joined, cidr) {
+			t.Fatalf("default blocked list %v lacks %s", got, cidr)
 		}
 	}
 }

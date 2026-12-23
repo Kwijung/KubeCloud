@@ -72,3 +72,56 @@ func TestNetworkAndSubnetStatus(t *testing.T) {
 		}
 	}
 }
+
+func gatewayObjects(networkID string, deploymentStatus map[string]any, waitingReason string) []runtime.Object {
+	labels := map[string]any{"app.kubernetes.io/component": "egress-gateway", "kloudia.io/network-id": networkID}
+	deployment := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apps/v1", "kind": "Deployment",
+		"metadata": map[string]any{"name": networkID + "-egress", "namespace": "kloudia-vms", "labels": labels},
+		"status":   deploymentStatus,
+	}}
+	objects := []runtime.Object{deployment}
+	if waitingReason != "" {
+		objects = append(objects, &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "v1", "kind": "Pod",
+			"metadata": map[string]any{"name": networkID + "-egress-x", "namespace": "kloudia-vms", "labels": labels},
+			"status": map[string]any{"containerStatuses": []any{map[string]any{
+				"name": "gateway", "state": map[string]any{"waiting": map[string]any{"reason": waitingReason, "message": "back-off"}},
+			}}},
+		}})
+	}
+	return objects
+}
+
+func TestPublicSubnetStatusFollowsEgressGateway(t *testing.T) {
+	ready := map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}
+	cases := []struct {
+		name        string
+		objects     []runtime.Object
+		subnetType  string
+		wantStatus  string
+		wantMessage string
+	}{
+		{"private ignores gateways", gatewayObjects("n1", nil, "CrashLoopBackOff"), "private", "Ready", ""},
+		{"no gateway (eip mode)", nil, "public", "Ready", ""},
+		{"gateway available", gatewayObjects("n1", map[string]any{"availableReplicas": int64(1), "updatedReplicas": int64(1)}, ""), "public", "Ready", ""},
+		{"gateway starting", gatewayObjects("n1", map[string]any{}, ""), "public", "Provisioning", ""},
+		{"gateway crash-looping", gatewayObjects("n1", map[string]any{}, "CrashLoopBackOff"), "public", "Failed", "egress gateway: CrashLoopBackOff back-off"},
+		{"gateway refused", gatewayObjects("n1", map[string]any{"conditions": []any{
+			map[string]any{"type": "ReplicaFailure", "status": "True", "message": "pods are forbidden: violates PodSecurity"},
+		}}, ""), "public", "Failed", "egress gateway: pods are forbidden: violates PodSecurity"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			objects := append([]runtime.Object{ovnObject("Subnet", "sub", ready)}, tc.objects...)
+			client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+				ovnVPCs: "VpcList", ovnSubnets: "SubnetList", deployments: "DeploymentList", corePods: "PodList",
+			}, objects...)
+			reader := NewStatusReader("kloudia-vms", "", client)
+			got, message, err := reader.GetSubnetStatus(context.Background(), domain.Subnet{OVNSubnetName: "sub", NetworkID: "n1", Type: tc.subnetType})
+			if err != nil || got != tc.wantStatus || message != tc.wantMessage {
+				t.Fatalf("got %q %q %v, want %q %q", got, message, err, tc.wantStatus, tc.wantMessage)
+			}
+		})
+	}
+}
