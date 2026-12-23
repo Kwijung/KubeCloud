@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
 
@@ -109,7 +111,8 @@ func (p *NetworkProvisioner) DeleteSubnet(ctx context.Context, ovnVPCName string
 		return errors.New("kubevirt applier is not configured")
 	}
 	if subnet.Type == "public" {
-		if err := p.patchEgressRoutes(ctx, ovnVPCName, remainingPublicSubnets); err != nil {
+		// A Vpc that is already gone has no routes left to clear; its subnets must still be deletable.
+		if err := p.patchEgressRoutes(ctx, ovnVPCName, remainingPublicSubnets); err != nil && !apierrors.IsNotFound(err) {
 			return err
 		}
 		if p.nodeEgress != nil {

@@ -1,15 +1,18 @@
-import { Network, Plus, Search } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Network, Plus, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { api, type Subnet } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { useAllSubnets, useNetworks, useVMs, useVPCNetworking } from "../app/queries";
+import { keys, useAllSubnets, useNetworks, useVMs, useVPCNetworking } from "../app/queries";
 import { fill, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
-import { Alert, Badge, Button, Card, Empty, Input, PageHeader, Select, Spinner } from "../ui";
+import { Alert, Badge, Button, Card, Empty, IconButton, Input, PageHeader, Select, Spinner, useConfirm } from "../ui";
 import { NetworkingOffNotice } from "./networkingOff";
 import { NetworkStatus, SubnetAddDialog } from "./subnetParts";
 
-// Subnets lists the subnets of every VPC of the project in one table, and adds a subnet to a VPC the user picks.
+// Subnets lists the subnets of every VPC of the project in one table, adds a subnet to a VPC the user picks
+// and deletes subnets, as the VPC detail page does.
 export function Subnets() {
   const { t, language, errorText } = useI18n();
   const { projectId, projectName } = useProject();
@@ -20,6 +23,25 @@ export function Subnets() {
   const [search, setSearch] = useState("");
   const [vpc, setVpc] = useState("");
   const [adding, setAdding] = useState(false);
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const deleteSubnet = useMutation({
+    mutationFn: (subnet: Subnet) => api.deleteSubnet(projectId, subnet.networkId, subnet.id),
+    onSettled: (_data, _error, subnet) => queryClient.invalidateQueries({ queryKey: keys.subnets(projectId, subnet.networkId) }),
+  });
+
+  async function removeSubnet(subnet: Subnet) {
+    const ok = await confirm({
+      title: fill(t.subnetDelete, { name: subnet.name }),
+      message: fill(t.subnetDeleteConfirm, { name: subnet.name }),
+      confirmLabel: t.delete,
+      cancelLabel: t.cancel,
+      danger: true,
+    });
+    if (ok) {
+      deleteSubnet.mutate(subnet);
+    }
+  }
 
   const networkList = networks.data ?? [];
   const all = networkList.flatMap((network) => (subnets.byNetwork.get(network.id) ?? []).map((subnet) => ({ subnet, network })));
@@ -50,6 +72,11 @@ export function Subnets() {
       />
       {!networking && <NetworkingOffNotice />}
       <Card flush>
+        {deleteSubnet.isError && (
+          <div style={{ padding: "12px 16px 0" }}>
+            <Alert tone="error">{errorText(deleteSubnet.error)}</Alert>
+          </div>
+        )}
         <div className="toolbar">
           <div className="toolbar-search row" style={{ flexWrap: "nowrap" }}>
             <Search size={16} className="muted" aria-hidden />
@@ -97,6 +124,9 @@ export function Subnets() {
                   <th>{t.vpcVms}</th>
                   <th>{t.status}</th>
                   <th>{t.created}</th>
+                  <th className="col-actions">
+                    <span className="muted">{t.actions}</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -118,6 +148,15 @@ export function Subnets() {
                       <NetworkStatus status={subnet.status} message={subnet.statusMessage} />
                     </td>
                     <td className="muted">{formatDateTime(subnet.createdAt, language)}</td>
+                    <td className="col-actions">
+                      <IconButton
+                        variant="danger"
+                        icon={Trash2}
+                        label={fill(t.subnetDelete, { name: subnet.name })}
+                        disabled={deleteSubnet.isPending}
+                        onClick={() => removeSubnet(subnet)}
+                      />
+                    </td>
                   </tr>
                 ))}
               </tbody>
