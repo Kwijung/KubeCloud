@@ -228,3 +228,27 @@ func liveSubnetStatus(ctx context.Context, deps Dependencies, subnet domain.Subn
 	subnet.Status, subnet.StatusMessage = status, message
 	return subnet
 }
+
+// publicSubnetsAvailable says whether a public subnet can get out: there is VPC networking and the external
+// network its NAT gateway attaches to exists. When the cluster cannot be asked, it says yes and leaves the
+// failure to provisioning.
+func publicSubnetsAvailable(ctx context.Context, deps Dependencies) bool {
+	if deps.VPCNetworkingUnavailable {
+		return false
+	}
+	if deps.NetworkStatusReader == nil || deps.OVNExternalNetwork == "" {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, statusReadTimeout)
+	defer cancel()
+	ok, err := deps.NetworkStatusReader.HasExternalNetwork(ctx, deps.OVNExternalNetwork)
+	if err != nil {
+		log.Printf("look up external network %s: %v", deps.OVNExternalNetwork, err)
+		return true
+	}
+	return ok
+}
+
+func refusePublicSubnet(w http.ResponseWriter) {
+	writeError(w, http.StatusConflict, "PUBLIC_SUBNETS_UNAVAILABLE", "this cluster has no external network for NAT; create a private subnet")
+}

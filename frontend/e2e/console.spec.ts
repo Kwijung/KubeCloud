@@ -19,6 +19,12 @@ async function vpcNetworking(request: APIRequestContext) {
   return health.vpcNetworking !== false;
 }
 
+// publicSubnets says whether the cluster under test can give public subnets NAT (has the external network).
+async function publicSubnets(request: APIRequestContext) {
+  const health = await (await request.get("/api/v1/health")).json();
+  return health.publicSubnets !== false;
+}
+
 async function confirmDialog(page: Page, button: string) {
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
@@ -183,7 +189,11 @@ test("VPC and subnet lifecycle", async ({ page, request }) => {
   await expect(page).toHaveURL(new RegExp(`/projects/${project}/vpcs/new$`));
   await page.getByLabel("이름", { exact: true }).fill(name);
   await page.getByLabel("CIDR", { exact: true }).fill(`172.${octet}.0.0/16`);
-  // The page starts with a public and a private subnet; keep one public subnet.
+  // The page starts with a public (private where public subnets cannot get out) and a private subnet; keep the first.
+  const pub = await publicSubnets(request);
+  if (!pub) {
+    await expect(page.getByRole("radio", { name: "퍼블릭" }).first()).toBeDisabled();
+  }
   await page.getByLabel("1번째 서브넷 이름").fill("pub");
   await page.getByRole("button", { name: "2번째 서브넷 빼기" }).click();
   // A subnet outside the VPC range is caught before anything is sent.
@@ -192,14 +202,16 @@ test("VPC and subnet lifecycle", async ({ page, request }) => {
   const submit = page.locator(".create-summary").getByRole("button", { name: "VPC 만들기" });
   await expect(submit).toBeDisabled();
   await page.getByLabel("1번째 서브넷 CIDR").fill(`172.${octet}.1.0/24`);
-  await expect(page.locator(".create-summary")).toContainText("1개 (퍼블릭 1 · 프라이빗 0)");
+  await expect(page.locator(".create-summary")).toContainText(pub ? "1개 (퍼블릭 1 · 프라이빗 0)" : "1개 (퍼블릭 0 · 프라이빗 1)");
   await submit.click();
   try {
     await expect(page.getByRole("heading", { name })).toBeVisible({ timeout: 60000 });
     await expect(page.getByText(`172.${octet}.0.0/16 · 다른 VPC와 격리된 가상 라우터`)).toBeVisible();
     const row = page.getByRole("row", { name: /pub/ });
     await expect(row).toContainText(`172.${octet}.1.1`);
-    await expect(row).toContainText("아웃바운드 허용 (NAT)");
+    await expect(row).toContainText(pub ? "아웃바운드 허용 (NAT)" : "차단");
+    // The cluster sets the subnet up; the page refreshes until it is available.
+    await expect(row).toContainText("사용 가능", { timeout: 60000 });
 
     // Adding a subnet starts at the next free /24, and the API still refuses one outside the VPC.
     await page.getByRole("button", { name: "서브넷 추가" }).click();
@@ -224,7 +236,7 @@ test("VPC and subnet lifecycle", async ({ page, request }) => {
     await page.goto(`/projects/${project}/subnets`);
     const listed = page.getByRole("row", { name: new RegExp(`pub.*${name}`) });
     await expect(listed).toContainText(`172.${octet}.1.0/24`);
-    await expect(listed).toContainText("퍼블릭");
+    await expect(listed).toContainText(pub ? "퍼블릭" : "프라이빗");
     await page.getByLabel("VPC 필터").selectOption({ label: name });
     await page.getByRole("button", { name: "서브넷 추가" }).click();
     dialog = page.getByRole("dialog");

@@ -229,7 +229,8 @@ export function Segmented<T extends string>({
   label,
   name,
 }: {
-  options: Array<{ value: T; label: string }>;
+  // A disabled option shows why in its title.
+  options: Array<{ value: T; label: string; disabled?: boolean; title?: string }>;
   value: T;
   onChange: (value: T) => void;
   label: string;
@@ -238,8 +239,19 @@ export function Segmented<T extends string>({
   return (
     <div className="segmented" role="radiogroup" aria-label={label}>
       {options.map((option) => (
-        <label key={option.value} className={option.value === value ? "segmented-item is-active" : "segmented-item"}>
-          <input type="radio" name={name} value={option.value} checked={option.value === value} onChange={() => onChange(option.value)} />
+        <label
+          key={option.value}
+          className={`segmented-item${option.value === value ? " is-active" : ""}${option.disabled ? " is-disabled" : ""}`}
+          title={option.title}
+        >
+          <input
+            type="radio"
+            name={name}
+            value={option.value}
+            checked={option.value === value}
+            disabled={option.disabled}
+            onChange={() => onChange(option.value)}
+          />
           {option.label}
         </label>
       ))}

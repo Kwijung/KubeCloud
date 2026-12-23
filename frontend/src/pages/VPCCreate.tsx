@@ -1,12 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import type { FormEvent } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, api } from "../api";
 import type { SubnetInput } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useVPCNetworking } from "../app/queries";
+import { keys, usePublicSubnets, useVPCNetworking } from "../app/queries";
 import type { Range } from "../cidr";
 import { contains, nextFreeBlock, overlaps, parseCidr } from "../cidr";
 import { fill } from "../format";
@@ -25,28 +25,38 @@ export function VPCCreate() {
   const { t, errorText } = useI18n();
   const { projectId, projectName } = useProject();
   const networking = useVPCNetworking();
+  const publicAllowed = usePublicSubnets();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [cidr, setCidr] = useState("10.20.0.0/16");
   const [rows, setRows] = useState<SubnetRow[]>([
-    { key: 1, name: "public", cidr: "10.20.1.0/24", type: "public" },
+    // Start with a public subnet only where it can get out.
+    publicAllowed
+      ? { key: 1, name: "public", cidr: "10.20.1.0/24", type: "public" }
+      : { key: 1, name: "app", cidr: "10.20.1.0/24", type: "private" },
     { key: 2, name: "private", cidr: "10.20.2.0/24", type: "private" },
   ]);
   const [nextKey, setNextKey] = useState(3);
+  // Health can arrive after the page opened with a public row: public subnets cannot be made here, so make them private.
+  useEffect(() => {
+    if (!publicAllowed) {
+      setRows((current) => (current.some((row) => row.type === "public") ? current.map((row) => ({ ...row, type: "private" })) : current));
+    }
+  }, [publicAllowed]);
 
   const vpc = parseCidr(cidr);
   const cidrError = checkVpcCidr(cidr, vpc, t);
   const nameError = name.trim() === "" ? undefined : namePattern.test(name.trim()) ? undefined : t.checkNameRule;
   const ranges = rows.map((row) => parseCidr(row.cidr));
-  const rowErrors = rows.map((row, index) => checkSubnet(row, index, rows, ranges, vpc, t));
+  const rowErrors = rows.map((row, index) => checkSubnet(row, index, rows, ranges, vpc, publicAllowed, t));
   const block = !networking
     ? t.networkingOffTitle
     : name.trim() === "" || nameError
       ? t.vpcFixName
       : cidrError
         ? t.vpcFixCidr
-        : rowErrors.some((errors) => errors.name || errors.cidr)
+        : rowErrors.some((errors) => errors.name || errors.cidr || errors.type)
           ? t.vpcFixSubnets
           : "";
 
@@ -136,16 +146,19 @@ export function VPCCreate() {
                           <Input aria-label={fill(t.subnetRowCidr, n)} value={row.cidr} onChange={(event) => update(row.key, { cidr: event.target.value })} />
                           {rowErrors[index].cidr && <span className="field-error">{rowErrors[index].cidr}</span>}
                         </div>
-                        <Segmented
-                          label={fill(t.subnetRowType, n)}
-                          name={`subnet-type-${row.key}`}
-                          value={row.type}
-                          onChange={(type) => update(row.key, { type })}
-                          options={[
-                            { value: "public", label: t.subnetPublic },
-                            { value: "private", label: t.subnetPrivate },
-                          ]}
-                        />
+                        <div className="subnet-cell">
+                          <Segmented
+                            label={fill(t.subnetRowType, n)}
+                            name={`subnet-type-${row.key}`}
+                            value={row.type}
+                            onChange={(type) => update(row.key, { type })}
+                            options={[
+                              { value: "public", label: t.subnetPublic, disabled: !publicAllowed, title: publicAllowed ? undefined : t.publicOffTitle },
+                              { value: "private", label: t.subnetPrivate },
+                            ]}
+                          />
+                          {rowErrors[index].type && <span className="field-error">{rowErrors[index].type}</span>}
+                        </div>
                         <IconButton
                           icon={Trash2}
                           label={fill(t.subnetRowRemove, n)}
@@ -161,9 +174,15 @@ export function VPCCreate() {
                   {t.vpcNoSubnets}
                 </Alert>
               )}
-              <Alert tone="info" title={t.vpcTypesTitle}>
-                {t.vpcTypesNote}
-              </Alert>
+              {publicAllowed ? (
+                <Alert tone="info" title={t.vpcTypesTitle}>
+                  {t.vpcTypesNote}
+                </Alert>
+              ) : (
+                <Alert tone="warning" title={t.publicOffTitle}>
+                  {t.publicOff}
+                </Alert>
+              )}
             </div>
           </Card>
         </div>
@@ -221,8 +240,19 @@ function checkVpcCidr(text: string, vpc: Range | undefined, t: Messages): string
 
 // checkSubnet finds what the API would refuse in one row: the same checks as POST /networks makes before
 // it creates anything.
-function checkSubnet(row: SubnetRow, index: number, rows: SubnetRow[], ranges: Array<Range | undefined>, vpc: Range | undefined, t: Messages) {
-  const errors: { name?: string; cidr?: string } = {};
+function checkSubnet(
+  row: SubnetRow,
+  index: number,
+  rows: SubnetRow[],
+  ranges: Array<Range | undefined>,
+  vpc: Range | undefined,
+  publicAllowed: boolean,
+  t: Messages,
+) {
+  const errors: { name?: string; cidr?: string; type?: string } = {};
+  if (row.type === "public" && !publicAllowed) {
+    errors.type = t.checkPublicOff;
+  }
   const name = row.name.trim();
   if (name === "") {
     errors.name = t.checkNameRequired;
