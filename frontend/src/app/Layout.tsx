@@ -178,8 +178,12 @@ export function Layout() {
                 <NavItem to={projectPath(projectId, "subnets")} icon={Rows3}>
                   {t.navSubnets}
                 </NavItem>
-                <PlannedItem icon={Shield}>{t.navSecurityGroups}</PlannedItem>
-                <PlannedItem icon={Globe}>{t.navFloatingIps}</PlannedItem>
+                <NavItem to={projectPath(projectId, "security-groups")} icon={Shield}>
+                  {t.navSecurityGroups}
+                </NavItem>
+                <NavItem to={projectPath(projectId, "floating-ips")} icon={Globe}>
+                  {t.navFloatingIps}
+                </NavItem>
                 <PlannedItem icon={Split}>{t.navLoadBalancers}</PlannedItem>
                 <span className="nav-section">{t.navStorage}</span>
                 <PlannedItem icon={HardDrive}>{t.navVolumes}</PlannedItem>

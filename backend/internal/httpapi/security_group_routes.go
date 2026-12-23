@@ -219,6 +219,22 @@ func (s securityGroupRoutes) delete(w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 	ctx, cancel := changeContext(r)
 	defer cancel()
+	// A deleted VM runs on for a while as it shuts down. Without its group its ports would be open until then.
+	if vms, err := s.store.ListSecurityGroupVMs(ctx, group.ProjectID, group.ID); err != nil {
+		securityGroupError("list security group VMs", err).write(w)
+		return
+	} else if len(vms) == 0 && s.deps.NetworkStatusReader != nil {
+		used, err := s.deps.NetworkStatusReader.SecurityGroupHasInstance(ctx, group.SecurityGroup)
+		if err != nil {
+			log.Printf("look for VM instances of security group %s: %v", group.ID, err)
+			errSecurityGroupProvision.write(w)
+			return
+		}
+		if used {
+			writeError(w, http.StatusConflict, "SECURITY_GROUP_VM_STOPPING", "a deleted virtual machine that used this group is still shutting down; try again shortly")
+			return
+		}
+	}
 	if err := s.store.DeleteSecurityGroup(ctx, group.ProjectID, group.ID); err != nil {
 		securityGroupError("delete security group", err).write(w)
 		return

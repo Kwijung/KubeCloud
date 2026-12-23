@@ -7,6 +7,8 @@ export type HealthResponse = {
   vpcNetworking?: boolean;
   // False when public subnets cannot get out (no external network for NAT): only private subnets then.
   publicSubnets?: boolean;
+  // True when an address range for floating IPs is set and the external network exists.
+  floatingIps?: boolean;
 };
 
 export type Project = {
@@ -125,7 +127,72 @@ export type VirtualMachineDetail = {
   consoleAvailable: boolean;
   subnet?: Subnet;
   network?: Network;
+  securityGroups?: SecurityGroupRef[] | null;
+  floatingIp?: { id: string; address: string };
   events: RuntimeEvent[] | null; // null when the cluster reported none
+};
+
+export type SecurityGroupRef = { id: string; name: string };
+
+export type SecurityGroup = {
+  id: string;
+  projectId: string;
+  networkId: string;
+  networkName: string;
+  name: string;
+  description: string;
+  isDefault: boolean; // made and deleted with its VPC
+  inboundRuleCount: number;
+  outboundRuleCount: number;
+  vmCount: number;
+  createdAt: string;
+};
+
+export type RuleDirection = "inbound" | "outbound";
+export type RuleProtocol = "tcp" | "udp" | "icmp" | "all";
+
+export type SecurityGroupRuleInput = {
+  direction: RuleDirection;
+  protocol: RuleProtocol;
+  portMin?: number; // tcp and udp only
+  portMax?: number;
+  // Exactly one of the two.
+  remoteCidr?: string;
+  remoteGroupId?: string;
+  description: string;
+};
+
+export type SecurityGroupRule = {
+  id: string;
+  direction: RuleDirection;
+  protocol: RuleProtocol;
+  portMin: number | null;
+  portMax: number | null;
+  remoteCidr: string | null;
+  remoteGroupId: string | null;
+  remoteGroupName: string | null;
+  description: string;
+  createdAt: string;
+};
+
+export type SecurityGroupVM = {
+  id: string;
+  name: string;
+  subnetId: string;
+  subnetName: string;
+  privateIp: string; // empty when the VM is off
+  securityGroups: SecurityGroupRef[];
+};
+
+export type SecurityGroupDetail = SecurityGroup & { rules: SecurityGroupRule[]; vms: SecurityGroupVM[] };
+
+export type FloatingIP = {
+  id: string;
+  projectId: string;
+  address: string;
+  status: string; // Available (not attached) | Provisioning | Ready
+  createdAt: string;
+  target: { type: string; id: string; name: string; networkId: string; networkName: string; privateIp: string } | null;
 };
 
 export type ConsoleCapability = {
@@ -152,6 +219,7 @@ export type CreateVirtualMachineRequest = {
   machineTypeId?: string;
   custom?: MachineSize;
   subnetId?: string;
+  securityGroupIds?: string[]; // the VPC's default group when absent
   cloudInit?: {
     username?: string;
     password?: string;
@@ -252,6 +320,25 @@ export const api = {
   restartVM: (projectId: string, vmId: string) => request<void>("POST", `${vmPath(projectId, vmId)}/restart`),
   console: (projectId: string, vmId: string) => data<ConsoleCapability>("GET", `${vmPath(projectId, vmId)}/console`),
   bootLog: (projectId: string, vmId: string) => data<{ log: string }>("GET", `${vmPath(projectId, vmId)}/console/log`),
+
+  securityGroups: (projectId: string) => data<SecurityGroup[]>("GET", `/projects/${projectId}/security-groups`),
+  securityGroup: (projectId: string, id: string) => data<SecurityGroupDetail>("GET", `/projects/${projectId}/security-groups/${id}`),
+  createSecurityGroup: (projectId: string, group: { name: string; description: string; networkId: string }) =>
+    data<SecurityGroup>("POST", `/projects/${projectId}/security-groups`, group),
+  deleteSecurityGroup: (projectId: string, id: string) => request<void>("DELETE", `/projects/${projectId}/security-groups/${id}`),
+  addSecurityGroupRule: (projectId: string, groupId: string, rule: SecurityGroupRuleInput) =>
+    data<SecurityGroupRule>("POST", `/projects/${projectId}/security-groups/${groupId}/rules`, rule),
+  deleteSecurityGroupRule: (projectId: string, groupId: string, ruleId: string) =>
+    request<void>("DELETE", `/projects/${projectId}/security-groups/${groupId}/rules/${ruleId}`),
+  setVMSecurityGroups: (projectId: string, vmId: string, securityGroupIds: string[]) =>
+    data<SecurityGroupRef[]>("PUT", `${vmPath(projectId, vmId)}/security-groups`, { securityGroupIds }),
+
+  floatingIps: (projectId: string) => data<FloatingIP[]>("GET", `/projects/${projectId}/floating-ips`),
+  allocateFloatingIp: (projectId: string) => data<FloatingIP>("POST", `/projects/${projectId}/floating-ips`),
+  releaseFloatingIp: (projectId: string, id: string) => request<void>("DELETE", `/projects/${projectId}/floating-ips/${id}`),
+  attachFloatingIp: (projectId: string, id: string, vmId: string) =>
+    data<FloatingIP>("PUT", `/projects/${projectId}/floating-ips/${id}/target`, { type: "vm", id: vmId }),
+  detachFloatingIp: (projectId: string, id: string) => data<FloatingIP>("DELETE", `/projects/${projectId}/floating-ips/${id}/target`),
 
   admin: {
     machineTypes: () => data<MachineType[]>("GET", "/admin/machine-types"),

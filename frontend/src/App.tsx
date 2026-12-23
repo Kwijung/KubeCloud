@@ -6,7 +6,10 @@ import { Cluster } from "./pages/admin/Cluster";
 import { MachineTypes } from "./pages/admin/MachineTypes";
 import { PublicImages } from "./pages/admin/PublicImages";
 import { Dashboard } from "./pages/Dashboard";
+import { FloatingIPs } from "./pages/FloatingIPs";
 import { Images } from "./pages/Images";
+import { SecurityGroupDetail } from "./pages/SecurityGroupDetail";
+import { SecurityGroups } from "./pages/SecurityGroups";
 import { Subnets } from "./pages/Subnets";
 import { ConsoleWindow } from "./pages/VMConsole";
 import { VMCreate } from "./pages/VMCreate";
@@ -34,6 +37,9 @@ export function App() {
         <Route path="vpcs/new" element={<VPCCreate />} />
         <Route path="vpcs/:networkId" element={<VPCDetail />} />
         <Route path="subnets" element={<Subnets />} />
+        <Route path="security-groups" element={<SecurityGroups />} />
+        <Route path="security-groups/:groupId" element={<SecurityGroupDetail />} />
+        <Route path="floating-ips" element={<FloatingIPs />} />
         <Route path="*" element={<NotFound />} />
       </Route>
       <Route path="/admin" element={<Layout />}>

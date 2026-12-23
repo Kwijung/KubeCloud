@@ -152,6 +152,20 @@ func (fakeNetworkStatusReader) VirtualMachineIPs(context.Context, string) (map[s
 	return map[string]string{"platform-on": "10.20.1.5"}, nil
 }
 
+func (fakeNetworkStatusReader) SecurityGroupHasInstance(context.Context, domain.SecurityGroup) (bool, error) {
+	return false, nil
+}
+
+type stoppingVMReader struct {
+	fakeNetworkStatusReader
+	used bool
+	err  error
+}
+
+func (r stoppingVMReader) SecurityGroupHasInstance(context.Context, domain.SecurityGroup) (bool, error) {
+	return r.used, r.err
+}
+
 type sgFixture struct {
 	t           *testing.T
 	store       *fakeCatalogStore
@@ -278,6 +292,23 @@ func TestSecurityGroupStoreErrors(t *testing.T) {
 }
 
 // When the cluster refuses a change, the database and the cluster both go back to what was there before.
+func TestSecurityGroupOfAStoppingVMStays(t *testing.T) {
+	for _, c := range []struct {
+		reader stoppingVMReader
+		status int
+		code   string
+	}{
+		{stoppingVMReader{used: true}, 409, "SECURITY_GROUP_VM_STOPPING"},
+		{stoppingVMReader{err: errors.New("no")}, 502, "SECURITY_GROUP_PROVISION_FAILED"},
+	} {
+		f := newSGFixture(t, func(d *Dependencies) { d.NetworkStatusReader = c.reader })
+		f.expect("DELETE", "/security-groups/sg-web", "", c.status, c.code)
+		if len(f.provisioner.deletedGroups) != 0 || f.store.groupIndex("platform", "sg-web") < 0 {
+			t.Errorf("%s: the group was deleted", c.code)
+		}
+	}
+}
+
 func TestSecurityGroupChangesRollBack(t *testing.T) {
 	fail := func(d *Dependencies) {
 		d.NetworkProvisioner.(*recordingNetworkProvisioner).groupErr = errors.New("boom")

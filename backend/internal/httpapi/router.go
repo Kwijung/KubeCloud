@@ -104,6 +104,8 @@ type NetworkStatusReader interface {
 	HasExternalNetwork(ctx context.Context, name string) (bool, error)
 	// VirtualMachineIPs returns the address of each running VM of a project by VM ID.
 	VirtualMachineIPs(ctx context.Context, projectID string) (map[string]string, error)
+	// SecurityGroupHasInstance says whether a VM instance, one that is shutting down included, still has a group.
+	SecurityGroupHasInstance(ctx context.Context, group domain.SecurityGroup) (bool, error)
 	// ReadyFloatingIPs returns the cluster names of the floating IP attachments that work.
 	ReadyFloatingIPs(ctx context.Context) (map[string]bool, error)
 }
