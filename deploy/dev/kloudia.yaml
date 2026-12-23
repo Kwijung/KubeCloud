@@ -26,7 +26,7 @@ rules:
     resources: ["datavolumes/source"]
     verbs: ["create"]
   - apiGroups: ["kubeovn.io"]
-    resources: ["vpcs", "subnets", "vpc-nat-gateways", "iptables-eips", "iptables-snat-rules", "security-groups"]
+    resources: ["vpcs", "subnets", "vpc-nat-gateways", "iptables-eips", "iptables-snat-rules", "iptables-fip-rules", "security-groups"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["k8s.cni.cncf.io"]
     resources: ["network-attachment-definitions"]
@@ -134,6 +134,10 @@ spec:
               value: "true"
             - name: KLOUDIA_OVN_EXTERNAL_NETWORK
               value: ovn-vpc-external-network
+            # Addresses given to users as floating IPs, "first-last"; empty turns them off. See
+            # kube-ovn/external-network.sh, which excludes the same range from kube-ovn's own allocation.
+            - name: KLOUDIA_FLOATING_IP_RANGE
+              value: ""
             # How public subnets get out: eip (kube-ovn NAT gateway and EIPs on the external network above) or
             # node (a gateway pod per VPC masquerading to the node address; needs no external network, and
             # refuses the reserved ranges below, KLOUDIA_EGRESS_BLOCKED_CIDRS (default: every private and shared

@@ -29,9 +29,9 @@ func BuildVPCResource(network domain.Network) map[string]any {
 	}
 }
 
-// BuildSubnetResource builds a subnet's kube-ovn Subnet. A public subnet keeps the egress gateway's LAN address
-// out of dynamic allocation, so no VM takes it while the gateway is down or restarting; the gateway still gets
-// it as a static address.
+// BuildSubnetResource builds a subnet's kube-ovn Subnet. A public subnet keeps the LAN addresses of the egress
+// and floating IP gateways out of dynamic allocation, so no VM takes one while its gateway is down or not made
+// yet; the gateways still get them as static addresses.
 func BuildSubnetResource(namespace string, ovnVPCName string, subnet domain.Subnet) map[string]any {
 	spec := map[string]any{
 		"vpc":       ovnVPCName,
@@ -42,7 +42,11 @@ func BuildSubnetResource(namespace string, ovnVPCName string, subnet domain.Subn
 	}
 	if subnet.Type == "public" {
 		if lanIP, err := natGatewayLanIP(subnet); err == nil {
-			spec["excludeIps"] = []any{lanIP}
+			excluded := []any{lanIP}
+			if floating, err := floatingIPGatewayLanIP(subnet); err == nil {
+				excluded = append(excluded, floating)
+			}
+			spec["excludeIps"] = excluded
 		}
 	}
 	return map[string]any{

@@ -33,6 +33,7 @@ type fakeCatalogStore struct {
 	groups          []domain.SecurityGroupDetail
 	vmGroups        map[string][]domain.SecurityGroupRef
 	onAddRule       func()
+	floatingIPs     []domain.FloatingIP
 	groupErr        error // creating or deleting a group, or adding a rule
 }
 
