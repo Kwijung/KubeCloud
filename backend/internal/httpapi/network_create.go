@@ -172,3 +172,13 @@ func rollbackNetwork(ctx context.Context, store Store, provisioner NetworkProvis
 		log.Printf("roll back vpc %s resources: %v", network.ID, err)
 	}
 }
+
+// refuseWithoutVPCNetworking answers 409 when the cluster has no VPC networking: a VPC or subnet made there
+// would be a record no VM can use. Listing and deleting what is already there still work.
+func refuseWithoutVPCNetworking(w http.ResponseWriter, deps Dependencies) bool {
+	if !deps.VPCNetworkingUnavailable {
+		return false
+	}
+	writeError(w, http.StatusConflict, "VPC_NETWORKING_UNAVAILABLE", "this cluster has no VPC networking")
+	return true
+}

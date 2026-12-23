@@ -6,12 +6,13 @@ import { useNavigate } from "react-router-dom";
 import { ApiError, api } from "../api";
 import type { SubnetInput } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys } from "../app/queries";
+import { keys, useVPCNetworking } from "../app/queries";
 import type { Range } from "../cidr";
 import { contains, nextFreeBlock, overlaps, parseCidr } from "../cidr";
 import { fill } from "../format";
 import { useI18n } from "../i18n";
 import type { Messages } from "../i18n";
+import { NetworkingOffNotice } from "./networkingOff";
 import { Alert, Button, Card, DescriptionList, Field, IconButton, Input, PageHeader, Segmented } from "../ui";
 
 type SubnetRow = SubnetInput & { key: number };
@@ -23,6 +24,7 @@ const privateRanges = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"].map((cid
 export function VPCCreate() {
   const { t, errorText } = useI18n();
   const { projectId, projectName } = useProject();
+  const networking = useVPCNetworking();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
@@ -38,8 +40,9 @@ export function VPCCreate() {
   const nameError = name.trim() === "" ? undefined : namePattern.test(name.trim()) ? undefined : t.checkNameRule;
   const ranges = rows.map((row) => parseCidr(row.cidr));
   const rowErrors = rows.map((row, index) => checkSubnet(row, index, rows, ranges, vpc, t));
-  const block =
-    name.trim() === "" || nameError
+  const block = !networking
+    ? t.networkingOffTitle
+    : name.trim() === "" || nameError
       ? t.vpcFixName
       : cidrError
         ? t.vpcFixCidr
@@ -89,6 +92,7 @@ export function VPCCreate() {
         title={t.vpcCreate}
         subtitle={t.vpcCreateSubtitle}
       />
+      {!networking && <NetworkingOffNotice />}
       <div className="create-layout">
         <div className="stack">
           <Card title={t.vpcCreateBasics}>

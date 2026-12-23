@@ -2,16 +2,18 @@ import { Network, Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { projectPath, useProject } from "../app/Layout";
-import { useAllSubnets, useNetworks, useVMs } from "../app/queries";
+import { useAllSubnets, useNetworks, useVMs, useVPCNetworking } from "../app/queries";
 import { fill, formatDateTime } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, Empty, Input, PageHeader, Select, Spinner } from "../ui";
+import { NetworkingOffNotice } from "./networkingOff";
 import { SubnetAddDialog } from "./subnetParts";
 
 // Subnets lists the subnets of every VPC of the project in one table, and adds a subnet to a VPC the user picks.
 export function Subnets() {
   const { t, language, statusText, errorText } = useI18n();
   const { projectId, projectName } = useProject();
+  const networking = useVPCNetworking();
   const networks = useNetworks(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
   const vms = useVMs(projectId);
@@ -38,14 +40,15 @@ export function Subnets() {
           <Button
             variant="primary"
             icon={Plus}
-            disabled={!networks.isSuccess || networkList.length === 0 || subnets.loading || subnets.error !== undefined}
-            title={networks.isSuccess && networkList.length === 0 ? t.subnetNeedsVpc : undefined}
+            disabled={!networking || !networks.isSuccess || networkList.length === 0 || subnets.loading || subnets.error !== undefined}
+            title={!networking ? t.networkingOffTitle : networks.isSuccess && networkList.length === 0 ? t.subnetNeedsVpc : undefined}
             onClick={() => setAdding(true)}
           >
             {t.subnetAdd}
           </Button>
         }
       />
+      {!networking && <NetworkingOffNotice />}
       <Card flush>
         <div className="toolbar">
           <div className="toolbar-search row" style={{ flexWrap: "nowrap" }}>
@@ -77,7 +80,7 @@ export function Subnets() {
           </div>
         ) : all.length === 0 ? (
           <Empty icon={Network} title={t.subnetEmpty}>
-            {networkList.length === 0 ? <Link to={projectPath(projectId, "vpcs/new")}>{t.subnetNeedsVpc}</Link> : t.subnetListEmptyHint}
+            {!networking ? null : networkList.length === 0 ? <Link to={projectPath(projectId, "vpcs/new")}>{t.subnetNeedsVpc}</Link> : t.subnetListEmptyHint}
           </Empty>
         ) : visible.length === 0 ? (
           <Empty title={t.noMatch} />

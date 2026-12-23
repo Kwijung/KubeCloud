@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useNetworks, useVMs } from "../app/queries";
+import { keys, useNetworks, useVMs, useVPCNetworking } from "../app/queries";
 import { fill } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, Empty, IconButton, PageHeader, Spinner, useConfirm } from "../ui";
@@ -13,6 +13,7 @@ import { SubnetAddDialog } from "./subnetParts";
 export function VPCDetail() {
   const { t, statusText, errorText } = useI18n();
   const { projectId, projectName } = useProject();
+  const networking = useVPCNetworking();
   const networkId = useParams().networkId ?? "";
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -103,7 +104,13 @@ export function VPCDetail() {
         actions={
           <>
             {/* The dialog suggests a free range from the subnet list, so wait for it. */}
-            <Button variant="primary" icon={Plus} disabled={!subnets.isSuccess} onClick={() => setCreating(true)}>
+            <Button
+              variant="primary"
+              icon={Plus}
+              disabled={!networking || !subnets.isSuccess}
+              title={networking ? undefined : t.networkingOffTitle}
+              onClick={() => setCreating(true)}
+            >
               {t.subnetAdd}
             </Button>
             <Button variant="danger" icon={Trash2} loading={deleteVPC.isPending} onClick={removeVPC}>

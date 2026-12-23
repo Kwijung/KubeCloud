@@ -79,7 +79,7 @@ func main() {
 			log.Printf("network provisioning enabled: externalNetwork=%s", cfg.OVNExternalNetwork)
 		} else {
 			deps.VPCNetworkingUnavailable = true
-			log.Printf("network provisioning disabled: VPC/subnet records are stored without kube-ovn resources, and VMs cannot attach to subnets")
+			log.Printf("network provisioning disabled: VPCs and subnets cannot be created, and VMs use the default pod network")
 		}
 		handler = httpapi.NewRouterWithDependencies(deps)
 		log.Printf("kubevirt provisioning enabled: namespace=%s storageClass=%s", cfg.KubeVirtNamespace, cfg.KubeVirtStorageClassName)

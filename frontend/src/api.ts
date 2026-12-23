@@ -2,6 +2,9 @@ export type HealthResponse = {
   service: string;
   status: string;
   version: string;
+  // False when the cluster has no VPC networking: VMs then only use the default pod network. Absent from
+  // older APIs, which means true.
+  vpcNetworking?: boolean;
 };
 
 export type Project = {

@@ -178,7 +178,8 @@ DELETE /api/v1/projects/{projectID}/networks/{networkID}/subnets/{subnetID}
 - `SUBNET_IN_USE`
 - `SUBNET_HOSTS_NAT_GATEWAY` (다른 public 서브넷이 남아 있는데 NAT 게이트웨이 앵커 서브넷을 삭제하려 함)
 - `NETWORK_IN_USE`
-- `NETWORKING_UNAVAILABLE` (kube-ovn/Multus 미설치 또는 비활성)
+- `NETWORK_NAME_TAKEN`, `SUBNET_NAME_TAKEN` (409, 같은 ID가 되는 이름이 이미 있음)
+- `VPC_NETWORKING_UNAVAILABLE` (409, 네트워크 기능을 끄고 설치한 클러스터: VPC·서브넷 생성과 서브넷을 지정한 VM 생성을 거절한다. 조회·삭제는 된다. `GET /api/v1/health`의 `vpcNetworking: false`로 콘솔이 미리 알고 생성 버튼을 끈다)
 
 ## 7. 프로비저닝 흐름 (kubevirt 패키지)
 
