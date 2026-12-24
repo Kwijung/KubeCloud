@@ -6,7 +6,7 @@ metadata:
   name: kloudia
   namespace: flux-system
 spec:
-  url: https://github.com/Kwijung/KubeCloud
+  url: https://github.com/vldskj/KubeCloud
   ref:
     branch: deploy
   interval: 1m

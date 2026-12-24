@@ -24,9 +24,9 @@ rollout() {
 
 published() {
   local token
-  token=$(curl -sf "https://ghcr.io/token?scope=repository:kwijung/$1:pull" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+  token=$(curl -sf "https://ghcr.io/token?scope=repository:vldskj/$1:pull" | sed 's/.*"token":"\([^"]*\)".*/\1/')
   curl -sfo /dev/null -H "Authorization: Bearer $token" \
-    -H 'Accept: application/vnd.oci.image.index.v1+json' "https://ghcr.io/v2/kwijung/$1/manifests/$2"
+    -H 'Accept: application/vnd.oci.image.index.v1+json' "https://ghcr.io/v2/vldskj/$1/manifests/$2"
 }
 
 status() {

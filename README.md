@@ -155,8 +155,8 @@ KLOUDIA_E2E_API=http://<kloudia address>/api/v1 KUBECONFIG=<cluster kubeconfig> 
 Every push to any branch runs the tests, including the store tests against Postgres, and the console build
 (`.github/workflows/ci.yml`). When they pass, CI pushes linux/amd64 images tagged with the full commit hash:
 
-- `ghcr.io/kwijung/kloudia-api:<commit>`
-- `ghcr.io/kwijung/kloudia-web:<commit>`
+- `ghcr.io/vldskj/kloudia-api:<commit>`
+- `ghcr.io/vldskj/kloudia-web:<commit>`
 
 There is no `latest` or `dev` tag. An API image from CI reports its commit as `version` in `/api/v1/health`.
 The e2e tests need a real cluster and do not run in CI.
