@@ -136,8 +136,9 @@ func TestAttachFloatingIPKeepsLoadBalancerAddresses(t *testing.T) {
 	if err := p.AttachFloatingIP(context.Background(), "kloudia-vpc-x", attachedIP("a", "172.31.50.243", "10.0.0.5"), []domain.Subnet{lbSubnet("public")}); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := excludeIPs(applier.patchedResources[0]), []any{"10.0.0.254", "10.0.0.253", "10.0.0.252"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("excludeIps %v, want %v", got, want)
+	name := lbSubnet("public").OVNSubnetName + " "
+	if got, want := applier.reservedIPs, []string{name + "10.0.0.252", name + "10.0.0.254", name + "10.0.0.253"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("reserved %v, want %v", got, want)
 	}
 }
 

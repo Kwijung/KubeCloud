@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -290,6 +291,37 @@ func (a *DynamicApplier) Patch(ctx context.Context, resource map[string]any) err
 	return err
 }
 
+func (a *DynamicApplier) ReserveSubnetIPs(ctx context.Context, name string, ips []string) error {
+	if a == nil || a.client == nil {
+		return fmt.Errorf("dynamic client is not configured")
+	}
+	client := a.client.Resource(ovnSubnets)
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		subnet, err := client.Get(ctx, name, v1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		reserved, _, err := unstructured.NestedStringSlice(subnet.Object, "spec", "excludeIps")
+		if err != nil {
+			return err
+		}
+		before := len(reserved)
+		for _, ip := range ips {
+			if !slices.Contains(reserved, ip) {
+				reserved = append(reserved, ip)
+			}
+		}
+		if len(reserved) == before {
+			return nil
+		}
+		if err := unstructured.SetNestedStringSlice(subnet.Object, reserved, "spec", "excludeIps"); err != nil {
+			return err
+		}
+		_, err = client.Update(ctx, subnet, v1.UpdateOptions{})
+		return err
+	})
+}
+
 func (a *DynamicApplier) PatchPods(ctx context.Context, namespace string, selector string, patch map[string]any) error {
 	if a == nil || a.client == nil {
 		return fmt.Errorf("dynamic client is not configured")
@@ -414,7 +446,7 @@ func resourceMapping(resource map[string]any) (schema.GroupVersionResource, bool
 	case apiVersion == "kubeovn.io/v1" && kind == "Vpc":
 		return schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "vpcs"}, false, nil
 	case apiVersion == "kubeovn.io/v1" && kind == "Subnet":
-		return schema.GroupVersionResource{Group: "kubeovn.io", Version: "v1", Resource: "subnets"}, false, nil
+		return ovnSubnets, false, nil
 	case apiVersion == "k8s.cni.cncf.io/v1" && kind == "NetworkAttachmentDefinition":
 		return schema.GroupVersionResource{Group: "k8s.cni.cncf.io", Version: "v1", Resource: "network-attachment-definitions"}, true, nil
 	case apiVersion == "kubeovn.io/v1" && kind == "VpcNatGateway":

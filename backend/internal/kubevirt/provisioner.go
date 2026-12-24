@@ -20,6 +20,8 @@ type Applier interface {
 	DeleteAndWait(ctx context.Context, resource map[string]any, settle time.Duration) error
 	// Patch merge-patches resource onto the existing object with the same name.
 	Patch(ctx context.Context, resource map[string]any) error
+	// ReserveSubnetIPs adds addresses to those kube-ovn does not hand out in a Subnet, keeping the ones there.
+	ReserveSubnetIPs(ctx context.Context, name string, ips []string) error
 	// PatchPods merge-patches every unfinished pod that matches selector; matching none is not an error.
 	PatchPods(ctx context.Context, namespace string, selector string, patch map[string]any) error
 	// ListSecurityGroups names the kube-ovn SecurityGroups Kloudia manages, load balancers' included.

@@ -6,18 +6,11 @@
 set -euo pipefail
 
 commit=$1
-[[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "not a full commit hash: $commit" >&2; exit 1; }
 root=$(git rev-parse --show-toplevel)
 work=$(mktemp -d)
 trap 'git -C "$root" worktree remove --force "$work/branch" 2>/dev/null || true; rm -rf "$work"' EXIT
 
-# Render the commit itself, whatever is checked out.
-mkdir "$work/source"
-git -C "$root" archive "$commit" deploy | tar -x -C "$work/source"
-sed -i.bak "s/newTag: .*/newTag: $commit/" "$work/source/deploy/kvirt/kustomization.yaml"
-kubectl kustomize "$work/source/deploy/kvirt" > "$work/kloudia.yaml"
-[ "$(grep -c "image: ghcr.io/kwijung/kloudia-.*:$commit\$" "$work/kloudia.yaml")" -eq 2 ] ||
-  { echo "the manifests do not use both images of $commit" >&2; exit 1; }
+"$root/scripts/render-kvirt.sh" "$commit" > "$work/kloudia.yaml"
 
 if [ -n "$(git -C "$root" ls-remote origin refs/heads/deploy)" ]; then
   git -C "$root" fetch -q origin deploy
@@ -28,6 +21,16 @@ if [ -n "$(git -C "$root" ls-remote origin refs/heads/deploy)" ]; then
     echo "$deployed is already published and includes $commit"
     exit 0
   fi
+  # A version without a feature does not look after what users made with it, such as load balancers.
+  known=$(cd "$root" && ./scripts/db-tables.sh "$deployed")
+  kept=$(cd "$root" && ./scripts/db-tables.sh "$commit")
+  messages=$(git -C "$root" log --format=%B "$deployed..$commit")
+  for table in $(comm -23 <(echo "$known") <(echo "$kept")); do
+    grep -qx "Removes-Table: $table" <<<"$messages" && continue
+    echo "$commit does not know the table $table, which $deployed uses. Delete what is in it through the console," \
+      "then push a commit with the line \"Removes-Table: $table\" in its message." >&2
+    exit 1
+  done
 else
   git -C "$root" worktree add -q --detach "$work/branch" "$commit"
   git -C "$work/branch" checkout -q --orphan "deploy-$(basename "$work")"
