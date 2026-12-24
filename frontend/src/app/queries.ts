@@ -57,7 +57,7 @@ export function useVMs(projectId: string) {
   });
 }
 
-const busyVolumeStatuses = new Set(["Creating", "Attaching", "Detaching"]);
+const busyVolumeStatuses = new Set(["Creating", "Attaching", "Detaching", "Reverting"]);
 
 export function isVolumeBusy(status: string) {
   return busyVolumeStatuses.has(status);

@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Camera, Plus, Trash2 } from "lucide-react";
+import { Camera, History, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
@@ -7,7 +7,7 @@ import { projectPath, useProject } from "../app/Layout";
 import { BUSY_REFRESH_MS, keys, LIST_REFRESH_MS, useVMs, useVolumes } from "../app/queries";
 import { fill, formatBytes, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
-import { RestoreSnapshotDialog, SnapshotStatus, snapshotStatusText, storedText, useSnapshotRefresh } from "./snapshotParts";
+import { RestoreSnapshotDialog, revertBlockReason, RevertDialog, SnapshotStatus, snapshotStatusText, storedText, useSnapshotRefresh } from "./snapshotParts";
 import { VolumeStatus } from "./volumeParts";
 import { Alert, Button, Card, DescriptionList, Empty, PageHeader, Spinner, useConfirm } from "../ui";
 
@@ -21,6 +21,7 @@ export function SnapshotDetail() {
   const vms = useVMs(projectId);
   const volumes = useVolumes(projectId);
   const [restoring, setRestoring] = useState(false);
+  const [reverting, setReverting] = useState(false);
   const detail = useQuery({
     queryKey: [...keys.snapshots(projectId), snapshotId],
     queryFn: () => api.snapshot(projectId, snapshotId),
@@ -53,6 +54,12 @@ export function SnapshotDetail() {
   const source = volumes.data?.find((v) => v.id === snapshot.volumeId);
   const made = (volumes.data ?? []).filter((v) => v.sourceSnapshotId === snapshot.id);
   const restoringNow = made.some((v) => v.status === "Creating");
+  const revertingNow = (volumes.data ?? []).some((v) => v.revertingTo === snapshot.id);
+  const revertBlocked = !source
+    ? undefined
+    : snapshot.status !== "Ready"
+      ? t.snapRestoreNotReady
+      : revertBlockReason(t, source, [snapshot]);
 
   async function onDelete() {
     const ok = await confirm({
@@ -89,11 +96,16 @@ export function SnapshotDetail() {
             >
               {t.snapRestore}
             </Button>
+            {source && (
+              <Button icon={History} disabled={Boolean(revertBlocked)} title={revertBlocked} onClick={() => setReverting(true)}>
+                {t.revertFromSnapshot}
+              </Button>
+            )}
             <Button
               variant="danger"
               icon={Trash2}
-              disabled={restoringNow}
-              title={restoringNow ? t.snapSkipRestoring : undefined}
+              disabled={restoringNow || revertingNow}
+              title={restoringNow ? t.snapSkipRestoring : revertingNow ? t.snapSkipReverting : undefined}
               loading={remove.isPending}
               onClick={onDelete}
             >
@@ -144,6 +156,9 @@ export function SnapshotDetail() {
         </Card>
       </div>
 
+      {reverting && source && (
+        <RevertDialog projectId={projectId} volume={source} snapshots={[snapshot]} initial={snapshot.id} onClose={() => setReverting(false)} />
+      )}
       {restoring && (
         <RestoreSnapshotDialog
           projectId={projectId}

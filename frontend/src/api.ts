@@ -237,11 +237,13 @@ export type Volume = {
   name: string;
   sizeBytes: number;
   vmId?: string; // the attached VM
-  // Creating | Available | Attaching | InUse | Detaching | Failed | Missing
+  // Creating | Available | Attaching | InUse | Detaching | Reverting | Failed | Missing
   status: string;
   statusMessage?: string;
   devicePath?: string; // where an attached volume shows up inside the guest
   sourceSnapshotId?: string; // the snapshot it was made from
+  revertingTo?: string; // the snapshot it is being reverted to
+  revertError?: string; // why the last revert failed
   createdAt: string;
 };
 
@@ -391,6 +393,9 @@ export const api = {
   createSnapshot: (projectId: string, input: { name: string; volumeId: string }) =>
     data<Snapshot>("POST", `/projects/${projectId}/snapshots`, input),
   deleteSnapshot: (projectId: string, snapshotId: string) => request<void>("DELETE", `/projects/${projectId}/snapshots/${snapshotId}`),
+  revertVolume: (projectId: string, volumeId: string, snapshotId: string) =>
+    request<Volume>("POST", `/projects/${projectId}/volumes/${volumeId}/revert`, { snapshotId }),
+  cancelRevert: (projectId: string, volumeId: string) => request<void>("DELETE", `/projects/${projectId}/volumes/${volumeId}/revert`),
 
   admin: {
     machineTypes: () => data<MachineType[]>("GET", "/admin/machine-types"),
