@@ -1075,7 +1075,7 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			case errors.Is(err, storepkg.ErrNotFound):
 				writeError(w, http.StatusNotFound, "SUBNET_NOT_FOUND", "subnet was not found")
 			case errors.Is(err, storepkg.ErrSubnetInUse):
-				writeError(w, http.StatusConflict, "SUBNET_IN_USE", "subnet still has virtual machines attached")
+				writeError(w, http.StatusConflict, "SUBNET_IN_USE", "subnet is still in use")
 			case errors.Is(err, storepkg.ErrSubnetHostsNATGateway):
 				writeError(w, http.StatusConflict, "SUBNET_HOSTS_NAT_GATEWAY", "subnet hosts the vpc nat gateway; delete the other public subnets first")
 			default:
