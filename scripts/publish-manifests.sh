@@ -21,6 +21,16 @@ if [ -n "$(git -C "$root" ls-remote origin refs/heads/deploy)" ]; then
     echo "$deployed is already published and includes $commit"
     exit 0
   fi
+  # A version without a feature does not look after what users made with it, such as load balancers.
+  known=$(cd "$root" && ./scripts/db-tables.sh "$deployed")
+  kept=$(cd "$root" && ./scripts/db-tables.sh "$commit")
+  messages=$(git -C "$root" log --format=%B "$deployed..$commit")
+  for table in $(comm -23 <(echo "$known") <(echo "$kept")); do
+    grep -qx "Removes-Table: $table" <<<"$messages" && continue
+    echo "$commit does not know the table $table, which $deployed uses. Delete what is in it through the console," \
+      "then push a commit with the line \"Removes-Table: $table\" in its message." >&2
+    exit 1
+  done
 else
   git -C "$root" worktree add -q --detach "$work/branch" "$commit"
   git -C "$work/branch" checkout -q --orphan "deploy-$(basename "$work")"

@@ -5,7 +5,8 @@
 #   ./scripts/kvirt.sh try      stop Flux and deploy the pushed commit of the current branch
 #   ./scripts/kvirt.sh done     go back to main and give the cluster free again
 #
-# try may be repeated after another push. "done --force" frees a cluster another branch left behind.
+# try may be repeated after another push. done refuses while tables only the branch knows have rows, as main would
+# not look after what they describe. "done --force" goes back all the same, also when another branch has the cluster.
 # KLOUDIA_KUBECTL is the kubectl command that reaches the cluster (default: kubectl).
 set -euo pipefail
 
@@ -67,26 +68,42 @@ try() {
   echo "running $commit; ./scripts/kvirt.sh done when finished"
 }
 
+# Tables of the running commit that main does not know and that have rows.
+unknown_to_main() {
+  local running table
+  running=$(k -n kloudia-system get deploy kloudia-api -o 'jsonpath={.spec.template.spec.containers[0].image}')
+  running=${running##*:}
+  git cat-file -e "$running^{commit}" 2>/dev/null || fail "cannot tell which tables $running has; it is not a commit here"
+  for table in $(comm -23 <(./scripts/db-tables.sh "$running") <(./scripts/db-tables.sh "$1")); do
+    [ "$(k -n kloudia-system exec deploy/kloudia-postgres -- \
+      psql -U kloudia -d kloudia -Atc "SELECT count(*) FROM $table" </dev/null)" = 0 ] || echo "$table"
+  done
+}
+
 finish() {
-  local branch held resume
+  local branch held resume left
   held=$(holder)
   [ -n "$held" ] || fail "nobody holds the cluster"
   branch=$(git symbolic-ref --short HEAD || true)
   [ "$held" = "$branch" ] || [ "${1:-}" = --force ] || fail "$held holds the cluster, not $branch"
-  git fetch -q origin deploy
-  git show FETCH_HEAD:kvirt/kloudia.yaml | k apply -f -
+  git fetch -q origin
+  if [ "${1:-}" != --force ]; then
+    left=$(unknown_to_main "$(git show origin/deploy:COMMIT)")
+    [ -z "$left" ] || fail "delete what is in these first, main does not know them:" "$left"
+  fi
+  git show origin/deploy:kvirt/kloudia.yaml | k apply -f -
   rollout
   resume=$(flux get -o 'jsonpath={.metadata.annotations.kloudia\.io/trial-resume}')
   if [ "$resume" = true ]; then
     flux patch --type=merge -p '{"spec":{"suspend":false}}' >/dev/null
   fi
   flux annotate kloudia.io/trial- kloudia.io/trial-resume- >/dev/null
-  echo "back on main, $(git show FETCH_HEAD:COMMIT); objects and tables only $held adds are still there"
+  echo "back on main, $(git show origin/deploy:COMMIT); objects and tables only $held adds are still there"
 }
 
 case "${1:-}" in
   status) status ;;
   try) try ;;
   done) finish "${2:-}" ;;
-  *) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 1 ;;
+  *) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

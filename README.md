@@ -139,7 +139,9 @@ The e2e tests need a real cluster and do not run in CI.
 `deploy/kvirt` holds the settings of http://192.168.140.99 on top of `deploy/dev/kloudia.yaml`. When a commit on
 `main` passes CI and its images are pushed, CI renders these manifests with its hash and commits them to the
 `deploy` branch. Flux (`deploy/flux/kvirt.yaml`), once installed and connected, applies that branch to the cluster.
-Undo a deploy with `git revert` on `main`.
+Undo a deploy with `git revert` on `main`. If that takes a feature with database tables away, CI refuses to
+publish it: delete what users made with the feature first, then push a commit whose message has a line
+`Removes-Table: <table>` for each.
 
 Flux reverts what is changed by hand. To try a branch on this cluster, merge `main` into it, push, wait for CI, and:
 
@@ -150,7 +152,7 @@ Flux reverts what is changed by hand. To try a branch on this cluster, merge `ma
 ```
 
 Only one branch at a time gets the cluster; `try` refuses while another one holds it. `done` does not remove
-objects or database tables that only the branch adds.
+objects or database tables that only the branch adds, and refuses while such a table has rows.
 
 To apply by hand, set `newTag` in `deploy/kvirt/kustomization.yaml` to a commit whose CI passed, then:
 
