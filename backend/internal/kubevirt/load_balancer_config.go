@@ -80,7 +80,7 @@ while kill -0 $pid 2>/dev/null; do
       used=$(cat /sys/fs/cgroup/memory.current)
       if [ "${used:-999999999}" -gt 209715200 ]; then
         sed -i 's/^  mworker-max-reloads .*/  mworker-max-reloads 0/' /tmp/live.cfg
-        echo "memory is short, closing the connections of old processes"
+        echo "memory in use: ${used:-unknown}, closing the connections of old processes"
       fi
       kill -USR2 $pid
       echo "reload requested"
