@@ -5,8 +5,8 @@
 #   ./scripts/kvirt.sh try      stop Flux and deploy the pushed commit of the current branch
 #   ./scripts/kvirt.sh done     go back to main and give the cluster free again
 #
-# try may be repeated after another push. done refuses while tables only the branch knows have rows, as main would
-# not look after what they describe. "done --force" goes back all the same, also when another branch has the cluster.
+# try may be repeated after another push. done refuses while the database has what only the branch knows, as main
+# would not look after it (deploy/rollback-checks/README.md). "done --force" goes back all the same, also when another branch has the cluster.
 # KLOUDIA_KUBECTL is the kubectl command that reaches the cluster (default: kubectl).
 set -euo pipefail
 
@@ -68,15 +68,24 @@ try() {
   echo "running $commit; ./scripts/kvirt.sh done when finished"
 }
 
-# Tables of the running commit that main does not know and that have rows.
+sql() { k -n kloudia-system exec -i deploy/kloudia-postgres -- \
+  env PGOPTIONS='-c default_transaction_read_only=on' psql -U kloudia -d kloudia -v ON_ERROR_STOP=1 -At; }
+
+checks() { git ls-tree --name-only "$1:deploy/rollback-checks" 2>/dev/null | grep '\.sql$' | sort || true; }
+
+# What the running commit has in the database that main does not know: tables with rows, and rollback checks
+# that return any.
 unknown_to_main() {
-  local running table
+  local running table check rows
   running=$(k -n kloudia-system get deploy kloudia-api -o 'jsonpath={.spec.template.spec.containers[0].image}')
   running=${running##*:}
   git cat-file -e "$running^{commit}" 2>/dev/null || fail "cannot tell which tables $running has; it is not a commit here"
   for table in $(comm -23 <(./scripts/db-tables.sh "$running") <(./scripts/db-tables.sh "$1")); do
-    [ "$(k -n kloudia-system exec deploy/kloudia-postgres -- \
-      psql -U kloudia -d kloudia -Atc "SELECT count(*) FROM $table" </dev/null)" = 0 ] || echo "$table"
+    [ "$(sql <<<"SELECT count(*) FROM $table")" = 0 ] || echo "$table"
+  done
+  for check in $(comm -23 <(checks "$running") <(checks "$1")); do
+    rows=$(git show "$running:deploy/rollback-checks/$check" | sql) || rows="the query failed"
+    [ -z "$rows" ] || echo "$check: $rows"
   done
 }
 

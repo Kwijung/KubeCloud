@@ -160,7 +160,7 @@ The e2e tests need a real cluster and do not run in CI.
 `deploy` branch. Flux (`deploy/flux/kvirt.yaml`), once installed and connected, applies that branch to the cluster.
 Undo a deploy with `git revert` on `main`. If that takes a feature with database tables away, CI refuses to
 publish it: delete what users made with the feature first, then push a commit whose message has a line
-`Removes-Table: <table>` for each.
+`Removes-Table: <table>` for each. `deploy/rollback-checks` covers features without tables of their own.
 
 Flux reverts what is changed by hand. To try a branch on this cluster, merge `main` into it, push, wait for CI, and:
 
