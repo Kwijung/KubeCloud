@@ -94,7 +94,7 @@ func (s loadBalancerRoutes) lastApplied(id string) appliedState {
 	return state
 }
 
-// setTargetAddresses fills in the addresses of the targets that run. One reported without a valid address keeps
+// setTargetAddresses fills in the addresses of the targets that run. One without a known, valid address keeps
 // the last one written; known is false when there is a target for which that is not known either.
 func (s loadBalancerRoutes) setTargetAddresses(lb domain.LoadBalancer, reported map[string]string) (known bool) {
 	last := s.lastApplied(lb.ID).addresses
@@ -118,7 +118,7 @@ func (s loadBalancerRoutes) setTargetAddresses(lb domain.LoadBalancer, reported 
 	return known
 }
 
-var errTargetAddressUnknown = errors.New("a running target is reported without an address")
+var errTargetAddressUnknown = errors.New("the address of a running target is not known")
 
 // apply writes a load balancer, as just read from the database, to the cluster with its targets' current
 // addresses. When those cannot be read it changes nothing: without them all targets would be cut off. A single

@@ -24,8 +24,11 @@ var (
 	vmInstances       = schema.GroupVersionResource{Group: "kubevirt.io", Version: "v1", Resource: "virtualmachineinstances"}
 )
 
-// VirtualMachineIPs returns the address of each running VM of a project by VM ID. It is empty for one that runs
-// but is reported without an address. A VM that is off or still starting is left out.
+// VirtualMachineIPs returns the address kube-ovn gave each running VM of a project in its VPC, by VM ID. It is
+// empty for one whose address cannot be told. A VM that is off or still starting is left out.
+//
+// The address comes from the VM's pod, not from the instance's status, which the guest agent has a say in, and
+// not from kube-ovn's IP objects, which can outlive their pod.
 func (r *StatusReader) VirtualMachineIPs(ctx context.Context, projectID string) (map[string]string, error) {
 	if r == nil || r.client == nil {
 		return nil, nil
@@ -34,17 +37,50 @@ func (r *StatusReader) VirtualMachineIPs(ctx context.Context, projectID string) 
 	if err != nil {
 		return nil, err
 	}
+	pods, err := r.client.Resource(corePods).Namespace(r.namespace).List(ctx, metav1.ListOptions{LabelSelector: "kubevirt.io=virt-launcher,kloudia.io/project=" + projectID})
+	if err != nil {
+		return nil, err
+	}
+	podsOf := map[string][]unstructured.Unstructured{} // by the instance's UID
+	for _, pod := range pods.Items {
+		uid := pod.GetLabels()["kubevirt.io/created-by"]
+		podsOf[uid] = append(podsOf[uid], pod)
+	}
 	ips := map[string]string{}
 	for i := range list.Items {
-		if list.Items[i].GetDeletionTimestamp() != nil { // its address is about to be free, or another VM's
+		vmi := &list.Items[i]
+		if vmi.GetDeletionTimestamp() != nil { // its address is about to be free, or another VM's
 			continue
 		}
-		phase, _, _ := unstructured.NestedString(list.Items[i].Object, "status", "phase")
-		if ip := instanceIP(&list.Items[i]); ip != "" || phase == "Running" {
-			ips[list.Items[i].GetName()] = ip
+		if phase, _, _ := unstructured.NestedString(vmi.Object, "status", "phase"); phase == "Running" {
+			ips[vmi.GetName()] = assignedIP(vmi, podsOf[string(vmi.GetUID())])
 		}
 	}
 	return ips, nil
+}
+
+// assignedIP is the address kube-ovn wrote on the pod a VM instance runs in, for the instance's first network.
+// During a live migration there is a second pod, on another node.
+func assignedIP(vmi *unstructured.Unstructured, pods []unstructured.Unstructured) string {
+	networks, _, _ := unstructured.NestedSlice(vmi.Object, "spec", "networks")
+	if len(networks) == 0 {
+		return ""
+	}
+	first, _ := networks[0].(map[string]any)
+	nad, _, _ := unstructured.NestedString(first, "multus", "networkName")
+	namespace, name, ok := strings.Cut(nad, "/")
+	if !ok { // not in a VPC
+		return ""
+	}
+	node, _, _ := unstructured.NestedString(vmi.Object, "status", "nodeName")
+	for i := range pods {
+		if on, _, _ := unstructured.NestedString(pods[i].Object, "spec", "nodeName"); on != "" && on == node {
+			if phase, _, _ := unstructured.NestedString(pods[i].Object, "status", "phase"); phase == "Running" {
+				return pods[i].GetAnnotations()[fmt.Sprintf("%s.%s.ovn.kubernetes.io/ip_address", name, namespace)]
+			}
+		}
+	}
+	return ""
 }
 
 // SecurityGroupsInUse says whether a VM instance of a project, one that is shutting down included, still has any
@@ -71,7 +107,7 @@ func (r *StatusReader) SecurityGroupsInUse(ctx context.Context, projectID string
 	return false, nil
 }
 
-// instanceIP is the address of a VM instance's first interface.
+// instanceIP is the address of a VM instance's first interface as reported, for showing.
 func instanceIP(vmi *unstructured.Unstructured) string {
 	interfaces, _, _ := unstructured.NestedSlice(vmi.Object, "status", "interfaces")
 	if len(interfaces) == 0 {
