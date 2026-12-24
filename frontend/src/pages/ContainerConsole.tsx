@@ -145,8 +145,10 @@ export function ContainerLogs({ projectId, container }: { projectId: string; con
     // Output comes in many small pieces: the page shows them a few times a second.
     let shown = "";
     let received = "";
+    let answered = false; // since the page last showed something
     const show = window.setInterval(() => {
-      if (received !== shown) {
+      if (answered || received !== shown) {
+        answered = false;
         shown = received;
         setText(shown);
         setLoaded(true);
@@ -158,6 +160,9 @@ export function ContainerLogs({ projectId, container }: { projectId: string; con
         const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
         // The answer starts over with the last lines, so what an earlier one gave is replaced.
         let current = "";
+        received = "";
+        answered = true;
+        setError("");
         for (;;) {
           const { done, value } = await reader.read();
           if (done) {
@@ -169,7 +174,6 @@ export function ContainerLogs({ projectId, container }: { projectId: string; con
         received = current;
         shown = current;
         setText(current);
-        setError("");
         setLoaded(true);
       } catch (failure) {
         if (abort.signal.aborted) {

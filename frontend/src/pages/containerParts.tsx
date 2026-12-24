@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import type { Container, RestartPolicy } from "../api";
 import { keys } from "../app/queries";
-import { fill, formatBytes } from "../format";
+import { fill } from "../format";
 import { useI18n } from "../i18n";
 import type { Messages } from "../i18n";
 import { Badge } from "../ui";
@@ -81,7 +81,9 @@ export function containerFailure(t: Messages, c: Container): { title: string; bo
 }
 
 export function formatGB(bytes: number) {
-  return formatBytes(bytes).replace("iB", "B");
+  const gb = bytes / 1024 ** 3;
+  // Two decimals, as sizes come in quarters.
+  return gb < 1 ? `${Math.round(gb * 1024)} MB` : `${Number(gb.toFixed(2))} GB`;
 }
 
 export function sizeText({ cpuMillis, memoryBytes }: { cpuMillis: number; memoryBytes: number }) {
