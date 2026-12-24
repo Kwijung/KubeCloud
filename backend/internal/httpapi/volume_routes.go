@@ -57,6 +57,9 @@ func checkNewVolumes(volumes []domain.CreateVolumeInput) error {
 		if err := storepkg.ValidateVolumeInput(v); err != nil {
 			return fmt.Errorf("volume %q: %w", v.Name, err)
 		}
+		if v.SnapshotID != "" {
+			return fmt.Errorf("volume %q: a new virtual machine's volumes start blank; make volumes from snapshots on their own", v.Name)
+		}
 		name := strings.TrimSpace(v.Name)
 		if seen[name] {
 			return fmt.Errorf("volume %q is listed twice", name)
