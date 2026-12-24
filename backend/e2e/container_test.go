@@ -181,7 +181,9 @@ func TestContainers(t *testing.T) {
 	if now := c.wait(broken.ID, "Error"); now.Reason != "START_FAILED" {
 		t.Errorf("a program that is not there: %+v", now)
 	} else {
-		t.Logf("a program that is not there: %s", now.Message)
+		if now.Message != "the file /no/such/program was not found" {
+			t.Errorf("a program that is not there: %q", now.Message)
+		}
 	}
 	c.wait(bare.ID, "Running")
 	noShell := e.openStream(t, base+"/containers/"+bare.ID+"/console/stream")
@@ -379,14 +381,18 @@ func TestContainers(t *testing.T) {
 	unchanged(c.change(web.ID, http.MethodPost, "/start", nil, "Running"), "started")
 	waitTarget("healthy")
 
-	// A browser that goes away without a word: does its shell end?
+	// A browser that goes away without a word: its shell ends, and what runs in it.
 	shell = c.shell(web.ID)
-	lost := c.shell(web.ID)
+	lost, idle := c.shell(web.ID), c.shell(web.ID)
 	lost.send("sleep 4242\n")
 	time.Sleep(time.Second)
 	_ = lost.conn.UnderlyingConn().Close()
-	_, out = shell.run("sleep 5; ps | grep '[s]leep 4242'", 20*time.Second)
-	t.Logf("processes of a console 5 s after it was cut: %q", strings.TrimSpace(out[strings.Index(out, "\n")+1:]))
+	_ = idle.conn.UnderlyingConn().Close()
+	took := within(t, time.Minute, "the shells of lost consoles to end", func() (bool, string) {
+		_, out := shell.run("ps | grep -c '[s]leep 4242\\|[k]loudia-console'", 20*time.Second)
+		return strings.Contains(out, "\n1\n"), out // the console that asks is left
+	})
+	t.Logf("shells of lost consoles end after %s", took)
 
 	// Deleting takes it off the load balancer and the floating IP, and frees the address.
 	if status := e.call(t, http.MethodDelete, base+"/networks/"+network+"/subnets/"+subnet, nil, nil); status != http.StatusConflict {

@@ -191,3 +191,17 @@ func TestContainersAvailable(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeMessage(t *testing.T) {
+	for text, want := range map[string]string{
+		// Kata 4.5.0 on kvirt, 2026-12-24
+		`failed to create shim task: Others("failed to handle message create container\n\nCaused by:\n    0: agent create container\n    1: rpc status: Status { code: INTERNAL, message: \"the file /no/such/program was not found\\n\\nStack backtrace:\\n   0: <unknown>\", details: [] }\n\nStack backtrace:\n   0: <anyhow>")`: "the file /no/such/program was not found",
+		"it broke\n\nStack backtrace:\n 0: x":                       "it broke",
+		`exec: "nope": executable file not found in $PATH: unknown`: `exec: "nope": executable file not found in $PATH: unknown`,
+		"": "",
+	} {
+		if got := runtimeMessage(text); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}

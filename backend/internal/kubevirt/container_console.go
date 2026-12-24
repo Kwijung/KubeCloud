@@ -2,6 +2,7 @@ package kubevirt
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -35,16 +36,33 @@ const (
 // consolePingEvery is consolePingInterval, but for tests.
 var consolePingEvery = consolePingInterval
 
-// containerShell runs bash when the image has it and sh otherwise.
-var containerShell = []string{"/bin/sh", "-c", "export TERM=xterm-256color; command -v bash >/dev/null 2>&1 && exec bash; exec sh"}
+const shellPath = "/bin/sh"
 
-// execFunc runs containerShell in a container on a terminal until it ends or ctx does.
-type execFunc func(ctx context.Context, id string, streams remotecommand.StreamOptions) error
+// consoleShell runs bash when the image has it and sh otherwise. The sh around it owns the terminal, and session
+// is on its command line for hangUp to find it.
+func consoleShell(session string) []string {
+	return []string{shellPath, "-c", "export TERM=xterm-256color; if command -v bash >/dev/null 2>&1; then bash; else sh; fi; exit $?", session}
+}
+
+// hangUp kills the owner of a session's terminal, upon which the kernel hangs the terminal up: what runs in the
+// foreground gets SIGHUP and the shell can read no more. Without it both go on when the browser is gone, as the
+// container runtime only stops passing on what they print.
+func hangUp(session string) []string {
+	return []string{shellPath, "-c", `for f in /proc/[0-9]*/cmdline; do
+  p=${f#/proc/}; p=${p%/cmdline}
+  if [ "$p" != $$ ] && grep -qs "$0" "$f"; then kill -9 "$p"; fi
+done`, session}
+}
+
+const hangUpTimeout = 15 * time.Second
+
+// execFunc runs a command in a container until it ends or ctx does.
+type execFunc func(ctx context.Context, id string, command []string, streams remotecommand.StreamOptions) error
 
 func clusterExec(cfg *rest.Config, client kubernetes.Interface, namespace string) execFunc {
-	return func(ctx context.Context, id string, streams remotecommand.StreamOptions) error {
+	return func(ctx context.Context, id string, command []string, streams remotecommand.StreamOptions) error {
 		url := client.CoreV1().RESTClient().Post().Namespace(namespace).Resource("pods").Name(containerPodName(id)).SubResource("exec").
-			VersionedParams(&corev1.PodExecOptions{Container: userContainer, Command: containerShell, Stdin: true, Stdout: true, TTY: true}, scheme.ParameterCodec).URL()
+			VersionedParams(&corev1.PodExecOptions{Container: userContainer, Command: command, Stdin: streams.Stdin != nil, Stdout: true, TTY: streams.Tty}, scheme.ParameterCodec).URL()
 		// An API server from before 1.29 takes only the older protocol.
 		spdy, err := remotecommand.NewSPDYExecutor(cfg, http.MethodPost, url)
 		if err != nil {
@@ -135,11 +153,20 @@ func (c *ContainerCluster) StreamConsole(w http.ResponseWriter, r *http.Request,
 	go pingConsole(ctx, cancel, conn, consolePingEvery)
 
 	output := &socketWriter{end: cancel, conn: conn}
-	err = c.exec(ctx, id, remotecommand.StreamOptions{Stdin: typed, Stdout: output, Tty: true, TerminalSizeQueue: sizes})
+	session := "kloudia-console-" + rand.Text()
+	err = c.exec(ctx, id, consoleShell(session), remotecommand.StreamOptions{Stdin: typed, Stdout: output, Tty: true, TerminalSizeQueue: sizes})
+	if ctx.Err() != nil { // the browser went first
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hangUpTimeout)
+		defer cancel()
+		if err := c.exec(ctx, id, hangUp(session), remotecommand.StreamOptions{Stdout: io.Discard}); err != nil {
+			log.Printf("hang up the console of container %s: %v", id, err)
+		}
+		return nil
+	}
 	code, reason := websocket.CloseNormalClosure, ""
 	var exited exec.ExitError
 	switch {
-	case err == nil, ctx.Err() != nil:
+	case err == nil:
 	case !output.wrote && noShell(err):
 		code, reason = ConsoleNoShellCloseCode, "the image has no shell"
 	case errors.As(err, &exited):
@@ -159,7 +186,7 @@ func noShell(err error) bool {
 		return true
 	}
 	text := strings.ToLower(err.Error())
-	return strings.Contains(text, "no such file") || strings.Contains(text, "not found in $path") || strings.Contains(text, "enoent")
+	return strings.Contains(text, shellPath+" was not found") || strings.Contains(text, "no such file") || strings.Contains(text, "not found in $path") || strings.Contains(text, "enoent")
 }
 
 // readConsole passes on what the browser sends until it is gone.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -251,7 +252,7 @@ func containerPod(pod *corev1.Pod) domain.ContainerPod {
 			p.Exit = &domain.ContainerExit{Code: int(ended.ExitCode), Message: exitMessage(ended), FinishedAt: ended.FinishedAt.Time}
 		}
 		if waiting := status.State.Waiting; waiting != nil {
-			p.Waiting, p.Message = waiting.Reason, waiting.Message
+			p.Waiting, p.Message = waiting.Reason, runtimeMessage(waiting.Message)
 		}
 		if running := status.State.Running; running != nil {
 			p.Running = true
@@ -291,7 +292,19 @@ func exitMessage(ended *corev1.ContainerStateTerminated) string {
 	if reason == "Completed" || reason == "Error" {
 		reason = ""
 	}
-	return strings.Trim(reason+": "+strings.TrimSpace(ended.Message), ": ")
+	return strings.Trim(reason+": "+strings.TrimSpace(runtimeMessage(ended.Message)), ": ")
+}
+
+// agentMessage finds what went wrong in an error of Kata, which wraps it in stack traces:
+// ... Status { code: INTERNAL, message: \"the file /app was not found\\n\\nStack backtrace: ...
+var agentMessage = regexp.MustCompile(`message: \\*"(.+?)(?:\\+n|\\*")`)
+
+func runtimeMessage(text string) string {
+	if found := agentMessage.FindStringSubmatch(text); found != nil {
+		return found[1]
+	}
+	text, _, _ = strings.Cut(text, "Stack backtrace:")
+	return strings.TrimSpace(text)
 }
 
 // Logs returns the last lines of a container's current run, and with follow what comes after them until the
