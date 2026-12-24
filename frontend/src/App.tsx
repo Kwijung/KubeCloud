@@ -8,6 +8,10 @@ import { PublicImages } from "./pages/admin/PublicImages";
 import { Dashboard } from "./pages/Dashboard";
 import { FloatingIPs } from "./pages/FloatingIPs";
 import { Images } from "./pages/Images";
+import { LoadBalancerCreate } from "./pages/LoadBalancerCreate";
+import { LoadBalancerDetail } from "./pages/LoadBalancerDetail";
+import { LoadBalancerListenerEdit } from "./pages/LoadBalancerListenerEdit";
+import { LoadBalancers } from "./pages/LoadBalancers";
 import { SecurityGroupDetail } from "./pages/SecurityGroupDetail";
 import { SecurityGroupRuleAdd } from "./pages/SecurityGroupRuleAdd";
 import { SecurityGroups } from "./pages/SecurityGroups";
@@ -46,6 +50,11 @@ export function App() {
         <Route path="security-groups/:groupId" element={<SecurityGroupDetail />} />
         <Route path="security-groups/:groupId/rules/new" element={<SecurityGroupRuleAdd />} />
         <Route path="floating-ips" element={<FloatingIPs />} />
+        <Route path="load-balancers" element={<LoadBalancers />} />
+        <Route path="load-balancers/new" element={<LoadBalancerCreate />} />
+        <Route path="load-balancers/:loadBalancerId" element={<LoadBalancerDetail />} />
+        <Route path="load-balancers/:loadBalancerId/listeners/new" element={<LoadBalancerListenerEdit />} />
+        <Route path="load-balancers/:loadBalancerId/listeners/:port" element={<LoadBalancerListenerEdit />} />
         <Route path="volumes" element={<VolumeList />} />
         <Route path="volumes/:volumeId" element={<VolumeDetail />} />
         <Route path="snapshots" element={<SnapshotList />} />

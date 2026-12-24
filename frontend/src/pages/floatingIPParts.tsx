@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../api";
-import type { FloatingIP } from "../api";
-import { keys, useAllSubnets, useFloatingIPs, useNetworks, useVMs } from "../app/queries";
+import type { FloatingIP, FloatingIPTargetType } from "../api";
+import { keys, useAllSubnets, useFloatingIPs, useLoadBalancers, useNetworks, useVMs } from "../app/queries";
 import { fill } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Field, Modal, Select, useConfirm } from "../ui";
@@ -17,12 +17,13 @@ export function FloatingIPStatus({ status }: { status: string }) {
   );
 }
 
-// useRefreshFloatingIPs reloads the floating IPs and the VMs that show them.
+// useRefreshFloatingIPs reloads the floating IPs and the VMs and load balancers that show them.
 function useRefreshFloatingIPs(projectId: string) {
   const queryClient = useQueryClient();
   return () => {
     void queryClient.invalidateQueries({ queryKey: keys.floatingIps(projectId) });
     void queryClient.invalidateQueries({ queryKey: ["vm", projectId] });
+    void queryClient.invalidateQueries({ queryKey: keys.loadBalancers(projectId) });
   };
 }
 
@@ -32,10 +33,10 @@ export function useDetachFloatingIP(projectId: string) {
   const confirm = useConfirm();
   const refresh = useRefreshFloatingIPs(projectId);
   const detach = useMutation({ mutationFn: (id: string) => api.detachFloatingIp(projectId, id), onSettled: refresh });
-  async function ask(ip: { id: string; address: string }, vmName: string) {
+  async function ask(ip: { id: string; address: string }, targetName: string) {
     const ok = await confirm({
       title: t.fipDetachTitle,
-      message: fill(t.fipDetachMessage, { name: vmName, address: ip.address }),
+      message: fill(t.fipDetachMessage, { name: targetName, address: ip.address }),
       confirmLabel: t.fipDetach,
       cancelLabel: t.cancel,
       danger: true,
@@ -47,30 +48,36 @@ export function useDetachFloatingIP(projectId: string) {
   return { ask, detach };
 }
 
-// AttachToVMDialog attaches a floating IP to a VM the user picks: a running one on a public subnet without one.
-export function AttachToVMDialog({ projectId, ip, onClose }: { projectId: string; ip: FloatingIP; onClose: () => void }) {
+// AttachDialog attaches a floating IP to what the user picks: a running VM or a load balancer that is on a public
+// subnet and has none.
+export function AttachDialog({ projectId, ip, onClose }: { projectId: string; ip: FloatingIP; onClose: () => void }) {
   const { t, errorText } = useI18n();
   const vms = useVMs(projectId);
+  const loadBalancers = useLoadBalancers(projectId);
   const networks = useNetworks(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
   const ips = useFloatingIPs(projectId);
   const refresh = useRefreshFloatingIPs(projectId);
   const [picked, setPicked] = useState<string>();
-  const targets = (vms.data ?? []).filter(
-    (vm) =>
-      vm.status === "Running" &&
-      subnets.byId.get(vm.subnetId ?? "")?.type === "public" &&
-      !(ips.data ?? []).some((other) => other.target?.id === vm.id),
-  );
-  // A picked VM that can no longer be attached to clears the choice: another one must not take its place.
-  const vmId = targets.some((vm) => vm.id === (picked ?? targets[0]?.id)) ? picked ?? targets[0].id : "";
+  const free = (item: { id: string; subnetId?: string }) =>
+    subnets.byId.get(item.subnetId ?? "")?.type === "public" && !(ips.data ?? []).some((other) => other.target?.id === item.id);
+  const place = (subnetId?: string) => {
+    const subnet = subnets.byId.get(subnetId ?? "");
+    return `${networks.data?.find((item) => item.id === subnet?.networkId)?.name} / ${subnet?.name}`;
+  };
+  const vmTargets = (vms.data ?? []).filter((vm) => vm.status === "Running" && free(vm));
+  const lbTargets = (loadBalancers.data ?? []).filter((lb) => lb.status !== "Deleting" && free(lb));
+  const targets = [...vmTargets, ...lbTargets];
+  // A picked target that can no longer be attached to clears the choice: another one must not take its place.
+  const targetId = targets.some((target) => target.id === (picked ?? targets[0]?.id)) ? picked ?? targets[0].id : "";
+  const type: FloatingIPTargetType = lbTargets.some((lb) => lb.id === targetId) ? "load_balancer" : "vm";
   const attach = useMutation({
-    mutationFn: () => api.attachFloatingIp(projectId, ip.id, vmId),
+    mutationFn: () => api.attachFloatingIp(projectId, ip.id, { type, id: targetId }),
     onSuccess: onClose,
     onSettled: refresh,
   });
-  const loading = vms.isLoading || networks.isLoading || subnets.loading || ips.isLoading;
-  const loadError = vms.error ?? networks.error ?? subnets.error ?? ips.error;
+  const loading = vms.isLoading || loadBalancers.isLoading || networks.isLoading || subnets.loading || ips.isLoading;
+  const loadError = vms.error ?? loadBalancers.error ?? networks.error ?? subnets.error ?? ips.error;
   return (
     <Modal
       title={fill(t.fipAttachTitle, { address: ip.address })}
@@ -80,7 +87,7 @@ export function AttachToVMDialog({ projectId, ip, onClose }: { projectId: string
           <Button onClick={onClose} disabled={attach.isPending}>
             {t.cancel}
           </Button>
-          <Button variant="primary" disabled={vmId === ""} loading={attach.isPending} onClick={() => attach.mutate()}>
+          <Button variant="primary" disabled={targetId === ""} loading={attach.isPending} onClick={() => attach.mutate()}>
             {t.fipAttach}
           </Button>
         </>
@@ -93,23 +100,29 @@ export function AttachToVMDialog({ projectId, ip, onClose }: { projectId: string
           <Alert tone="warning">{t.fipNoTargets}</Alert>
         ) : (
           <>
-            <Field label={t.vpcVms}>
+            <Field label={t.fipTarget}>
               {(id) => (
-                <Select id={id} value={vmId} disabled={loading || attach.isPending} onChange={(event) => setPicked(event.target.value)}>
-                  {vmId === "" && <option value="">{t.createNotChosen}</option>}
-                  {targets.map((vm) => {
-                    const subnet = subnets.byId.get(vm.subnetId ?? "");
-                    const network = networks.data?.find((item) => item.id === subnet?.networkId);
-                    return (
-                      <option key={vm.id} value={vm.id}>
-                        {vm.name} · {network?.name} / {subnet?.name}
-                      </option>
-                    );
-                  })}
+                <Select id={id} value={targetId} disabled={loading || attach.isPending} onChange={(event) => setPicked(event.target.value)}>
+                  {targetId === "" && <option value="">{t.createNotChosen}</option>}
+                  {[
+                    { label: t.vpcVms, items: vmTargets },
+                    { label: t.navLoadBalancers, items: lbTargets },
+                  ].map(
+                    (group) =>
+                      group.items.length > 0 && (
+                        <optgroup key={group.label} label={group.label}>
+                          {group.items.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name} · {place(item.subnetId)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ),
+                  )}
                 </Select>
               )}
             </Field>
-            <Alert tone="warning">{t.fipFirstWarning}</Alert>
+            {type === "vm" && targetId !== "" && <Alert tone="warning">{t.fipFirstWarning}</Alert>}
           </>
         )}
         {attach.isError && <Alert tone="error">{errorText(attach.error)}</Alert>}
@@ -118,8 +131,16 @@ export function AttachToVMDialog({ projectId, ip, onClose }: { projectId: string
   );
 }
 
-// AttachToThisVMDialog attaches a free floating IP, or a new one, to the VM whose page it is on.
-export function AttachToThisVMDialog({ projectId, vmId, onClose }: { projectId: string; vmId: string; onClose: () => void }) {
+// AttachToThisDialog attaches a free floating IP, or a new one, to the VM or load balancer whose page it is on.
+export function AttachToThisDialog({
+  projectId,
+  target,
+  onClose,
+}: {
+  projectId: string;
+  target: { type: FloatingIPTargetType; id: string };
+  onClose: () => void;
+}) {
   const { t, errorText } = useI18n();
   const queryClient = useQueryClient();
   const ips = useFloatingIPs(projectId);
@@ -139,7 +160,7 @@ export function AttachToThisVMDialog({ projectId, vmId, onClose }: { projectId: 
         queryClient.setQueryData<FloatingIP[]>(keys.floatingIps(projectId), (list) => [...(list ?? []), allocated]);
         setPicked(id);
       }
-      return api.attachFloatingIp(projectId, id, vmId);
+      return api.attachFloatingIp(projectId, id, target);
     },
     onSuccess: onClose,
     onSettled: refresh,
@@ -172,7 +193,7 @@ export function AttachToThisVMDialog({ projectId, vmId, onClose }: { projectId: 
             </Select>
           )}
         </Field>
-        <Alert tone="warning">{t.fipFirstWarning}</Alert>
+        {target.type === "vm" && <Alert tone="warning">{t.fipFirstWarning}</Alert>}
         {ips.isError && <Alert tone="error">{errorText(ips.error)}</Alert>}
         {attach.isError && <Alert tone="error">{errorText(attach.error)}</Alert>}
       </div>

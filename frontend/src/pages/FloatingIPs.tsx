@@ -9,10 +9,10 @@ import { keys, useFloatingIPs, useFloatingIPsOn } from "../app/queries";
 import { fill, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
 import { Alert, Breadcrumbs, Button, Empty, Input, ListCard, Spinner, useSelection } from "../ui";
-import { AttachToVMDialog, FloatingIPStatus, useDetachFloatingIP } from "./floatingIPParts";
+import { AttachDialog, FloatingIPStatus, useDetachFloatingIP } from "./floatingIPParts";
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
 
-// FloatingIPs lists the project's floating IPs, allocates and releases them, and attaches them to VMs.
+// FloatingIPs lists the project's floating IPs, allocates and releases them, and attaches them to VMs and load balancers.
 export function FloatingIPs() {
   const { t, language, errorText } = useI18n();
   const { projectId, projectName } = useProject();
@@ -89,7 +89,7 @@ export function FloatingIPs() {
                   </th>
                   <th>{t.fipAddress}</th>
                   <th>{t.status}</th>
-                  <th>{t.vpcVms}</th>
+                  <th>{t.fipTarget}</th>
                   <th>{t.detailIp}</th>
                   <th>{t.navVPCs}</th>
                   <th>{t.created}</th>
@@ -113,7 +113,17 @@ export function FloatingIPs() {
                     <td>
                       <FloatingIPStatus status={ip.status} />
                     </td>
-                    <td>{ip.target ? <Link to={projectPath(projectId, `vms/${ip.target.id}/network`)}>{ip.target.name}</Link> : "—"}</td>
+                    <td>
+                      {ip.target ? (
+                        <Link
+                          to={projectPath(projectId, ip.target.type === "load_balancer" ? `load-balancers/${ip.target.id}` : `vms/${ip.target.id}/network`)}
+                        >
+                          {ip.target.name}
+                        </Link>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                     <td className="mono">{ip.target?.privateIp || "—"}</td>
                     <td>{ip.target ? <Link to={projectPath(projectId, `vpcs/${ip.target.networkId}`)}>{ip.target.networkName}</Link> : "—"}</td>
                     <td className="muted">{formatDateTime(ip.createdAt, language)}</td>
@@ -141,7 +151,7 @@ export function FloatingIPs() {
         )}
       </ListCard>
 
-      {attaching && <AttachToVMDialog projectId={projectId} ip={attaching} onClose={() => setAttaching(undefined)} />}
+      {attaching && <AttachDialog projectId={projectId} ip={attaching} onClose={() => setAttaching(undefined)} />}
       {releasing && (
         <BulkDeleteDialog
           noun={t.nounFloatingIp}

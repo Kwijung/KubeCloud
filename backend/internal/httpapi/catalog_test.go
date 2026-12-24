@@ -443,6 +443,24 @@ func TestListProjectVirtualMachinesOverlaysRuntimeStatus(t *testing.T) {
 	}
 }
 
+func TestListProjectVirtualMachinesReportsPrivateIPs(t *testing.T) {
+	router := NewRouterWithDependencies(Dependencies{Version: "test", NetworkStatusReader: fakeNetworkStatusReader{}, Store: &fakeCatalogStore{
+		vms: []domain.VirtualMachine{{ID: "platform-on", ProjectID: "platform"}, {ID: "platform-off", ProjectID: "platform"}},
+	}})
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/projects/platform/vms", nil))
+
+	var body struct {
+		Data []domain.VirtualMachine `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(body.Data) != 2 || body.Data[0].PrivateIP != "10.20.1.5" || body.Data[1].PrivateIP != "" {
+		t.Fatalf("expected the running VM's address only, got %+v", body.Data)
+	}
+}
+
 func TestGetPreflightReturnsClusterReadinessChecks(t *testing.T) {
 	router := NewRouterWithProvisionerAndStatusReader("test", &fakeCatalogStore{}, noopProvisioner{}, fakeStatusReader{})
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/preflight", nil)

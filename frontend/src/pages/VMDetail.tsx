@@ -9,7 +9,7 @@ import { BUSY_REFRESH_MS, isVMBusy, keys, LIST_REFRESH_MS, machineTypeMap, machi
 import { fill, formatBytes, formatDateTime, formatRelative } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, DescriptionList, Empty, PageHeader, Spinner, Tabs, useConfirm } from "../ui";
-import { AttachToThisVMDialog, FloatingIPStatus, useDetachFloatingIP } from "./floatingIPParts";
+import { AttachToThisDialog, FloatingIPStatus, useDetachFloatingIP } from "./floatingIPParts";
 import { VMSecurityGroupsDialog } from "./securityGroupParts";
 import { BootLog, SerialConsole } from "./VMConsole";
 import { VolumesTab } from "./vmVolumesTab";
@@ -340,7 +340,7 @@ function NetworkTab({ projectId, data, subnetLabel }: { projectId: string; data:
           onClose={() => setDialog(undefined)}
         />
       )}
-      {dialog === "floatingIp" && <AttachToThisVMDialog projectId={projectId} vmId={vm.id} onClose={() => setDialog(undefined)} />}
+      {dialog === "floatingIp" && <AttachToThisDialog projectId={projectId} target={{ type: "vm", id: vm.id }} onClose={() => setDialog(undefined)} />}
     </>
   );
 }

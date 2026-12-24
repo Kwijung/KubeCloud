@@ -552,6 +552,17 @@ func NewRouterWithLoadBalancerSync(deps Dependencies) (http.Handler, *LoadBalanc
 				vms[i].Status = status
 			}
 		}
+		if len(vms) > 0 && deps.NetworkStatusReader != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), statusReadTimeout)
+			defer cancel()
+			ips, err := deps.NetworkStatusReader.VirtualMachineIPs(ctx, chi.URLParam(r, "projectID"))
+			if err != nil { // the list is still useful without them
+				log.Printf("read VM addresses of %s: %v", chi.URLParam(r, "projectID"), err)
+			}
+			for i := range vms {
+				vms[i].PrivateIP = ips[vms[i].ID]
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"data": vms})
 	})
 
