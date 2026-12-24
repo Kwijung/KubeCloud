@@ -201,6 +201,25 @@ CREATE TABLE IF NOT EXISTS volumes (
 );
 CREATE INDEX IF NOT EXISTS volumes_vm_id ON volumes (vm_id);
 
+-- Snapshots are copies of volumes. They outlive the volume, so volume_id has no foreign key and the volume's
+-- name and size are kept. ready_at is set the first time the cluster reports the snapshot ready.
+CREATE TABLE IF NOT EXISTS snapshots (
+  id text PRIMARY KEY,
+  project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  volume_id text NOT NULL,
+  volume_name text NOT NULL,
+  size_bytes bigint NOT NULL CHECK (size_bytes > 0),
+  ready_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (project_id, name)
+);
+CREATE INDEX IF NOT EXISTS snapshots_volume_id ON snapshots (volume_id);
+
+-- The snapshot a volume was made from; no foreign key, since the snapshot may be deleted later.
+ALTER TABLE volumes
+  ADD COLUMN IF NOT EXISTS source_snapshot_id text;
+
 INSERT INTO projects (id, name, description)
 VALUES
   ('platform', 'Platform', 'Shared platform engineering workspace'),

@@ -63,6 +63,7 @@ func main() {
 			log.Fatalf("config: %v", err)
 		}
 		provisioner.SetDiskAccessMode(diskAccessMode)
+		provisioner.SetSnapshotClass(cfg.SnapshotClass)
 		deps := httpapi.Dependencies{
 			Version:         cfg.Version,
 			Store:           db,
@@ -75,6 +76,8 @@ func main() {
 			ImageCache:      imageCache,
 			// The status reader also works out volumes' status.
 			VolumeStateReader: statusReader,
+			// And snapshots'; /api/v1/health reports whether the cluster serves them.
+			SnapshotStateReader: statusReader,
 		}
 		if cfg.NetworkProvisioningEnabled {
 			if err := cfg.CheckEgressMode(); err != nil {

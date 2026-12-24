@@ -38,7 +38,7 @@ func VolumeDevicePath(volumeID string) string {
 	return "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_" + volumeSerial(volumeID)
 }
 
-// BuildVolumeDataVolume builds the blank DataVolume of a volume. It requests its size with spec.storage, so
+// BuildVolumeDataVolume builds the DataVolume of a volume: blank, or restored from its snapshot. It requests its size with spec.storage, so
 // CDI adds the file system overhead and the guest sees the full size. Nothing owns it, so deleting a VM
 // leaves it.
 func BuildVolumeDataVolume(namespace string, storageClassName string, accessMode string, v domain.Volume) map[string]any {
@@ -61,7 +61,7 @@ func BuildVolumeDataVolume(namespace string, storageClassName string, accessMode
 			"annotations": map[string]any{"kloudia.io/volume-id": v.ID},
 		},
 		"spec": map[string]any{
-			"source": map[string]any{"blank": map[string]any{}},
+			"source": volumeSource(namespace, v),
 			"storage": map[string]any{
 				"accessModes":      []any{accessMode},
 				"resources":        map[string]any{"requests": map[string]any{"storage": formatBytes(v.SizeBytes)}},
@@ -69,6 +69,14 @@ func BuildVolumeDataVolume(namespace string, storageClassName string, accessMode
 			},
 		},
 	}
+}
+
+// volumeSource is where a volume's data comes from: its snapshot, or nothing.
+func volumeSource(namespace string, v domain.Volume) map[string]any {
+	if v.SourceSnapshotID != "" {
+		return map[string]any{"snapshot": map[string]any{"namespace": namespace, "name": SnapshotName(v.SourceSnapshotID)}}
+	}
+	return map[string]any{"blank": map[string]any{}}
 }
 
 func templateSpec(vm map[string]any) map[string]any {

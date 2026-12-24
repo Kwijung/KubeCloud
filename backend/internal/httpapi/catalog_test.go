@@ -36,6 +36,7 @@ type fakeCatalogStore struct {
 	onAddRule       func()
 	floatingIPs     []domain.FloatingIP
 	groupErr        error // creating or deleting a group, or adding a rule
+	snapshots       []domain.Snapshot
 }
 
 func (s *fakeCatalogStore) GetCustomMachineTypeSettings(context.Context) (domain.CustomMachineTypeSettings, error) {

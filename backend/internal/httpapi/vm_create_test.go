@@ -20,6 +20,7 @@ type recordingProvisioner struct {
 	restartedVMs []domain.VirtualMachine
 	createErr    error
 	volumes      volumeCalls
+	snaps        snapshotCalls
 }
 
 func (p *recordingProvisioner) CreateVirtualMachine(_ context.Context, plan domain.VirtualMachineProvisioningPlan) error {

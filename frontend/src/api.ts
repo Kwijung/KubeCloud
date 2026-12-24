@@ -9,6 +9,8 @@ export type HealthResponse = {
   publicSubnets?: boolean;
   // True when an address range for floating IPs is set and the external network exists.
   floatingIps?: boolean;
+  // True when the cluster serves volume snapshots. Absent from older APIs, which means false.
+  snapshots?: boolean;
 };
 
 export type Project = {
@@ -239,6 +241,21 @@ export type Volume = {
   status: string;
   statusMessage?: string;
   devicePath?: string; // where an attached volume shows up inside the guest
+  sourceSnapshotId?: string; // the snapshot it was made from
+  createdAt: string;
+};
+
+export type Snapshot = {
+  id: string;
+  projectId: string;
+  name: string;
+  volumeId: string;
+  volumeName: string; // kept after the volume is deleted
+  sizeBytes: number; // the volume's size, which a volume made from it gets
+  storedBytes?: number; // compressed size it takes, once ready
+  // Creating | Ready | Failed | Missing
+  status: string;
+  statusMessage?: string;
   createdAt: string;
 };
 
@@ -366,6 +383,14 @@ export const api = {
   attachVolume: (projectId: string, volumeId: string, vmId: string) =>
     request<void>("POST", `/projects/${projectId}/volumes/${volumeId}/attach`, { vmId }),
   detachVolume: (projectId: string, volumeId: string) => request<void>("POST", `/projects/${projectId}/volumes/${volumeId}/detach`),
+  // A volume made from a snapshot has the snapshot's size.
+  createVolumeFromSnapshot: (projectId: string, input: { name: string; snapshotId: string; vmId?: string }) =>
+    data<Volume>("POST", `/projects/${projectId}/volumes`, input),
+  snapshots: (projectId: string) => data<Snapshot[]>("GET", `/projects/${projectId}/snapshots`),
+  snapshot: (projectId: string, snapshotId: string) => data<Snapshot>("GET", `/projects/${projectId}/snapshots/${snapshotId}`),
+  createSnapshot: (projectId: string, input: { name: string; volumeId: string }) =>
+    data<Snapshot>("POST", `/projects/${projectId}/snapshots`, input),
+  deleteSnapshot: (projectId: string, snapshotId: string) => request<void>("DELETE", `/projects/${projectId}/snapshots/${snapshotId}`),
 
   admin: {
     machineTypes: () => data<MachineType[]>("GET", "/admin/machine-types"),
