@@ -1,0 +1,6 @@
+# Base for the per-cluster settings next to this directory. The namespaces and Postgres are left out on
+# purpose: they hold the VMs and the database, so no deploy may replace or remove them.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - kloudia.yaml
