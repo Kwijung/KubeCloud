@@ -3,19 +3,19 @@ kind: Namespace
 metadata:
   labels:
     pod-security.kubernetes.io/enforce: baseline
-  name: kloudia-containers
+  name: fjord-containers
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: kloudia-api
-  namespace: kloudia-system
+  name: fjord-api
+  namespace: fjord-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: kloudia-api-containers
-  namespace: kloudia-containers
+  name: fjord-api-containers
+  namespace: fjord-containers
 rules:
 - apiGroups:
   - ""
@@ -44,8 +44,8 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: kloudia-api-egress
-  namespace: kloudia-vms
+  name: fjord-api-egress
+  namespace: fjord-vms
 rules:
 - apiGroups:
   - apps
@@ -80,7 +80,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: kloudia-api
+  name: fjord-api
 rules:
 - apiGroups:
   - kubevirt.io
@@ -220,43 +220,43 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: kloudia-api-containers
-  namespace: kloudia-containers
+  name: fjord-api-containers
+  namespace: fjord-containers
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: kloudia-api-containers
+  name: fjord-api-containers
 subjects:
 - kind: ServiceAccount
-  name: kloudia-api
-  namespace: kloudia-system
+  name: fjord-api
+  namespace: fjord-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: kloudia-api-egress
-  namespace: kloudia-vms
+  name: fjord-api-egress
+  namespace: fjord-vms
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: kloudia-api-egress
+  name: fjord-api-egress
 subjects:
 - kind: ServiceAccount
-  name: kloudia-api
-  namespace: kloudia-system
+  name: fjord-api
+  namespace: fjord-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: kloudia-api
+  name: fjord-api
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: kloudia-api
+  name: fjord-api
 subjects:
 - kind: ServiceAccount
-  name: kloudia-api
-  namespace: kloudia-system
+  name: fjord-api
+  namespace: fjord-system
 ---
 apiVersion: v1
 data:
@@ -274,27 +274,27 @@ data:
     echo "wrote $file"
 kind: ConfigMap
 metadata:
-  name: kloudia-postgres-backup
-  namespace: kloudia-system
+  name: fjord-postgres-backup
+  namespace: fjord-system
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: kloudia-api
-  namespace: kloudia-system
+  name: fjord-api
+  namespace: fjord-system
 spec:
   ports:
   - name: http
     port: 8080
     targetPort: http
   selector:
-    app.kubernetes.io/name: kloudia-api
+    app.kubernetes.io/name: fjord-api
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: kloudia-web
-  namespace: kloudia-system
+  name: fjord-web
+  namespace: fjord-system
 spec:
   ports:
   - name: http
@@ -302,14 +302,14 @@ spec:
     port: 80
     targetPort: http
   selector:
-    app.kubernetes.io/name: kloudia-web
+    app.kubernetes.io/name: fjord-web
   type: NodePort
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: kloudia-postgres-backup
-  namespace: kloudia-system
+  name: fjord-postgres-backup
+  namespace: fjord-system
 spec:
   accessModes:
   - ReadWriteMany
@@ -321,50 +321,50 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: kloudia-api
-  namespace: kloudia-system
+  name: fjord-api
+  namespace: fjord-system
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: kloudia-api
+      app.kubernetes.io/name: fjord-api
   strategy:
     type: Recreate
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: kloudia-api
+        app.kubernetes.io/name: fjord-api
     spec:
       containers:
       - env:
-        - name: KLOUDIA_KUBEVIRT_STORAGE_CLASS
+        - name: FJORD_KUBEVIRT_STORAGE_CLASS
           value: kvirt
-        - name: KLOUDIA_FLOATING_IP_RANGE
+        - name: FJORD_FLOATING_IP_RANGE
           value: 172.31.50.100-172.31.50.199
-        - name: KLOUDIA_EGRESS_MODE
+        - name: FJORD_EGRESS_MODE
           value: node
-        - name: KLOUDIA_RESERVED_CIDRS
+        - name: FJORD_RESERVED_CIDRS
           value: 10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16,172.31.50.0/24
-        - name: KLOUDIA_VM_DNS_SERVERS
+        - name: FJORD_VM_DNS_SERVERS
           value: 172.31.0.2
         - name: POSTGRES_PASSWORD
           valueFrom:
             secretKeyRef:
               key: POSTGRES_PASSWORD
-              name: kloudia-postgres
+              name: fjord-postgres
         - name: DATABASE_URL
-          value: postgres://kloudia:$(POSTGRES_PASSWORD)@kloudia-postgres:5432/kloudia?sslmode=disable
-        - name: KLOUDIA_KUBEVIRT_ENABLED
+          value: postgres://fjord:$(POSTGRES_PASSWORD)@fjord-postgres:5432/fjord?sslmode=disable
+        - name: FJORD_KUBEVIRT_ENABLED
           value: "true"
-        - name: KLOUDIA_KUBEVIRT_NAMESPACE
-          value: kloudia-vms
-        - name: KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE
+        - name: FJORD_KUBEVIRT_NAMESPACE
+          value: fjord-vms
+        - name: FJORD_KUBEVIRT_DISK_ACCESS_MODE
           value: ReadWriteMany
-        - name: KLOUDIA_NETWORK_PROVISIONING_ENABLED
+        - name: FJORD_NETWORK_PROVISIONING_ENABLED
           value: "true"
-        - name: KLOUDIA_OVN_EXTERNAL_NETWORK
+        - name: FJORD_OVN_EXTERNAL_NETWORK
           value: ovn-vpc-external-network
-        image: ghcr.io/vldskj/kloudia-api:07f256a55f2342be616684c94319b8d3368f96f1
+        image: ghcr.io/vldskj/fjord-api:58ce46ac3373a0feedf6806730676dc70f412bb5
         imagePullPolicy: IfNotPresent
         name: api
         ports:
@@ -386,16 +386,16 @@ spec:
         - before-start
         env:
         - name: PGHOST
-          value: kloudia-postgres
+          value: fjord-postgres
         - name: PGUSER
-          value: kloudia
+          value: fjord
         - name: PGDATABASE
-          value: kloudia
+          value: fjord
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef:
               key: POSTGRES_PASSWORD
-              name: kloudia-postgres
+              name: fjord-postgres
         image: postgres:16-alpine
         name: backup
         volumeMounts:
@@ -403,32 +403,32 @@ spec:
           name: backup
         - mountPath: /scripts
           name: scripts
-      serviceAccountName: kloudia-api
+      serviceAccountName: fjord-api
       volumes:
       - name: backup
         persistentVolumeClaim:
-          claimName: kloudia-postgres-backup
+          claimName: fjord-postgres-backup
       - configMap:
-          name: kloudia-postgres-backup
+          name: fjord-postgres-backup
         name: scripts
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: kloudia-web
-  namespace: kloudia-system
+  name: fjord-web
+  namespace: fjord-system
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: kloudia-web
+      app.kubernetes.io/name: fjord-web
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: kloudia-web
+        app.kubernetes.io/name: fjord-web
     spec:
       containers:
-      - image: ghcr.io/vldskj/kloudia-web:07f256a55f2342be616684c94319b8d3368f96f1
+      - image: ghcr.io/vldskj/fjord-web:58ce46ac3373a0feedf6806730676dc70f412bb5
         imagePullPolicy: IfNotPresent
         name: web
         ports:
@@ -447,8 +447,8 @@ spec:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: kloudia-postgres-backup
-  namespace: kloudia-system
+  name: fjord-postgres-backup
+  namespace: fjord-system
 spec:
   concurrencyPolicy: Forbid
   jobTemplate:
@@ -463,16 +463,16 @@ spec:
             - daily
             env:
             - name: PGHOST
-              value: kloudia-postgres
+              value: fjord-postgres
             - name: PGUSER
-              value: kloudia
+              value: fjord
             - name: PGDATABASE
-              value: kloudia
+              value: fjord
             - name: PGPASSWORD
               valueFrom:
                 secretKeyRef:
                   key: POSTGRES_PASSWORD
-                  name: kloudia-postgres
+                  name: fjord-postgres
             image: postgres:16-alpine
             name: backup
             volumeMounts:
@@ -484,9 +484,9 @@ spec:
           volumes:
           - name: backup
             persistentVolumeClaim:
-              claimName: kloudia-postgres-backup
+              claimName: fjord-postgres-backup
           - configMap:
-              name: kloudia-postgres-backup
+              name: fjord-postgres-backup
             name: scripts
   schedule: 0 18 * * *
 ---
@@ -501,4 +501,4 @@ overhead:
     memory: 320Mi
 scheduling:
   nodeSelector:
-    kloudia.io/kvm: "true"
+    fjord-cloud.io/kvm: "true"
