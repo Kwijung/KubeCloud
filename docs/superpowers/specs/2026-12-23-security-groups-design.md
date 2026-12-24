@@ -65,7 +65,7 @@ VPC 서브넷에 붙은 VM으로 들어오고 나가는 트래픽을 보안 그�
 | `POST /security-groups` | `{name, description, networkId}`. 아웃바운드 전체 허용 규칙 하나를 넣어 만든다 |
 | `GET /security-groups/{id}` | 상세: 규칙과 연결된 VM 포함 |
 | `DELETE /security-groups/{id}` | 삭제 |
-| `POST /security-groups/{id}/rules` | 규칙 하나 추가 |
+| `POST /security-groups/{id}/rules` | `{rules: [...]}`로 1~50개 추가. 하나라도 거절되면 모두 넣지 않는다. 추가한 규칙 목록을 돌려준다 |
 | `DELETE /security-groups/{id}/rules/{ruleID}` | 규칙 하나 삭제 |
 | `PUT /vms/{vmID}/security-groups` | `{securityGroupIds: [...]}`로 통째로 교체 |
 

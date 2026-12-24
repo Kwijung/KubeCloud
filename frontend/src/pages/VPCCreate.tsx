@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -162,7 +162,7 @@ export function VPCCreate() {
                           {rowErrors[index].type && <span className="field-error">{rowErrors[index].type}</span>}
                         </div>
                         <IconButton
-                          icon={Trash2}
+                          icon={X}
                           label={fill(t.subnetRowRemove, n)}
                           onClick={() => setRows((current) => current.filter((item) => item.key !== row.key))}
                         />

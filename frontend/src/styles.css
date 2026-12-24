@@ -358,11 +358,30 @@
   min-width: 0;
 }
 
+.rule-scroll {
+  /* Room for the focus ring, which the scroll box would cut off. */
+  margin: -4px;
+  padding: 4px;
+  overflow-x: auto;
+}
+
+.rule-rows {
+  display: grid;
+  grid-template-columns: 150px 92px 140px 124px minmax(190px, 1.2fr) minmax(130px, 1fr) 36px;
+  gap: 8px 12px;
+  align-items: start;
+  min-width: 930px;
+}
+
+.rule-peer-head {
+  grid-column: span 2;
+}
+
 @media (max-width: 640px) {
   .subnet-rows {
     grid-template-columns: 1fr 1fr;
   }
-  .subnet-rows-head {
+  .subnet-rows .subnet-rows-head {
     display: none;
   }
 }

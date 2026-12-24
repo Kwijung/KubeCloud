@@ -156,7 +156,7 @@ func TestFloatingIPs(t *testing.T) {
 	e.mustCall(t, http.MethodGet, base+"/security-groups?networkId="+server.network, nil, http.StatusOK, &groups)
 	rules := base + "/security-groups/" + groups.Data[0].ID + "/rules"
 	// Only the client's own floating IP is let in, so this also shows that the server sees the real source.
-	e.mustCall(t, http.MethodPost, rules, map[string]any{"direction": "inbound", "protocol": "tcp", "portMin": 22, "portMax": 22, "remoteCidr": clientIP.Address + "/32"}, http.StatusCreated, nil)
+	e.mustCall(t, http.MethodPost, rules, newRule(map[string]any{"direction": "inbound", "protocol": "tcp", "portMin": 22, "portMax": 22, "remoteCidr": clientIP.Address + "/32"}), http.StatusCreated, nil)
 	expectSSH(4*time.Minute, "the client's floating ip allowed", true)
 
 	// Another public subnet rewrites the VPC's routes.

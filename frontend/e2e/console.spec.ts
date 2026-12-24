@@ -111,8 +111,9 @@ test("machine type management", async ({ page, request }) => {
       .poll(async () => ((await (await request.get("/api/v1/machine-types")).json()).data as Array<{ name: string }>).map((f) => f.name))
       .not.toContain(`${name}-x`);
 
-    await renamed.getByRole("button", { name: `${name}-x 삭제` }).click();
-    await confirmDialog(page, "삭제");
+    await renamed.getByRole("checkbox").first().check();
+    await page.getByRole("button", { name: "삭제", exact: true }).click();
+    await confirmDialog(page, "1개 삭제");
     await expect(renamed).toHaveCount(0);
   } finally {
     await deleteMachineTypesNamed(request, name);
@@ -244,8 +245,9 @@ test("VPC and subnet lifecycle", async ({ page, request }) => {
     await expect(dialog).toBeHidden({ timeout: 60000 });
     const cacheRow = page.getByRole("row", { name: /cache/ });
     await expect(cacheRow).toContainText(`172.${octet}.3.0/24`);
-    await cacheRow.getByRole("button", { name: "cache 삭제" }).click();
-    await confirmDialog(page, "삭제");
+    await cacheRow.getByRole("checkbox", { name: "cache 선택" }).check();
+    await page.getByRole("button", { name: "삭제", exact: true }).click();
+    await confirmDialog(page, "1개 삭제");
     await expect(cacheRow).toHaveCount(0, { timeout: 60000 });
 
     // The subnet list shows subnets of every VPC, and adds one to the VPC it is filtered to.
@@ -285,8 +287,9 @@ test("VPC and subnet lifecycle", async ({ page, request }) => {
     await confirmDialog(page, "삭제");
     await expect(page.getByText("서브넷이 남아 있는 VPC는 삭제할 수 없습니다")).toBeVisible();
 
-    await row.getByRole("button", { name: "pub 삭제" }).click();
-    await confirmDialog(page, "삭제");
+    await row.getByRole("checkbox", { name: "pub 선택" }).check();
+    await page.getByRole("button", { name: "삭제", exact: true }).click();
+    await confirmDialog(page, "1개 삭제");
     await expect(page.getByText("서브넷이 없습니다")).toBeVisible({ timeout: 60000 });
     // The VPC list deletes the checked VPCs.
     await page.goto(`/projects/${project}/vpcs`);
