@@ -64,10 +64,7 @@ func TestFloatingIPs(t *testing.T) {
 			Data floatingIPView `json:"data"`
 		}
 		e.mustCall(t, http.MethodPost, base+"/floating-ips", nil, http.StatusCreated, &f)
-		t.Cleanup(func() {
-			e.call(t, http.MethodDelete, base+"/floating-ips/"+f.Data.ID+"/target", nil, nil)
-			e.call(t, http.MethodDelete, base+"/floating-ips/"+f.Data.ID, nil, nil)
-		})
+		t.Cleanup(func() { e.releaseFloatingIP(t, base, f.Data.ID) })
 		return f.Data
 	}
 	// ourObjects names the cluster's gateways, EIPs and rules, to see that the test leaves none behind.

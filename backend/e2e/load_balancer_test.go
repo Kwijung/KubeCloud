@@ -217,22 +217,23 @@ func (c lbCluster) waitSubnetGone(t *testing.T, subnetID string) {
 // deleteLoadBalancers deletes every load balancer of a VPC, also one whose creation answered with an error.
 func (e *env) deleteLoadBalancers(t *testing.T, base, networkID string) {
 	t.Helper()
-	for deadline := time.Now().Add(3 * time.Minute); ; time.Sleep(3 * time.Second) {
+	retry(t, "deleting the load balancers of "+networkID, func() (bool, string) {
 		var list struct {
 			Data []lbView `json:"data"`
 		}
-		code := e.call(t, http.MethodGet, base+"/load-balancers?networkId="+networkID, nil, &list)
-		if code == http.StatusOK && len(list.Data) == 0 {
-			return
+		status, err := e.request(http.MethodGet, base+"/load-balancers?networkId="+networkID, nil, &list)
+		if err != nil || status != http.StatusOK {
+			return false, fmt.Sprintf("list: %d %v", status, err)
 		}
-		if time.Now().After(deadline) {
-			t.Errorf("load balancers of %s were not all deleted (%d): %+v", networkID, code, list.Data)
-			return
-		}
+		left, last := 0, ""
 		for _, lb := range list.Data {
-			e.call(t, http.MethodDelete, base+"/load-balancers/"+lb.ID, nil, nil)
+			if gone, state := e.tryDelete(base + "/load-balancers/" + lb.ID); !gone {
+				left++
+				last = lb.ID + ": " + state
+			}
 		}
-	}
+		return left == 0, last
+	})
 }
 
 // count runs a command in a guest and counts the output lines that are exactly one of words.
@@ -275,11 +276,12 @@ func TestLoadBalancer(t *testing.T) {
 		for i, s := range subnets {
 			s["cidr"] = fmt.Sprintf("10.%d.%d.0/24", octet, i+1)
 		}
+		// Before the request, as an answer that gets lost would leave the VPC behind.
+		t.Cleanup(func() { e.deleteNetwork(t, base+"/networks/"+id) })
+		t.Cleanup(func() { e.deleteSubnets(t, base+"/networks/"+id+"/subnets") })
 		e.mustCall(t, http.MethodPost, base+"/networks", map[string]any{
 			"name": name, "cidr": fmt.Sprintf("10.%d.0.0/16", octet), "subnets": subnets,
 		}, http.StatusCreated, nil)
-		t.Cleanup(func() { e.deleteNetwork(t, base+"/networks/"+id) })
-		t.Cleanup(func() { e.deleteSubnets(t, base+"/networks/"+id+"/subnets") })
 	}
 	createNetwork(network, name, octet, map[string]string{"name": "pub", "type": "public"}, map[string]string{"name": "priv", "type": "private"})
 	createNetwork(outside, name+"-out", octet+1, map[string]string{"name": "pub", "type": "public"})
@@ -287,11 +289,12 @@ func TestLoadBalancer(t *testing.T) {
 	vmA := e.createVM(t, project, name+"-a", public)
 	vmB := e.createVM(t, project, name+"-b", public)
 	client := e.createVM(t, project, name+"-c", outside+"-pub")
-	// Runs before the cleanups of the VMs, which wait for one VM after the other to be off.
+	// Cleanups run last to first: floating IPs, load balancers, VMs, subnets, VPCs. The VMs' own wait for one VM
+	// after the other to be off, so all are told to stop here.
 	t.Cleanup(func() {
 		e.deleteLoadBalancers(t, base, network)
 		for _, vm := range []string{vmA, vmB, client} {
-			e.call(t, http.MethodDelete, base+"/vms/"+vm, nil, nil)
+			e.tryDelete(base + "/vms/" + vm)
 		}
 	})
 
@@ -495,9 +498,11 @@ func TestLoadBalancer(t *testing.T) {
 	reloads = cluster.reloads(t, lb.ID)
 	setListeners("least_connections", anywhere, vmA, vmB)
 	waitReload(reloads)
+	// An even split first: it shows that source_ip, which sent all to one VM, is no longer in effect.
+	spread(answers(lb.PrivateIP, "least connections"), "least connections")
 	// One VM holds an open connection, so new ones go to the other.
 	guestA.run(fmt.Sprintf("(sleep 20 | nc %s %d >/dev/null 2>&1) & sleep 1", lb.PrivateIP, web), 10*time.Second)
-	if got := answers(lb.PrivateIP, "least connections"); got[vmA] < 9 && got[vmB] < 9 {
+	if got := answers(lb.PrivateIP, "least connections with one held open"); got[vmA] < 9 && got[vmB] < 9 {
 		t.Errorf("least connections with one held open: %v, want nearly all from the other vm", got)
 	}
 
@@ -574,10 +579,7 @@ func TestLoadBalancer(t *testing.T) {
 			Data floatingIPView `json:"data"`
 		}
 		e.mustCall(t, http.MethodPost, base+"/floating-ips", nil, http.StatusCreated, &f)
-		t.Cleanup(func() {
-			e.call(t, http.MethodDelete, base+"/floating-ips/"+f.Data.ID+"/target", nil, nil)
-			e.call(t, http.MethodDelete, base+"/floating-ips/"+f.Data.ID, nil, nil)
-		})
+		t.Cleanup(func() { e.releaseFloatingIP(t, base, f.Data.ID) })
 		return f.Data
 	}
 	getFloatingIP := func(id string) floatingIPView {
