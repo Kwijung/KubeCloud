@@ -412,9 +412,9 @@ func TestLoadBalancer(t *testing.T) {
 	}
 	for _, source := range []string{lb.PrivateIP, internal.PrivateIP} {
 		for _, port := range []int{8080, 22} {
-			e.mustCall(t, http.MethodPost, base+"/security-groups/"+groups.Data[0].ID+"/rules", map[string]any{
+			e.mustCall(t, http.MethodPost, base+"/security-groups/"+groups.Data[0].ID+"/rules", newRule(map[string]any{
 				"direction": "inbound", "protocol": "tcp", "portMin": port, "portMax": port, "remoteCidr": source + "/32",
-			}, http.StatusCreated, nil)
+			}), http.StatusCreated, nil)
 		}
 	}
 	for _, id := range []string{lb.ID, internal.ID} {

@@ -429,7 +429,7 @@ func TestListTargetSecurityGroups(t *testing.T) {
 		}
 		if vm == open {
 			port, cidr := 8080, "10.59.0.0/16"
-			if _, err := db.AddSecurityGroupRule(ctx, "platform", group.ID, domain.SecurityGroupRuleInput{Direction: "inbound", Protocol: "tcp", PortMin: &port, PortMax: &port, RemoteCIDR: &cidr}); err != nil {
+			if _, err := db.AddSecurityGroupRules(ctx, "platform", group.ID, []domain.SecurityGroupRuleInput{{Direction: "inbound", Protocol: "tcp", PortMin: &port, PortMax: &port, RemoteCIDR: &cidr}}); err != nil {
 				t.Fatal(err)
 			}
 		}
