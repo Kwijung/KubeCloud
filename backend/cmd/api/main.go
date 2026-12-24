@@ -88,8 +88,18 @@ func main() {
 			deps.NetworkProvisioner = networkProvisioner
 			deps.NetworkStatusReader = statusReader
 			// Before anything writes a subnet's reserved addresses, which would otherwise lose those of load
-			// balancers and containers.
+			// balancers, DNS servers and containers.
 			networkProvisioner.UseLoadBalancers(cfg.LoadBalancerImage, db.ListSubnetReservedIPs)
+			dnsImage, dnsAddress, err := cfg.VPCDNS()
+			if err != nil {
+				log.Fatalf("config: %v", err)
+			}
+			// Before anything writes a VPC's routes, which would otherwise lose the DNS server's.
+			networkProvisioner.UseVPCDNS(dnsImage, cfg.EgressGatewayImage, dnsAddress, vmDNSServers)
+			networkProvisioner.UseVPCDNSLookup(db.VPCDNSAddress)
+			provisioner.SetVPCDNSAddress(dnsAddress)
+			deps.VPCDNS = dnsImage != ""
+			log.Printf("vpc dns: image=%q address=%s", dnsImage, dnsAddress)
 			// Before serving, so VPCs from before security groups have their default group in the cluster when a
 			// VM is attached to it. A failure leaves the groups as they were; the API is still useful.
 			syncCtx, cancelSync := context.WithTimeout(context.Background(), time.Minute)
@@ -124,8 +134,13 @@ func main() {
 			}
 			cancelSync()
 			// Containers need a VPC: the default pod network leads to the cluster.
+			containerDNS, search := vmDNSServers, []string(nil)
+			if deps.VPCDNS {
+				containerDNS, search = []string{dnsAddress}, []string{domain.VPCDomain}
+			}
 			containers, err := kubevirt.NewContainerCluster(kubevirt.ContainerConfig{
-				Namespace: cfg.ContainerNamespace, NetworkNamespace: cfg.KubeVirtNamespace, RuntimeClass: cfg.ContainerRuntimeClass, DNSServers: vmDNSServers,
+				Namespace: cfg.ContainerNamespace, NetworkNamespace: cfg.KubeVirtNamespace, RuntimeClass: cfg.ContainerRuntimeClass,
+				DNSServers: containerDNS, DNSSearch: search,
 			}, cfg.KubeconfigPath)
 			if err != nil {
 				log.Fatalf("container setup failed: %v", err)
@@ -138,11 +153,13 @@ func main() {
 			log.Printf("network provisioning disabled: VPCs and subnets cannot be created, and VMs use the default pod network")
 		}
 		var loadBalancers *httpapi.LoadBalancerSync
+		var dns *httpapi.VPCDNSSync
 		var containers *httpapi.ContainerSync
-		handler, loadBalancers, containers = httpapi.NewRouterWithLoops(deps)
+		handler, loadBalancers, dns, containers = httpapi.NewRouterWithSyncs(deps)
 		if cfg.NetworkProvisioningEnabled {
 			go containers.Run(context.Background(), 10*time.Second)
 			go loadBalancers.Run(context.Background(), 15*time.Second)
+			go dns.Run(context.Background(), 5*time.Second)
 		}
 		log.Printf("kubevirt provisioning enabled: namespace=%s storageClass=%s", cfg.KubeVirtNamespace, cfg.KubeVirtStorageClassName)
 	}

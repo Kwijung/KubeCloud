@@ -107,6 +107,11 @@ func (s *fakeCatalogStore) ListSubnetReservedIPs(_ context.Context, subnetID str
 			ips = append(ips, c.PrivateIP)
 		}
 	}
+	for _, d := range s.dns {
+		if d.Subnet.ID == subnetID {
+			ips = append(ips, d.PrivateIP)
+		}
+	}
 	return ips, nil
 }
 
@@ -302,7 +307,7 @@ func newLBFixture(t *testing.T, change func(*Dependencies)) lbFixture {
 		deps = d
 	})
 	f.store.subnets[1].CIDR = "10.20.2.0/24"
-	router, sync, _ := NewRouterWithLoops(*deps)
+	router, sync, _, _ := NewRouterWithSyncs(*deps)
 	f.router = router
 	return lbFixture{f, reader, sync, *deps}
 }
@@ -750,7 +755,7 @@ func TestReconcileKeepsTheAddressOfARunningVM(t *testing.T) {
 func TestReconcileWaitsForAnUnknownAddress(t *testing.T) {
 	f := newLBFixture(t, nil).withWeb()
 	f.reader.ips["platform-vm"] = ""
-	_, f.sync, _ = NewRouterWithLoops(f.deps) // the API restarts
+	_, f.sync, _, _ = NewRouterWithSyncs(f.deps) // the API restarts
 	for range 3 {
 		f.sync.round(context.Background())
 	}
@@ -793,7 +798,7 @@ func TestTargetAddressFromTheGuestIsChecked(t *testing.T) {
 			f.wantCalls("apply web 80:off=,vm=10.20.1.9")
 
 			f.reader.ips["platform-vm"] = address
-			_, f.sync, _ = NewRouterWithLoops(f.deps) // the API restarts and knows no last address
+			_, f.sync, _, _ = NewRouterWithSyncs(f.deps) // the API restarts and knows no last address
 			for range 3 {
 				f.sync.round(ctx)
 			}

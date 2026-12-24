@@ -31,8 +31,12 @@ func SnapshotName(snapshotID string) string {
 // BuildVolumeSnapshot builds the CSI VolumeSnapshot of a volume's PVC. An empty class leaves the choice to
 // the cluster's default VolumeSnapshotClass.
 func BuildVolumeSnapshot(namespace string, className string, s domain.Snapshot) map[string]any {
+	source := VolumeClaimName(s.VolumeID, s.VolumeDiskGeneration)
+	if s.Source == domain.SnapshotSourceRootDisk {
+		source = RootDiskName(s.VMID, s.VMDiskGeneration)
+	}
 	spec := map[string]any{
-		"source": map[string]any{"persistentVolumeClaimName": VolumeClaimName(s.VolumeID, s.VolumeDiskGeneration)},
+		"source": map[string]any{"persistentVolumeClaimName": source},
 	}
 	if className != "" {
 		spec["volumeSnapshotClassName"] = className

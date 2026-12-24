@@ -244,7 +244,7 @@ func (s containerRoutes) createLocked(r *http.Request, request domain.ContainerI
 	if err != nil {
 		return none, containerError("read network "+subnet.NetworkID, errors.New(err.Error()))
 	}
-	privateIP, err := pickPrivateIP(ctx, s.store, s.deps.NetworkStatusReader, subnet)
+	privateIP, err := pickSubnetAddress(ctx, s.deps, s.store, subnet)
 	if errors.Is(err, kubevirt.ErrNoSubnetAddress) {
 		return none, containerError("pick an address in "+subnet.ID, err)
 	}
@@ -485,27 +485,4 @@ func (s containerRoutes) console(w http.ResponseWriter, r *http.Request) {
 	if err := s.deps.Containers.StreamConsole(w, r, c.ID); err != nil {
 		writeError(w, http.StatusBadGateway, "CONTAINER_CONSOLE_FAILED", "failed to open the console of the container")
 	}
-}
-
-// pickPrivateIP picks a free private IP in a subnet. What load balancers and containers hold is known only to the
-// database while their pods are not up.
-func pickPrivateIP(ctx context.Context, store Store, reader NetworkStatusReader, subnet domain.Subnet) (string, error) {
-	used := map[string]bool{}
-	if reader != nil {
-		inCluster, err := reader.SubnetAddresses(ctx, subnet)
-		if err != nil {
-			return "", err
-		}
-		for ip := range inCluster {
-			used[ip] = true
-		}
-	}
-	saved, err := store.ListSubnetReservedIPs(ctx, subnet.ID)
-	if err != nil {
-		return "", err
-	}
-	for _, ip := range saved {
-		used[ip] = true
-	}
-	return kubevirt.PickSubnetIP(subnet, used)
 }

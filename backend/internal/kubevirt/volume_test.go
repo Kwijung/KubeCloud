@@ -186,7 +186,7 @@ func TestDeleteVirtualMachineLeavesVolumes(t *testing.T) {
 	for _, r := range applier.deletedResources {
 		names = append(names, r["metadata"].(map[string]any)["name"].(string))
 	}
-	if !reflect.DeepEqual(names, []string{"platform-web-01", "platform-web-01-rootdisk"}) {
+	if !reflect.DeepEqual(names, []string{"platform-web-01", "platform-web-01-rootdisk", "platform-web-01-rootdisk"}) {
 		t.Fatalf("deleted %v; volumes must not be deleted with the VM", names)
 	}
 }

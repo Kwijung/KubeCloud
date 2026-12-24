@@ -26,9 +26,8 @@ const syncAddressRounds = 3
 // addresses: a VM that is started again may get another one. It also finishes what a failed request left, and
 // deletes the load balancers marked for it.
 type LoadBalancerSync struct {
-	routes loadBalancerRoutes
-	// logged is when each failure that still goes on was last logged, by what it is about.
-	logged map[string]time.Time
+	routes   loadBalancerRoutes
+	failures failureLog
 	// waited counts the rounds a load balancer has been left as it is, by ID.
 	waited map[string]int
 }
@@ -90,7 +89,7 @@ func (s *LoadBalancerSync) round(ctx context.Context) {
 			}
 		}
 	}
-	logFailures("load balancer sync", s.logged, failures)
+	s.failures.log(failures)
 }
 
 func (s *LoadBalancerSync) list(ctx context.Context) ([]domain.LoadBalancer, error) {
@@ -132,18 +131,26 @@ func (s *LoadBalancerSync) update(ctx context.Context, listed domain.LoadBalance
 	return s.routes.apply(ctx, lb, s.waited[lb.ID] < syncAddressRounds)
 }
 
-// logFailures logs a failure of a loop when it begins, at every syncLogInterval while it goes on, and when it ends.
-func logFailures(loop string, logged map[string]time.Time, failures map[string]error) {
-	for what := range logged {
+// failureLog logs a sync loop's failures when they begin, at every syncLogInterval while they go on, and when they
+// end.
+type failureLog struct {
+	loop string
+	// logged is when each failure that still goes on was last logged, by what it is about.
+	logged map[string]time.Time
+}
+
+// log takes the failures of one round, by what they are about.
+func (l failureLog) log(failures map[string]error) {
+	for what := range l.logged {
 		if failures[what] == nil {
-			log.Printf("%s: %s: no longer fails", loop, what)
-			delete(logged, what)
+			log.Printf("%s: %s: no longer fails", l.loop, what)
+			delete(l.logged, what)
 		}
 	}
 	for what, err := range failures {
-		if last, ok := logged[what]; !ok || time.Since(last) >= syncLogInterval {
-			log.Printf("%s: %s: %v", loop, what, err)
-			logged[what] = time.Now()
+		if last, ok := l.logged[what]; !ok || time.Since(last) >= syncLogInterval {
+			log.Printf("%s: %s: %v", l.loop, what, err)
+			l.logged[what] = time.Now()
 		}
 	}
 }

@@ -246,8 +246,19 @@ func TestContainers(t *testing.T) {
 	if rc, out := guest.run("curl -sf -m 5 -o /dev/null http://"+web.PrivateIP, 15*time.Second); rc != 0 {
 		t.Errorf("vm to container: %s", out)
 	}
-	if _, out := guest.run("ip -4 -o addr show eth0", 10*time.Second); !reach(shell, address(out), 22) {
+	_, out := guest.run("ip -4 -o addr show eth0", 10*time.Second)
+	if !reach(shell, address(out), 22) {
 		t.Errorf("container to vm: %s", out)
+	}
+
+	// The VPC's DNS server, when there is one, knows the VM by its name.
+	if _, conf := shell.run("cat /etc/resolv.conf", 10*time.Second); strings.Contains(conf, "vpc.internal") {
+		within(t, time.Minute, "the container to find the vm by name", func() (bool, string) {
+			rc, found := shell.run("getent hosts "+name+"-vm", 15*time.Second)
+			return rc == 0 && strings.Contains(found, address(out)), found
+		})
+	} else {
+		t.Log("no vpc dns server")
 	}
 
 	// Its log, line by line as it is written.
@@ -374,7 +385,7 @@ func TestContainers(t *testing.T) {
 	lost.send("sleep 4242\n")
 	time.Sleep(time.Second)
 	_ = lost.conn.UnderlyingConn().Close()
-	_, out := shell.run("sleep 5; ps | grep '[s]leep 4242'", 20*time.Second)
+	_, out = shell.run("sleep 5; ps | grep '[s]leep 4242'", 20*time.Second)
 	t.Logf("processes of a console 5 s after it was cut: %q", strings.TrimSpace(out[strings.Index(out, "\n")+1:]))
 
 	// Deleting takes it off the load balancer and the floating IP, and frees the address.

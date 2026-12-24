@@ -37,7 +37,8 @@ type fakeCatalogStore struct {
 	onAddRule       func()
 	floatingIPs     []domain.FloatingIP
 	loadBalancers   []domain.LoadBalancer
-	onListAll       func() // runs after ListAllLoadBalancers has read
+	dns             map[string]domain.VPCDNS // by VPC ID, with Network, Subnet and PrivateIP
+	onListAll       func()                   // runs after ListAllLoadBalancers has read
 	vmGroupsErr     error
 	removeTargetErr error // returned after the targets are removed
 	groupErr        error // creating or deleting a group, or adding a rule
@@ -197,6 +198,11 @@ func (s *fakeCatalogStore) DeleteVirtualMachine(_ context.Context, projectID str
 	for i, vm := range s.vms {
 		if vm.ProjectID == projectID && vm.ID == vmID {
 			s.vms = append(s.vms[:i], s.vms[i+1:]...)
+			for j := range s.snapshots {
+				if s.snapshots[j].ProjectID == projectID && s.snapshots[j].VMID == vmID {
+					s.snapshots[j].VMID = ""
+				}
+			}
 			return nil
 		}
 	}
@@ -275,6 +281,11 @@ func (s *fakeCatalogStore) CreateSubnet(_ context.Context, projectID string, net
 func (s *fakeCatalogStore) DeleteSubnet(_ context.Context, projectID string, subnetID string) (domain.Subnet, error) {
 	if s.deleteSubnetErr != nil {
 		return domain.Subnet{}, s.deleteSubnetErr
+	}
+	for _, d := range s.dns {
+		if d.Subnet.ID == subnetID {
+			return domain.Subnet{}, storepkg.ErrSubnetHostsDNS
+		}
 	}
 	for i, sn := range s.subnets {
 		if sn.ProjectID == projectID && sn.ID == subnetID {

@@ -357,6 +357,15 @@ FOR UPDATE`, projectID, subnetID).
 		return domain.Subnet{}, ErrSubnetInUse
 	}
 
+	// Before the foreign keys, which may name the DNS server first: it need not move for a subnet that stays.
+	var hasContainers bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM containers WHERE subnet_id = $1)`, subnetID).Scan(&hasContainers); err != nil {
+		return domain.Subnet{}, err
+	}
+	if hasContainers {
+		return domain.Subnet{}, ErrSubnetHasContainers
+	}
+
 	if s.Type == "public" {
 		// Lock the parent network row so a concurrent public subnet creation cannot slip past this check.
 		if _, err := tx.Exec(ctx, `SELECT id FROM networks WHERE id = $1 FOR UPDATE`, s.NetworkID); err != nil {
@@ -378,6 +387,9 @@ FOR UPDATE`, projectID, subnetID).
 	}
 	if violatesForeignKey(err, "containers_subnet") {
 		return domain.Subnet{}, ErrSubnetHasContainers
+	}
+	if violatesForeignKey(err, "vpc_dns_subnet") {
+		return domain.Subnet{}, ErrSubnetHostsDNS
 	}
 	// Something else refers to it: a VM added at this moment, or what a newer version that was rolled back keeps
 	// in subnets.

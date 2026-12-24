@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/netip"
@@ -424,15 +425,41 @@ func (s loadBalancerRoutes) createLocked(r *http.Request, request createLoadBala
 }
 
 func (s loadBalancerRoutes) pickAddress(ctx context.Context, subnet domain.Subnet) (string, *apiError) {
-	ip, err := pickPrivateIP(ctx, s.store, s.deps.NetworkStatusReader, subnet)
-	if errors.Is(err, kubevirt.ErrNoSubnetAddress) {
-		return "", loadBalancerError("pick an address in "+subnet.ID, err)
-	}
-	if err != nil {
-		log.Printf("pick an address in subnet %s: %v", subnet.ID, err)
+	ip, err := pickSubnetAddress(ctx, s.deps, s.store, subnet)
+	if errors.Is(err, errSubnetAddresses) {
+		log.Print(err)
 		return "", errLoadBalancerProvision
 	}
+	if err != nil {
+		return "", loadBalancerError("pick an address in "+subnet.ID, err)
+	}
 	return ip, nil
+}
+
+// errSubnetAddresses is returned when the cluster does not say which addresses are in use.
+var errSubnetAddresses = errors.New("read addresses in use")
+
+// pickSubnetAddress picks a free private IP. What load balancers, DNS servers and containers hold is
+// known only to the database while their pods are not up.
+func pickSubnetAddress(ctx context.Context, deps Dependencies, store Store, subnet domain.Subnet) (string, error) {
+	used := map[string]bool{}
+	if deps.NetworkStatusReader != nil {
+		inCluster, err := deps.NetworkStatusReader.SubnetAddresses(ctx, subnet)
+		if err != nil {
+			return "", fmt.Errorf("%w in subnet %s: %v", errSubnetAddresses, subnet.ID, err)
+		}
+		for ip := range inCluster {
+			used[ip] = true
+		}
+	}
+	saved, err := store.ListSubnetReservedIPs(ctx, subnet.ID)
+	if err != nil {
+		return "", err
+	}
+	for _, ip := range saved {
+		used[ip] = true
+	}
+	return kubevirt.PickSubnetIP(subnet, used)
 }
 
 // lock takes the lock of the VPC of the request's load balancer and returns the load balancer as it is then.

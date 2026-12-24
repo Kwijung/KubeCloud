@@ -55,17 +55,17 @@ func (r *StatusReader) GetVirtualMachineStatus(ctx context.Context, vm domain.Vi
 	if err != nil && !apierrors.IsNotFound(err) {
 		return vm.Status, err
 	}
-	dv, err := r.get(ctx, schema.GroupVersionResource{Group: "cdi.kubevirt.io", Version: "v1beta1", Resource: "datavolumes"}, vm.ID+"-rootdisk")
+	dv, err := r.get(ctx, schema.GroupVersionResource{Group: "cdi.kubevirt.io", Version: "v1beta1", Resource: "datavolumes"}, RootDiskName(vm.ID, vm.RootDiskGeneration))
 	if err != nil && !apierrors.IsNotFound(err) {
 		return vm.Status, err
 	}
 	status := runtimeStatus(kubeVM, vmi, dv)
 	if status == "Importing" {
-		pvc, err := r.get(ctx, schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}, vm.ID+"-rootdisk")
+		pvc, err := r.get(ctx, schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}, RootDiskName(vm.ID, vm.RootDiskGeneration))
 		if err != nil && !apierrors.IsNotFound(err) {
 			return status, err
 		}
-		importEvents, err := r.listImportEvents(ctx, vm.ID+"-rootdisk", dv, pvc)
+		importEvents, err := r.listImportEvents(ctx, RootDiskName(vm.ID, vm.RootDiskGeneration), dv, pvc)
 		if err != nil {
 			return status, err
 		}
@@ -88,11 +88,11 @@ func (r *StatusReader) GetVirtualMachineDetail(ctx context.Context, vm domain.Vi
 	if err != nil && !apierrors.IsNotFound(err) {
 		return domain.VirtualMachineDetail{VirtualMachine: vm, RuntimeStatus: vm.Status}, err
 	}
-	dv, err := r.get(ctx, schema.GroupVersionResource{Group: "cdi.kubevirt.io", Version: "v1beta1", Resource: "datavolumes"}, vm.ID+"-rootdisk")
+	dv, err := r.get(ctx, schema.GroupVersionResource{Group: "cdi.kubevirt.io", Version: "v1beta1", Resource: "datavolumes"}, RootDiskName(vm.ID, vm.RootDiskGeneration))
 	if err != nil && !apierrors.IsNotFound(err) {
 		return domain.VirtualMachineDetail{VirtualMachine: vm, RuntimeStatus: vm.Status}, err
 	}
-	pvc, err := r.get(ctx, schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}, vm.ID+"-rootdisk")
+	pvc, err := r.get(ctx, schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}, RootDiskName(vm.ID, vm.RootDiskGeneration))
 	if err != nil && !apierrors.IsNotFound(err) {
 		return domain.VirtualMachineDetail{VirtualMachine: vm, RuntimeStatus: vm.Status}, err
 	}
@@ -100,7 +100,7 @@ func (r *StatusReader) GetVirtualMachineDetail(ctx context.Context, vm domain.Vi
 	if err != nil {
 		return domain.VirtualMachineDetail{VirtualMachine: vm, RuntimeStatus: vm.Status}, err
 	}
-	importEvents, err := r.listImportEvents(ctx, vm.ID+"-rootdisk", dv, pvc)
+	importEvents, err := r.listImportEvents(ctx, RootDiskName(vm.ID, vm.RootDiskGeneration), dv, pvc)
 	if err != nil {
 		return domain.VirtualMachineDetail{VirtualMachine: vm, RuntimeStatus: vm.Status}, err
 	}

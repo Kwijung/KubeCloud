@@ -14,7 +14,7 @@ import (
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
 
-var testContainerConfig = ContainerConfig{Namespace: "kloudia-containers", NetworkNamespace: "kloudia-vms", RuntimeClass: "kata-qemu", DNSServers: []string{"172.31.0.2"}}
+var testContainerConfig = ContainerConfig{Namespace: "kloudia-containers", NetworkNamespace: "kloudia-vms", RuntimeClass: "kata-qemu", DNSServers: []string{"172.31.0.2"}, DNSSearch: []string{"vpc.internal"}}
 
 func testContainers(objects ...runtime.Object) (*ContainerCluster, *fake.Clientset) {
 	client := fake.NewSimpleClientset(objects...)
@@ -54,7 +54,7 @@ func TestContainerPodManifest(t *testing.T) {
 	}
 	spec := pod.Spec
 	if *spec.RuntimeClassName != "kata-qemu" || *spec.AutomountServiceAccountToken || *spec.EnableServiceLinks || spec.HostNetwork ||
-		len(spec.Volumes) != 0 || spec.RestartPolicy != corev1.RestartPolicyOnFailure || spec.DNSPolicy != corev1.DNSNone || spec.DNSConfig.Nameservers[0] != "172.31.0.2" {
+		len(spec.Volumes) != 0 || spec.RestartPolicy != corev1.RestartPolicyOnFailure || spec.DNSPolicy != corev1.DNSNone || spec.DNSConfig.Nameservers[0] != "172.31.0.2" || spec.DNSConfig.Searches[0] != "vpc.internal" {
 		t.Errorf("spec %+v", spec)
 	}
 	main := spec.Containers[0]

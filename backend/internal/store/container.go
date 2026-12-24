@@ -354,7 +354,7 @@ WHERE t.load_balancer_id = lb.id AND lb.project_id = $1 AND t.container_id = $2`
 	return err
 }
 
-// ListSubnetReservedIPs lists the private IPs that load balancers and containers hold in a subnet.
+// ListSubnetReservedIPs lists the private IPs that load balancers, containers and the VPC's DNS server hold in a subnet.
 func (p *Postgres) ListSubnetReservedIPs(ctx context.Context, subnetID string) ([]string, error) {
 	return subnetReservedIPs(ctx, p.pool, subnetID)
 }
@@ -365,5 +365,7 @@ SELECT private_ip FROM (
   SELECT 1 AS kind, id, private_ip FROM load_balancers WHERE subnet_id = $1
   UNION ALL
   SELECT 2, id, private_ip FROM containers WHERE subnet_id = $1
+  UNION ALL
+  SELECT 3, network_id, private_ip FROM vpc_dns WHERE subnet_id = $1
 ) held ORDER BY kind, id`, subnetID)
 }

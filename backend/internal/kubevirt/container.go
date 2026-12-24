@@ -41,6 +41,7 @@ type ContainerCluster struct {
 	networkNamespace string
 	runtimeClass     string
 	dnsServers       []string
+	dnsSearch        []string
 	client           kubernetes.Interface
 	exec             execFunc
 }
@@ -50,6 +51,8 @@ type ContainerConfig struct {
 	Namespace, NetworkNamespace, RuntimeClass string
 	// DNSServers are given to every container; none gives those of the node.
 	DNSServers []string
+	// DNSSearch is the domain to add to short names.
+	DNSSearch []string
 }
 
 func NewContainerCluster(cfg ContainerConfig, kubeconfigPath string) (*ContainerCluster, error) {
@@ -70,7 +73,7 @@ func NewContainerCluster(cfg ContainerConfig, kubeconfigPath string) (*Container
 func newContainerCluster(cfg ContainerConfig, client kubernetes.Interface) *ContainerCluster {
 	return &ContainerCluster{
 		namespace: cfg.Namespace, networkNamespace: cfg.NetworkNamespace, runtimeClass: cfg.RuntimeClass,
-		dnsServers: cfg.DNSServers, client: client,
+		dnsServers: cfg.DNSServers, dnsSearch: cfg.DNSSearch, client: client,
 	}
 }
 
@@ -144,7 +147,7 @@ func (c *ContainerCluster) buildPod(container domain.Container, subnet domain.Su
 		},
 	}
 	if len(c.dnsServers) > 0 {
-		pod.Spec.DNSPolicy, pod.Spec.DNSConfig = corev1.DNSNone, &corev1.PodDNSConfig{Nameservers: c.dnsServers}
+		pod.Spec.DNSPolicy, pod.Spec.DNSConfig = corev1.DNSNone, &corev1.PodDNSConfig{Nameservers: c.dnsServers, Searches: c.dnsSearch}
 	}
 	return pod
 }

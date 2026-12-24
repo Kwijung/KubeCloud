@@ -32,8 +32,7 @@ type ContainerSync struct {
 	provisioner NetworkProvisioner
 	cluster     ContainerCluster // nil when there are no containers
 	locks       *vpcLocks
-	// logged is when each failure that still goes on was last logged, by what it is about.
-	logged map[string]time.Time
+	failures    failureLog
 
 	mu       sync.Mutex
 	followed map[string]time.Time // until when, by container ID
@@ -52,7 +51,7 @@ type containerRetry struct {
 
 func newContainerSync(store Store, provisioner NetworkProvisioner, cluster ContainerCluster, locks *vpcLocks) *ContainerSync {
 	return &ContainerSync{
-		store: store, provisioner: provisioner, cluster: cluster, locks: locks, logged: map[string]time.Time{},
+		store: store, provisioner: provisioner, cluster: cluster, locks: locks, failures: failureLog{"container sync", map[string]time.Time{}},
 		followed: map[string]time.Time{}, retries: map[string]*containerRetry{}, now: time.Now, interval: containerStepInterval,
 	}
 }
@@ -87,7 +86,7 @@ func (s *ContainerSync) round(ctx context.Context) {
 			failures["container "+c.ID] = err
 		}
 	}
-	logFailures("container sync", s.logged, failures)
+	s.failures.log(failures)
 }
 
 func (s *ContainerSync) read(ctx context.Context) ([]domain.Container, map[string]*domain.ContainerPod, error) {

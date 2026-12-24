@@ -21,17 +21,18 @@ var ErrNoSubnetAddress = errors.New("the subnet has no free address")
 const loadBalancerIDLabel = "kloudia.io/load-balancer-id"
 
 // UseLoadBalancers sets the HAProxy image and how to look up the private IPs that a subnet's load balancers and
-// containers hold: a subnet's reserved addresses are written as one list, so every writer has to include them.
+// containers and the VPC's DNS server hold: a subnet's reserved addresses are written as one list, so every writer
+// has to include them.
 func (p *NetworkProvisioner) UseLoadBalancers(image string, ips func(ctx context.Context, subnetID string) ([]string, error)) {
-	p.loadBalancerImage, p.loadBalancerIPs = image, ips
+	p.loadBalancerImage, p.reservedIPs = image, ips
 }
 
-// lookUpReservedIPs lists the addresses to reserve in a subnet for its load balancers and containers.
+// lookUpReservedIPs lists the addresses to reserve in a subnet for its load balancers, containers and DNS server.
 func (p *NetworkProvisioner) lookUpReservedIPs(ctx context.Context, subnet domain.Subnet) ([]string, error) {
-	if p.loadBalancerIPs == nil {
+	if p.reservedIPs == nil {
 		return nil, nil
 	}
-	ips, err := p.loadBalancerIPs(ctx, subnet.ID)
+	ips, err := p.reservedIPs(ctx, subnet.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list reserved addresses: %w", err)
 	}

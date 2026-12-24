@@ -116,7 +116,17 @@ func TestContainerLifecycle(t *testing.T) {
 		t.Errorf("container of another project: %v", err)
 	}
 
-	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID); !errors.Is(err, ErrSubnetHasContainers) {
+	if err := db.SaveVPCDNS(ctx, subnet.NetworkID, subnet.ID, "10.61.1.252"); err != nil {
+		t.Fatal(err)
+	}
+	if ips, _ := db.ListSubnetReservedIPs(ctx, subnet.ID); !slices.Equal(ips, []string{"10.61.1.250", "10.61.1.252"}) {
+		t.Errorf("reserved %v", ips)
+	}
+	_, err = db.DeleteSubnet(ctx, "platform", subnet.ID)
+	if dnsErr := db.DeleteVPCDNS(ctx, subnet.NetworkID); dnsErr != nil {
+		t.Fatal(dnsErr)
+	}
+	if !errors.Is(err, ErrSubnetHasContainers) {
 		t.Errorf("delete the subnet of a container: %v", err)
 	}
 	if err := db.MarkContainerDeleting(ctx, "platform", c.ID); err != nil {
