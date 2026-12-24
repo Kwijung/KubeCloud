@@ -45,12 +45,17 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatalf("kubeconfig: %v", err)
 	}
+	cfg.Timeout = 30 * time.Second
 	kube, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		t.Fatalf("kubernetes client: %v", err)
 	}
 	return &env{api: strings.TrimRight(api, "/"), kube: kube}
 }
+
+// apiClient gives up on an API that does not answer, so that no test waits for ever. The slowest requests change
+// a VPC in the cluster and take up to about a minute.
+var apiClient = &http.Client{Timeout: 3 * time.Minute}
 
 // call sends a JSON request and decodes a JSON response into out (when non-nil). It returns the status code.
 func (e *env) call(t *testing.T, method, path string, body any, out any) int {
@@ -68,7 +73,7 @@ func (e *env) call(t *testing.T, method, path string, body any, out any) int {
 		t.Fatalf("request %s %s: %v", method, path, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := apiClient.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
