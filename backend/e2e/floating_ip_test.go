@@ -98,7 +98,7 @@ func TestFloatingIPs(t *testing.T) {
 			"name": name, "cidr": fmt.Sprintf("10.%d.0.0/16", octet),
 			"subnets": []map[string]string{{"name": "a", "cidr": fmt.Sprintf("10.%d.1.0/24", octet), "type": "public"}},
 		}, http.StatusCreated, nil)
-		t.Cleanup(func() { e.call(t, http.MethodDelete, base+"/networks/"+s.network, nil, nil) })
+		t.Cleanup(func() { e.deleteNetwork(t, base+"/networks/"+s.network) })
 		t.Cleanup(func() { e.deleteSubnets(t, base+"/networks/"+s.network+"/subnets") })
 		s.vm = e.createVM(t, "platform", name, s.network+"-a")
 		return s

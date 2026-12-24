@@ -114,6 +114,9 @@ type NetworkStatusReader interface {
 	HasExternalNetwork(ctx context.Context, name string) (bool, error)
 	// VirtualMachineIPs returns the address of each running VM of a project by VM ID.
 	VirtualMachineIPs(ctx context.Context, projectID string) (map[string]string, error)
+	// SecurityGroupsInUse says whether a VM instance of a project, one that is shutting down included, still has
+	// any of the groups.
+	SecurityGroupsInUse(ctx context.Context, projectID string, groups []domain.SecurityGroup) (bool, error)
 	// ReadyFloatingIPs returns the cluster names of the floating IP attachments that work.
 	ReadyFloatingIPs(ctx context.Context) (map[string]bool, error)
 }
@@ -906,6 +909,16 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 		groups, err := store.ListSecurityGroups(r.Context(), projectID, networkID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "NETWORK_DELETE_FAILED", "failed to delete network")
+			return
+		}
+		// With no subnet left no VM is left either, but a deleted one may still be shutting down.
+		subnets, err := store.ListSubnets(r.Context(), projectID, networkID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "NETWORK_DELETE_FAILED", "failed to delete network")
+			return
+		}
+		if len(subnets) == 0 && refuseWhileVMStops(r.Context(), w, deps, projectID, groups,
+			"NETWORK_VM_STOPPING", "a deleted virtual machine of this vpc is still shutting down; try again shortly") {
 			return
 		}
 		if _, err := store.DeleteNetwork(r.Context(), projectID, networkID); err != nil {

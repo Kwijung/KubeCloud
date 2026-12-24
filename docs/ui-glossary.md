@@ -31,8 +31,8 @@
 | VPC 안에서만 통신하는 서브넷 | 프라이빗 서브넷 | Private subnet | 비공개 서브넷 |
 | 퍼블릭 서브넷의 외부 출구 | NAT 게이트웨이 | NAT gateway | |
 | VPC 를 고르지 않았을 때 붙는 네트워크 | 기본 파드 네트워크 | Default pod network | Pod 네트워크 |
-| 방화벽 규칙 묶음 (예정) | 보안 그룹 | Security group | 보안그룹 |
-| 외부에서 들어오는 공인 주소 (예정) | 플로팅 IP | Floating IP | 공인 IP, EIP |
+| 방화벽 규칙 묶음 | 보안 그룹 | Security group | 보안그룹 |
+| 외부에서 들어오는 공인 주소 | 플로팅 IP | Floating IP | 공인 IP, EIP |
 | 로그인용 SSH 키 (예정) | 키 페어 | Key pair | 키페어 |
 | 부하 분산 (예정) | 로드 밸런서 | Load balancer | 로드밸런서 |
 | 시작·중지·다시 시작 | 시작, 중지, 다시 시작 | Start, Stop, Restart | 재시작, 재부팅 |
