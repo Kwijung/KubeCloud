@@ -25,6 +25,9 @@ var (
 	ErrLoadBalancerIPTaken = errors.New("the subnet already has a load balancer with this private ip")
 )
 
+// ErrLoadBalancerDeleting is returned when changing a load balancer that is being deleted.
+var ErrLoadBalancerDeleting = errors.New("the load balancer is being deleted")
+
 const maxLoadBalancerName = 63
 
 const loadBalancerSchema = `
@@ -40,6 +43,8 @@ CREATE TABLE IF NOT EXISTS load_balancers (
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT load_balancers_address UNIQUE (subnet_id, private_ip)
 );
+-- Set when deleting was requested; the row goes once the cluster is done.
+ALTER TABLE load_balancers ADD COLUMN IF NOT EXISTS deleting boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS load_balancers_name_lower ON load_balancers (network_id, lower(name));
 
 CREATE TABLE IF NOT EXISTS load_balancer_listeners (
@@ -62,7 +67,8 @@ CREATE INDEX IF NOT EXISTS load_balancer_targets_by_vm ON load_balancer_targets 
 `
 
 const loadBalancerSelect = `
-SELECT lb.id, lb.project_id, lb.network_id, n.name, lb.subnet_id, s.name, lb.name, lb.private_ip, lb.status, lb.created_at, f.id, host(f.address)
+SELECT lb.id, lb.project_id, lb.network_id, n.name, lb.subnet_id, s.name, lb.name, lb.private_ip,
+  CASE WHEN lb.deleting THEN 'Deleting' ELSE lb.status END, lb.created_at, f.id, host(f.address)
 FROM load_balancers lb
 JOIN networks n ON n.id = lb.network_id
 JOIN subnets s ON s.id = lb.subnet_id
@@ -268,12 +274,15 @@ func (p *Postgres) ReplaceLoadBalancerListeners(ctx context.Context, projectID, 
 		return domain.LoadBalancer{}, err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `SELECT 1 FROM load_balancers WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, id)
-	if err != nil {
-		return domain.LoadBalancer{}, err
-	}
-	if tag.RowsAffected() == 0 {
+	var deleting bool
+	err = tx.QueryRow(ctx, `SELECT deleting FROM load_balancers WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, id).Scan(&deleting)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
 		return domain.LoadBalancer{}, ErrNotFound
+	case err != nil:
+		return domain.LoadBalancer{}, err
+	case deleting:
+		return domain.LoadBalancer{}, ErrLoadBalancerDeleting
 	}
 	// The VMs are locked before the old targets are deleted: DeleteVirtualMachine takes a VM and then its
 	// targets, and the other order can wait in a circle.
@@ -361,4 +370,55 @@ func (p *Postgres) RemoveLoadBalancerTarget(ctx context.Context, projectID, vmID
 DELETE FROM load_balancer_targets t USING load_balancers lb
 WHERE t.load_balancer_id = lb.id AND lb.project_id = $1 AND t.vm_id = $2`, projectID, vmID)
 	return err
+}
+
+// MarkLoadBalancerDeleting records that deleting a load balancer was requested. Its record, and with it its
+// address, stays until the cluster is done.
+func (p *Postgres) MarkLoadBalancerDeleting(ctx context.Context, projectID, id string) error {
+	tag, err := p.pool.Exec(ctx, `UPDATE load_balancers SET deleting = true WHERE project_id = $1 AND id = $2`, projectID, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ListTargetSecurityGroups returns the security groups of VMs by VM ID, holding only the rules that
+// domain.InboundAllowed looks at. A VM without groups is left out.
+func (p *Postgres) ListTargetSecurityGroups(ctx context.Context, projectID string, vmIDs []string) (map[string][]domain.SecurityGroupDetail, error) {
+	type row struct {
+		vmID, groupID string
+		protocol      *string // nil for a group without such rules
+		rule          domain.SecurityGroupRule
+	}
+	rows, err := queryAll(ctx, p.pool, func(r pgx.CollectableRow) (row, error) {
+		var out row
+		err := r.Scan(&out.vmID, &out.groupID, &out.protocol, &out.rule.PortMin, &out.rule.PortMax, &out.rule.RemoteCIDR)
+		return out, err
+	}, `
+SELECT a.vm_id, a.security_group_id, r.protocol, r.port_min, r.port_max, r.remote_cidr
+FROM virtual_machine_security_groups a
+JOIN virtual_machines v ON v.id = a.vm_id
+LEFT JOIN security_group_rules r ON r.security_group_id = a.security_group_id AND r.direction = 'inbound' AND r.remote_cidr IS NOT NULL
+WHERE v.project_id = $1 AND a.vm_id = ANY($2)
+ORDER BY a.vm_id, a.security_group_id`, projectID, vmIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]domain.SecurityGroupDetail{}
+	for _, r := range rows {
+		groups := out[r.vmID]
+		if len(groups) == 0 || groups[len(groups)-1].ID != r.groupID {
+			groups = append(groups, domain.SecurityGroupDetail{SecurityGroup: domain.SecurityGroup{ID: r.groupID}})
+		}
+		if r.protocol != nil {
+			r.rule.Direction, r.rule.Protocol = "inbound", *r.protocol
+			last := &groups[len(groups)-1]
+			last.Rules = append(last.Rules, r.rule)
+		}
+		out[r.vmID] = groups
+	}
+	return out, nil
 }

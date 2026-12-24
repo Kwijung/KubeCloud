@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"slices"
@@ -41,8 +42,10 @@ func (s *fakeCatalogStore) loadBalancersWhere(match func(domain.LoadBalancer) bo
 	return out
 }
 
-func (s *fakeCatalogStore) ListLoadBalancers(_ context.Context, _, networkID string) ([]domain.LoadBalancer, error) {
-	return s.loadBalancersWhere(func(lb domain.LoadBalancer) bool { return networkID == "" || lb.NetworkID == networkID }), nil
+func (s *fakeCatalogStore) ListLoadBalancers(_ context.Context, projectID, networkID string) ([]domain.LoadBalancer, error) {
+	return s.loadBalancersWhere(func(lb domain.LoadBalancer) bool {
+		return lb.ProjectID == projectID && (networkID == "" || lb.NetworkID == networkID)
+	}), nil
 }
 
 func (s *fakeCatalogStore) GetLoadBalancer(_ context.Context, projectID, id string) (domain.LoadBalancer, error) {
@@ -59,8 +62,8 @@ func hasTarget(lb domain.LoadBalancer, vmID string) bool {
 	})
 }
 
-func (s *fakeCatalogStore) ListLoadBalancersOfVM(_ context.Context, _, vmID string) ([]domain.LoadBalancer, error) {
-	return s.loadBalancersWhere(func(lb domain.LoadBalancer) bool { return hasTarget(lb, vmID) }), nil
+func (s *fakeCatalogStore) ListLoadBalancersOfVM(_ context.Context, projectID, vmID string) ([]domain.LoadBalancer, error) {
+	return s.loadBalancersWhere(func(lb domain.LoadBalancer) bool { return lb.ProjectID == projectID && hasTarget(lb, vmID) }), nil
 }
 
 func (s *fakeCatalogStore) ListAllLoadBalancers(context.Context) ([]domain.LoadBalancer, error) {
@@ -122,13 +125,16 @@ func (s *fakeCatalogStore) CreateLoadBalancer(ctx context.Context, projectID, su
 	return copyLB(lb), nil
 }
 
-func (s *fakeCatalogStore) ReplaceLoadBalancerListeners(_ context.Context, _, id string, in []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error) {
+func (s *fakeCatalogStore) ReplaceLoadBalancerListeners(_ context.Context, projectID, id string, in []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error) {
 	listeners, err := s.listeners(in)
 	if err != nil {
 		return domain.LoadBalancer{}, err
 	}
 	for i := range s.loadBalancers {
-		if s.loadBalancers[i].ID == id {
+		if s.loadBalancers[i].ProjectID == projectID && s.loadBalancers[i].ID == id {
+			if s.loadBalancers[i].Status == domain.LoadBalancerDeleting {
+				return domain.LoadBalancer{}, storepkg.ErrLoadBalancerDeleting
+			}
 			s.loadBalancers[i].Listeners = listeners
 			return copyLB(s.loadBalancers[i]), nil
 		}
@@ -136,28 +142,55 @@ func (s *fakeCatalogStore) ReplaceLoadBalancerListeners(_ context.Context, _, id
 	return domain.LoadBalancer{}, storepkg.ErrNotFound
 }
 
-func (s *fakeCatalogStore) DeleteLoadBalancer(_ context.Context, _, id string) error {
+func (s *fakeCatalogStore) MarkLoadBalancerDeleting(_ context.Context, projectID, id string) error {
+	for i, lb := range s.loadBalancers {
+		if lb.ProjectID == projectID && lb.ID == id {
+			s.loadBalancers[i].Status = domain.LoadBalancerDeleting
+			return nil
+		}
+	}
+	return storepkg.ErrNotFound
+}
+
+func (s *fakeCatalogStore) ListTargetSecurityGroups(_ context.Context, projectID string, vmIDs []string) (map[string][]domain.SecurityGroupDetail, error) {
+	if s.vmGroupsErr != nil {
+		return nil, s.vmGroupsErr
+	}
+	out := map[string][]domain.SecurityGroupDetail{}
+	for _, id := range vmIDs {
+		for _, ref := range s.vmGroups[id] {
+			out[id] = append(out[id], s.groups[s.groupIndex(projectID, ref.ID)])
+		}
+	}
+	return out, nil
+}
+
+func (s *fakeCatalogStore) DeleteLoadBalancer(_ context.Context, projectID, id string) error {
 	n := len(s.loadBalancers)
-	s.loadBalancers = slices.DeleteFunc(s.loadBalancers, func(lb domain.LoadBalancer) bool { return lb.ID == id })
+	s.loadBalancers = slices.DeleteFunc(s.loadBalancers, func(lb domain.LoadBalancer) bool { return lb.ProjectID == projectID && lb.ID == id })
 	if len(s.loadBalancers) == n {
 		return storepkg.ErrNotFound
 	}
 	return nil
 }
 
-func (s *fakeCatalogStore) RemoveLoadBalancerTarget(_ context.Context, _, vmID string) error {
+func (s *fakeCatalogStore) RemoveLoadBalancerTarget(_ context.Context, projectID, vmID string) error {
 	for _, lb := range s.loadBalancers {
+		if lb.ProjectID != projectID {
+			continue
+		}
 		for i := range lb.Listeners {
 			lb.Listeners[i].Targets = slices.DeleteFunc(lb.Listeners[i].Targets, func(t domain.LoadBalancerTarget) bool { return t.VMID == vmID })
 		}
 	}
-	return nil
+	return s.removeTargetErr
 }
 
 func (p *recordingNetworkProvisioner) loadBalancerCall(ctx context.Context, call string) error {
 	if _, ok := ctx.Deadline(); !ok {
 		call += " without a deadline"
 	}
+	p.loadBalancerDeadline, _ = ctx.Deadline()
 	p.loadBalancerCalls = append(p.loadBalancerCalls, call)
 	if p.onLoadBalancer != nil {
 		return p.onLoadBalancer(call)
@@ -217,6 +250,7 @@ type lbFixture struct {
 	sgFixture
 	reader *lbReader
 	sync   *LoadBalancerSync
+	deps   Dependencies
 }
 
 const (
@@ -237,7 +271,7 @@ func newLBFixture(t *testing.T, change func(*Dependencies)) lbFixture {
 	f.store.subnets[1].CIDR = "10.20.2.0/24"
 	router, sync := NewRouterWithLoadBalancerSync(*deps)
 	f.router = router
-	return lbFixture{f, reader, sync}
+	return lbFixture{f, reader, sync, *deps}
 }
 
 // withWeb adds a load balancer "web" on the public subnet and forgets the calls that made it.
@@ -378,9 +412,114 @@ func TestLoadBalancerCreateFailureKeepsWhatCannotBeRemoved(t *testing.T) {
 	f := newLBFixture(t, nil)
 	f.failCalls(1, 2)
 	f.expect("POST", "/load-balancers", webBody, 502, "LOAD_BALANCER_PROVISION_FAILED")
-	f.expect("GET", "/load-balancers/lb-web", "", 200, "")
+	if lb := f.expect("GET", "/load-balancers/lb-web", "", 200, "").(map[string]any); lb["status"] != "Deleting" {
+		t.Errorf("status %v", lb["status"])
+	}
+	f.wantCalls("apply web 80:vm=10.20.1.5,off=", "delete web")
+	// The loop cleans it up and does not bring it to life.
+	f.sync.round(context.Background())
+	f.wantCalls("delete web")
+	f.expect("GET", "/load-balancers/lb-web", "", 404, "LOAD_BALANCER_NOT_FOUND")
+}
+
+func TestFailedDeleteIsFinishedByTheLoop(t *testing.T) {
+	f := newLBFixture(t, nil).withWeb()
+	f.provisioner.appliedGroups = nil
+	f.failCalls(1, 2, 3)
+	f.expect("DELETE", "/load-balancers/lb-web", "", 502, "LOAD_BALANCER_PROVISION_FAILED")
+	// The pod may run on, so it is cut off from the network.
+	if groups := f.provisioner.appliedGroups; len(groups) != 1 || groups[0].OVNName != "kloudia-lb-web" || len(groups[0].Rules) != 0 {
+		t.Errorf("groups %+v", groups)
+	}
+	if lb := f.expect("GET", "/load-balancers", "", 200, "").([]any)[0].(map[string]any); lb["status"] != "Deleting" {
+		t.Errorf("status %v", lb["status"])
+	}
+	f.expect("PUT", "/load-balancers/lb-web/listeners", `{"listeners":[{"port":443,"targetPort":8443}]}`, 409, "LOAD_BALANCER_DELETING")
+	f.expect("PUT", "/floating-ips/fip-1/target", `{"type":"load_balancer","id":"lb-web"}`, 409, "LOAD_BALANCER_DELETING")
+	f.expect("DELETE", "/load-balancers/lb-web", "", 502, "LOAD_BALANCER_PROVISION_FAILED")
+	f.wantCalls("delete web", "delete web")
+
+	// VM addresses do not matter to a delete. A pod on a dead node must not keep the vpc locked for long.
+	f.reader.ipsErr = errors.New("no")
+	f.sync.round(context.Background())
+	if left := time.Until(f.provisioner.loadBalancerDeadline); left > 5*time.Second {
+		t.Errorf("the loop waits %v for a pod", left)
+	}
+	f.reader.ipsErr = nil
+	f.wantCalls("delete web")
+	f.provisioner.onLoadBalancer = func(string) error { return errors.New("no") }
+	// Its address is not given to another one.
+	f.expect("POST", "/load-balancers", strings.Replace(webBody, "web", "api", 1), 502, "LOAD_BALANCER_PROVISION_FAILED")
+	if ip := f.store.loadBalancers[1].PrivateIP; ip != "10.20.1.251" {
+		t.Errorf("the other one got %s", ip)
+	}
+	f.provisioner.onLoadBalancer = nil
+	f.sync.round(context.Background())
+	if len(f.store.loadBalancers) != 0 {
+		t.Errorf("stored %+v", f.store.loadBalancers)
+	}
+}
+
+// A load balancer whose pod cannot be removed must not keep its targets from being deleted, nor lead to an
+// address that another VM may get.
+func TestDeletingVMOfADeletingLoadBalancer(t *testing.T) {
+	f := newLBFixture(t, nil).withWeb()
+	f.expect("POST", "/load-balancers", strings.Replace(webBody, "web", "api", 1), 201, "")
+	f.failCalls(1)
+	f.expect("DELETE", "/load-balancers/lb-web", "", 502, "LOAD_BALANCER_PROVISION_FAILED")
+	f.provisioner.loadBalancerCalls = nil
+
+	f.provisioner.appliedGroups, f.provisioner.groupErr = nil, errors.New("no")
+	f.expect("DELETE", "/vms/platform-vm", "", 502, "LOAD_BALANCER_PROVISION_FAILED")
+	if !hasTarget(f.store.loadBalancers[0], "platform-vm") || !hasTarget(f.store.loadBalancers[1], "platform-vm") {
+		t.Error("the vm was taken out although the old pod could not be cut off")
+	}
+	f.wantCalls()
+	f.expect("DELETE", "/vms/platform-vm", "", 204, "")
+	f.wantCalls("apply api 80:off=")
+	if groups := f.provisioner.appliedGroups; len(groups) != 2 || len(groups[1].Rules) != 0 {
+		t.Errorf("groups %+v", groups)
+	}
+}
+
+func TestDeleteStepsHaveTheirOwnTime(t *testing.T) {
+	f := newLBFixture(t, nil).withWeb()
+	f.expect("PUT", "/floating-ips/fip-1/target", `{"type":"load_balancer","id":"lb-web"}`, 200, "")
 	f.expect("DELETE", "/load-balancers/lb-web", "", 204, "")
-	f.wantCalls("apply web 80:vm=10.20.1.5,off=", "delete web", "delete web")
+	if !f.provisioner.loadBalancerDeadline.After(f.provisioner.detachDeadline) {
+		t.Error("the pod gets only the time detaching the floating ip left over")
+	}
+}
+
+func TestLoadBalancerOfAnotherProject(t *testing.T) {
+	f := newLBFixture(t, nil).withWeb()
+	f.store.loadBalancers[0].ProjectID = "data"
+	f.expect("GET", "/load-balancers/lb-web", "", 404, "LOAD_BALANCER_NOT_FOUND")
+	f.expect("PUT", "/load-balancers/lb-web/listeners", `{"listeners":[{"port":80,"targetPort":80}]}`, 404, "LOAD_BALANCER_NOT_FOUND")
+	f.expect("DELETE", "/load-balancers/lb-web", "", 404, "LOAD_BALANCER_NOT_FOUND")
+	if list := f.expect("GET", "/load-balancers", "", 200, "").([]any); len(list) != 0 || len(f.store.loadBalancers) != 1 {
+		t.Errorf("list %v, stored %v", list, f.store.loadBalancers)
+	}
+	f.wantCalls()
+}
+
+type hangingUpProvisioner struct {
+	recordingProvisioner
+	hangUp context.CancelFunc
+}
+
+func (p *hangingUpProvisioner) DeleteVirtualMachine(ctx context.Context, _ domain.VirtualMachine) error {
+	p.hangUp()
+	return ctx.Err()
+}
+
+func TestVMDeleteOutlivesItsClient(t *testing.T) {
+	ctx, hangUp := context.WithCancel(context.Background())
+	f := newLBFixture(t, func(d *Dependencies) { d.Provisioner = &hangingUpProvisioner{hangUp: hangUp} })
+	f.router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("DELETE", "/api/v1/projects/platform/vms/platform-vm", nil).WithContext(ctx))
+	if slices.ContainsFunc(f.store.vms, func(vm domain.VirtualMachine) bool { return vm.ID == "platform-vm" }) {
+		t.Error("the vm record is left behind")
+	}
 }
 
 func TestReplaceListenersFailureRestores(t *testing.T) {
@@ -427,6 +566,8 @@ func TestDeletingVMStopsWhenLoadBalancerUpdateFails(t *testing.T) {
 		"second load balancer fails": {nil, func(f lbFixture) { f.failCalls(2) }, "LOAD_BALANCER_PROVISION_FAILED",
 			[]string{"apply web 80:off=", "apply api 81:", webApply, "apply api 81:vm=10.20.1.5"}},
 		"addresses cannot be read": {nil, func(f lbFixture) { f.reader.ipsErr = errors.New("no") }, "LOAD_BALANCER_PROVISION_FAILED", nil},
+		"database fails after its commit": {nil, func(f lbFixture) { f.store.removeTargetErr = errors.New("no") }, "LOAD_BALANCER_FAILED",
+			[]string{webApply, "apply api 81:vm=10.20.1.5"}},
 		"floating ip stays attached": {nil, func(f lbFixture) { f.provisioner.floatingIPErr = errors.New("no") }, "FLOATING_IP_DETACH_FAILED",
 			[]string{"apply web 80:off=", "apply api 81:", webApply, "apply api 81:vm=10.20.1.5"}},
 		"vm cannot be deleted": {&failingVMProvisioner{}, func(lbFixture) {}, "VM_DELETE_FAILED",
@@ -438,7 +579,9 @@ func TestDeletingVMStopsWhenLoadBalancerUpdateFails(t *testing.T) {
 			f.expect("PUT", "/floating-ips/fip-1/target", `{"type":"vm","id":"platform-vm"}`, 200, "")
 			f.provisioner.loadBalancerCalls = nil
 			c.prepare(f)
-			f.expect("DELETE", "/vms/platform-vm", "", 502, c.code)
+			if status, code, _ := f.send("DELETE", "/vms/platform-vm", ""); status < 500 || code != c.code {
+				t.Errorf("got %d %s, want %s", status, code, c.code)
+			}
 			f.expect("GET", "/vms/platform-vm", "", 200, "")
 			f.wantCalls(c.calls...)
 			for _, lb := range f.store.loadBalancers {
@@ -457,6 +600,9 @@ func TestDeletingLoadBalancerDetachesFloatingIPFirst(t *testing.T) {
 	f.provisioner.floatingIPErr = errors.New("no")
 	f.expect("DELETE", "/load-balancers/lb-web", "", 502, "FLOATING_IP_DETACH_FAILED")
 	f.wantCalls()
+	if f.store.loadBalancers[0].Status == domain.LoadBalancerDeleting {
+		t.Error("marked before its floating ip was detached")
+	}
 
 	f.provisioner.onLoadBalancer = func(string) error {
 		if f.store.floatingIPs[0].Target != nil {
@@ -551,6 +697,34 @@ func TestReconcileFollowsAddresses(t *testing.T) {
 	f.sync.round(ctx)
 	f.sync.round(ctx)
 	f.wantCalls("apply web 80:off=,vm=10.20.1.9")
+}
+
+// KubeVirt can report a running VM without an address for a while. That is not a VM that is off.
+func TestReconcileKeepsTheAddressOfARunningVM(t *testing.T) {
+	f := newLBFixture(t, nil).withWeb()
+	f.reader.ips["platform-vm"] = ""
+	f.reader.states = map[string]string{"80/platform-vm": "healthy"}
+	f.sync.round(context.Background())
+	f.wantCalls()
+	if vm := targetsOf(f.expect("GET", "/load-balancers/lb-web", "", 200, ""))[1].(map[string]any); vm["privateIp"] != "10.20.1.5" || vm["status"] != "healthy" {
+		t.Errorf("target %v", vm)
+	}
+	delete(f.reader.ips, "platform-vm")
+	f.sync.round(context.Background())
+	f.wantCalls("apply web 80:off=,vm=")
+}
+
+func TestReconcileWaitsForAnUnknownAddress(t *testing.T) {
+	f := newLBFixture(t, nil).withWeb()
+	f.reader.ips["platform-vm"] = ""
+	_, f.sync = NewRouterWithLoadBalancerSync(f.deps) // the API restarts
+	for range 3 {
+		f.sync.round(context.Background())
+	}
+	f.wantCalls()
+	f.sync.round(context.Background())
+	f.sync.round(context.Background())
+	f.wantCalls("apply web 80:off=,vm=")
 }
 
 func TestReconcileSkipsWhenAddressesUnreadable(t *testing.T) {

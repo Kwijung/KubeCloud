@@ -11,6 +11,10 @@ import (
 // FloatingIPTargetLoadBalancer is the target type of a floating IP attached to a load balancer.
 const FloatingIPTargetLoadBalancer = "load_balancer"
 
+// LoadBalancerDeleting is the status of a load balancer whose deletion was requested and has not finished. It
+// cannot be changed any more.
+const LoadBalancerDeleting = "Deleting"
+
 const (
 	AlgorithmRoundRobin       = "round_robin"
 	AlgorithmLeastConnections = "least_connections"
@@ -37,7 +41,7 @@ type LoadBalancer struct {
 	SubnetName  string                 `json:"subnetName"`
 	Name        string                 `json:"name"`
 	PrivateIP   string                 `json:"privateIp"`
-	Status      string                 `json:"status"` // Provisioning | Ready
+	Status      string                 `json:"status"` // Provisioning | Ready | Deleting
 	Listeners   []LoadBalancerListener `json:"listeners"`
 	// FloatingIP is nil when none is attached.
 	FloatingIP *FloatingIPRef `json:"floatingIp"`
@@ -144,7 +148,8 @@ func NormalizeListeners(in []LoadBalancerListenerInput) ([]LoadBalancerListenerI
 }
 
 // SecurityGroup is the group that guards the load balancer: its listener ports from their allowed CIDRs in,
-// everything out.
+// everything out. While the load balancer is being deleted it has no rules, which stops all of its traffic: its
+// pod may run on where the cluster cannot reach it, and its targets' addresses may go to other VMs.
 func (lb LoadBalancer) SecurityGroup() SecurityGroupDetail {
 	all := "0.0.0.0/0"
 	g := SecurityGroupDetail{
@@ -153,6 +158,9 @@ func (lb LoadBalancer) SecurityGroup() SecurityGroupDetail {
 			Name: lb.Name, OVNName: lb.OVNName, CreatedAt: lb.CreatedAt,
 		},
 		Rules: []SecurityGroupRule{},
+	}
+	if lb.Status == LoadBalancerDeleting {
+		return g
 	}
 	for _, l := range lb.Listeners {
 		for _, cidr := range l.AllowedCIDRs {

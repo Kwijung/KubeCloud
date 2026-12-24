@@ -14,12 +14,23 @@ import (
 // syncLogInterval is how often the loop logs a failure that goes on.
 const syncLogInterval = 10 * time.Minute
 
+// syncDeleteTimeout is how long the loop waits for a pod to go, holding the lock of the VPC. It is short, as a
+// pod on a dead node stays for long; a later round goes on.
+const syncDeleteTimeout = 5 * time.Second
+
+// syncAddressRounds is how many rounds a load balancer is left as it is because a running target has no known
+// address. After that it is written without the target.
+const syncAddressRounds = 3
+
 // LoadBalancerSync keeps load balancers in the cluster as the database has them, with their targets' current
-// addresses: a VM that is started again may get another one. It also finishes what a failed request left.
+// addresses: a VM that is started again may get another one. It also finishes what a failed request left, and
+// deletes the load balancers marked for it.
 type LoadBalancerSync struct {
 	routes loadBalancerRoutes
 	// logged is when each failure that still goes on was last logged, by what it is about.
 	logged map[string]time.Time
+	// waited counts the rounds a load balancer has been left as it is, by ID.
+	waited map[string]int
 }
 
 // Run syncs once and then at every interval until ctx ends.
@@ -49,6 +60,12 @@ func (s *LoadBalancerSync) round(ctx context.Context) {
 		}
 		projects := map[string]lookup{}
 		for _, lb := range lbs {
+			if lb.Status == domain.LoadBalancerDeleting {
+				if err := s.update(ctx, lb); err != nil {
+					failures["delete load balancer "+lb.ID] = err
+				}
+				continue
+			}
 			project, ok := projects[lb.ProjectID]
 			if !ok {
 				project.addresses, project.err = s.addresses(ctx, lb.ProjectID)
@@ -58,11 +75,17 @@ func (s *LoadBalancerSync) round(ctx context.Context) {
 				failures["read VM addresses of "+lb.ProjectID] = project.err
 				continue
 			}
-			setTargetAddresses(lb, project.addresses)
-			if applied, ok := s.routes.applied.Load(lb.ID); ok && applied == appliedForm(lb) {
+			s.routes.setTargetAddresses(lb, project.addresses)
+			if s.routes.lastApplied(lb.ID).form == appliedForm(lb) {
 				continue
 			}
-			if err := s.apply(ctx, lb); err != nil {
+			err := s.update(ctx, lb)
+			if errors.Is(err, errTargetAddressUnknown) {
+				s.waited[lb.ID]++
+				continue
+			}
+			delete(s.waited, lb.ID)
+			if err != nil {
 				failures["apply load balancer "+lb.ID] = err
 			}
 		}
@@ -82,9 +105,9 @@ func (s *LoadBalancerSync) addresses(ctx context.Context, projectID string) (map
 	return s.routes.vmAddresses(ctx, projectID)
 }
 
-// apply writes a load balancer under the lock of its VPC, reading it again first: a request may have changed
-// or deleted it since the round began.
-func (s *LoadBalancerSync) apply(ctx context.Context, listed domain.LoadBalancer) error {
+// update writes or deletes a load balancer under the lock of its VPC, reading it again first: a request may have
+// changed or deleted it since the round began.
+func (s *LoadBalancerSync) update(ctx context.Context, listed domain.LoadBalancer) error {
 	waitCtx, cancelWait := context.WithTimeout(ctx, changeTimeout)
 	defer cancelWait()
 	unlock, err := s.routes.locks.lock(waitCtx, listed.NetworkID)
@@ -101,7 +124,12 @@ func (s *LoadBalancerSync) apply(ctx context.Context, listed domain.LoadBalancer
 	if err != nil {
 		return err
 	}
-	return s.routes.apply(ctx, lb)
+	if lb.Status == domain.LoadBalancerDeleting {
+		ctx, cancel := context.WithTimeout(ctx, syncDeleteTimeout)
+		defer cancel()
+		return s.routes.remove(ctx, lb)
+	}
+	return s.routes.apply(ctx, lb, s.waited[lb.ID] < syncAddressRounds)
 }
 
 // log logs a failure when it begins, at every syncLogInterval while it goes on, and when it ends.

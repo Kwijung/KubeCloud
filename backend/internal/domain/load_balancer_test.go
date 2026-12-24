@@ -140,6 +140,11 @@ func TestLoadBalancerSecurityGroup(t *testing.T) {
 	if InboundAllowed([]SecurityGroupDetail{g}, netip.MustParseAddr("172.16.0.1"), 443) {
 		t.Error("443 is limited to its cidrs")
 	}
+	// The pod of one that is being deleted may still run; without rules nothing gets in or out.
+	lb.Status = LoadBalancerDeleting
+	if g := lb.SecurityGroup(); len(g.Rules) != 0 || g.OVNName != "kloudia-lb-1" {
+		t.Errorf("group while deleting %+v", g)
+	}
 }
 
 func TestLoadBalancerJSON(t *testing.T) {

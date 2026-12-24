@@ -78,9 +78,13 @@ type Store interface {
 	ListSubnetLoadBalancerIPs(ctx context.Context, subnetID string) ([]string, error)
 	CreateLoadBalancer(ctx context.Context, projectID, subnetID, name, privateIP string, listeners []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error)
 	ReplaceLoadBalancerListeners(ctx context.Context, projectID, id string, listeners []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error)
+	// MarkLoadBalancerDeleting comes before DeleteLoadBalancer, which only removes the record.
+	MarkLoadBalancerDeleting(ctx context.Context, projectID, id string) error
 	DeleteLoadBalancer(ctx context.Context, projectID, id string) error
 	// RemoveLoadBalancerTarget takes a VM out of every load balancer.
 	RemoveLoadBalancerTarget(ctx context.Context, projectID, vmID string) error
+	// ListTargetSecurityGroups returns the security groups of VMs, as far as domain.InboundAllowed needs them.
+	ListTargetSecurityGroups(ctx context.Context, projectID string, vmIDs []string) (map[string][]domain.SecurityGroupDetail, error)
 }
 
 // ImageProber reads an image's virtual disk size from its URL.
@@ -124,7 +128,8 @@ type NetworkStatusReader interface {
 	GetSubnetStatus(ctx context.Context, subnet domain.Subnet) (status string, message string, err error)
 	// HasExternalNetwork says whether the kube-ovn external network that public subnets' NAT gateway uses exists.
 	HasExternalNetwork(ctx context.Context, name string) (bool, error)
-	// VirtualMachineIPs returns the address of each running VM of a project by VM ID.
+	// VirtualMachineIPs returns the address of each running VM of a project by VM ID, empty when it is not
+	// reported. A VM that is off is left out.
 	VirtualMachineIPs(ctx context.Context, projectID string) (map[string]string, error)
 	// SecurityGroupsInUse says whether a VM instance of a project, one that is shutting down included, still has
 	// any of the groups.
@@ -685,14 +690,16 @@ func NewRouterWithLoadBalancerSync(deps Dependencies) (http.Handler, *LoadBalanc
 			return
 		}
 		defer unlock()
+		ctx, cancel := changeContext(r)
+		defer cancel()
 		if provisioner != nil {
-			if err := provisioner.DeleteVirtualMachine(r.Context(), vm); err != nil {
+			if err := provisioner.DeleteVirtualMachine(ctx, vm); err != nil {
 				keepVM()
 				writeError(w, http.StatusBadGateway, "VM_DELETE_FAILED", "failed to delete virtual machine resources")
 				return
 			}
 		}
-		if err := store.DeleteVirtualMachine(r.Context(), projectID, vmID); err != nil {
+		if err := store.DeleteVirtualMachine(ctx, projectID, vmID); err != nil {
 			writeError(w, http.StatusInternalServerError, "VM_RECORD_DELETE_FAILED", "failed to delete virtual machine record")
 			return
 		}
@@ -1095,7 +1102,7 @@ func NewRouterWithLoadBalancerSync(deps Dependencies) (http.Handler, *LoadBalanc
 	floatingIPs.register(router)
 	loadBalancers.register(router)
 
-	return router, &LoadBalancerSync{routes: loadBalancers, logged: map[string]time.Time{}}
+	return router, &LoadBalancerSync{routes: loadBalancers, logged: map[string]time.Time{}, waited: map[string]int{}}
 }
 
 var linuxUsername = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)

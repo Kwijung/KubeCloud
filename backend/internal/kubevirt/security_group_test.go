@@ -200,11 +200,12 @@ func TestVirtualMachineIPs(t *testing.T) {
 	vmi := func(name, project string, status map[string]any) *unstructured.Unstructured {
 		return clusterObject("kubevirt.io/v1", "VirtualMachineInstance", "kloudia-vms", name, map[string]any{"kloudia.io/project": project}, status)
 	}
+	running := map[string]any{"phase": "Running"}
 	withIP := map[string]any{"interfaces": []any{map[string]any{"ipAddress": "10.0.1.5"}}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{vmInstances: "VirtualMachineInstanceList"},
-		vmi("data-a", "data", withIP), vmi("data-starting", "data", nil), vmi("other-a", "other", withIP))
+		vmi("data-a", "data", withIP), vmi("data-starting", "data", nil), vmi("data-silent", "data", running), vmi("other-a", "other", withIP))
 	got, err := NewStatusReader("kloudia-vms", "", client).VirtualMachineIPs(context.Background(), "data")
-	if err != nil || !reflect.DeepEqual(got, map[string]string{"data-a": "10.0.1.5"}) {
+	if err != nil || !reflect.DeepEqual(got, map[string]string{"data-a": "10.0.1.5", "data-silent": ""}) {
 		t.Errorf("%v %v", got, err)
 	}
 }

@@ -279,6 +279,9 @@ func (s floatingIPRoutes) publicTarget(ctx context.Context, projectID, kind, id 
 		if err != nil {
 			return target, loadBalancerError("read load balancer "+id, err)
 		}
+		if lb.Status == domain.LoadBalancerDeleting {
+			return target, loadBalancerError("attach to "+id, storepkg.ErrLoadBalancerDeleting)
+		}
 		subnetID, target.PrivateIP = lb.SubnetID, lb.PrivateIP
 	} else {
 		vm, err := s.store.GetVirtualMachine(ctx, projectID, id)

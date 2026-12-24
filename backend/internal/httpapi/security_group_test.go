@@ -102,9 +102,6 @@ func (s *fakeCatalogStore) ListSecurityGroupVMs(context.Context, string, string)
 }
 
 func (s *fakeCatalogStore) ListVirtualMachineSecurityGroups(_ context.Context, _, vmID string) ([]domain.SecurityGroupRef, error) {
-	if s.vmGroupsErr != nil {
-		return nil, s.vmGroupsErr
-	}
 	return append([]domain.SecurityGroupRef{}, s.vmGroups[vmID]...), nil
 }
 

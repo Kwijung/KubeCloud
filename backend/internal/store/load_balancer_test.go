@@ -373,3 +373,74 @@ func TestCreatingLoadBalancerWhileDeletingSubnetDoesNotDeadlock(t *testing.T) {
 		t.Errorf("create in the deleted subnet: %v", err)
 	}
 }
+
+func TestLoadBalancerMarkedDeleting(t *testing.T) {
+	db := sgTestDB(t)
+	ctx := context.Background()
+	_, subnet := sgTestVPC(t, db, "lb-deleting", 58)
+	lb, err := db.CreateLoadBalancer(ctx, "platform", subnet.ID, "web", "10.58.1.10", []domain.LoadBalancerListenerInput{listener(80, 80)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.pool.Exec(ctx, `DELETE FROM load_balancers WHERE id = $1`, lb.ID) })
+	if err := db.MarkLoadBalancerDeleting(ctx, "data", lb.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("mark in another project: %v", err)
+	}
+	for range 2 {
+		if err := db.MarkLoadBalancerDeleting(ctx, "platform", lb.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := db.GetLoadBalancer(ctx, "platform", lb.ID); err != nil || got.Status != domain.LoadBalancerDeleting {
+		t.Errorf("marked %+v %v", got, err)
+	}
+	if _, err := db.ReplaceLoadBalancerListeners(ctx, "platform", lb.ID, []domain.LoadBalancerListenerInput{listener(81, 81)}); !errors.Is(err, ErrLoadBalancerDeleting) {
+		t.Errorf("replace while deleting: %v", err)
+	}
+	if ips, err := db.ListSubnetLoadBalancerIPs(ctx, subnet.ID); err != nil || len(ips) != 1 {
+		t.Errorf("reserved while deleting: %v %v", ips, err)
+	}
+	if err := db.ApplySchema(ctx); err != nil {
+		t.Errorf("schema again: %v", err)
+	}
+	if err := db.DeleteLoadBalancer(ctx, "platform", lb.ID); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestListTargetSecurityGroups(t *testing.T) {
+	db := sgTestDB(t)
+	ctx := context.Background()
+	network, subnet := sgTestVPC(t, db, "lb-groups", 59)
+	open, noRules, bare := network.ID+"-open", network.ID+"-none", network.ID+"-bare"
+	for _, id := range []string{open, noRules, bare} {
+		lbTestVM(t, db, id, id, subnet.ID)
+	}
+	for vm, name := range map[string]string{open: "open", noRules: "none"} {
+		group, err := db.CreateSecurityGroup(ctx, "platform", network.ID, name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if vm == open {
+			port, cidr := 8080, "10.59.0.0/16"
+			if _, err := db.AddSecurityGroupRule(ctx, "platform", group.ID, domain.SecurityGroupRuleInput{Direction: "inbound", Protocol: "tcp", PortMin: &port, PortMax: &port, RemoteCIDR: &cidr}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := db.SetVirtualMachineSecurityGroups(ctx, "platform", vm, []string{group.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := db.ListTargetSecurityGroups(ctx, "platform", []string{open, noRules, bare})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := netip.MustParseAddr("10.59.1.10")
+	if !domain.InboundAllowed(got[open], source, 8080) || domain.InboundAllowed(got[open], source, 80) ||
+		domain.InboundAllowed(got[noRules], source, 8080) || !domain.InboundAllowed(got[bare], source, 8080) {
+		t.Errorf("groups %+v", got)
+	}
+	if got, err := db.ListTargetSecurityGroups(ctx, "data", []string{open}); err != nil || len(got) != 0 {
+		t.Errorf("of another project: %v %v", got, err)
+	}
+}
