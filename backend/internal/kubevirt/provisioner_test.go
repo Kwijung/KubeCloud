@@ -78,6 +78,10 @@ func (a *recordingApplier) Patch(_ context.Context, resource map[string]any) err
 	return a.patchErr
 }
 
+func (a *recordingApplier) PatchVPCRoutes(ctx context.Context, patch map[string]any) error {
+	return a.Patch(ctx, patch)
+}
+
 func (a *recordingApplier) ReserveSubnetIPs(_ context.Context, name string, ips []string) error {
 	for _, ip := range ips {
 		a.reservedIPs = append(a.reservedIPs, name+" "+ip)

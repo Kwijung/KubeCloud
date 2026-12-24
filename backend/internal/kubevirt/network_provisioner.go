@@ -194,7 +194,7 @@ func (p *NetworkProvisioner) patchEgressRoutes(ctx context.Context, ovnVPCName s
 func (p *NetworkProvisioner) patchEgressRoutesFor(ctx context.Context, ovnVPCName string, publicSubnets []domain.Subnet, attached []domain.FloatingIP) error {
 	anchor, ok := domain.NATGatewayAnchor(publicSubnets)
 	if !ok {
-		return p.applier.Patch(ctx, BuildVPCEgressRoutePatch(ovnVPCName, "", nil))
+		return p.applier.PatchVPCRoutes(ctx, BuildVPCEgressRoutePatch(ovnVPCName, "", nil))
 	}
 	lanIP, err := natGatewayLanIP(anchor)
 	if err != nil {
@@ -208,5 +208,5 @@ func (p *NetworkProvisioner) patchEgressRoutesFor(ctx context.Context, ovnVPCNam
 	if err := addFloatingIPRoutes(patch, anchor, attached); err != nil {
 		return err
 	}
-	return p.applier.Patch(ctx, patch)
+	return p.applier.PatchVPCRoutes(ctx, patch)
 }

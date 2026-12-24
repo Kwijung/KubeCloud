@@ -180,6 +180,9 @@ func natGatewayRef(ovnVPCName string) map[string]any {
 // every subnet, so traffic between subnets of the VPC is never rerouted to the NAT gateway.
 const egressPolicyPriority = 20000
 
+// policyRoutePriorities are the priorities of the policy routes Kloudia writes to a Vpc.
+var policyRoutePriorities = []int64{egressPolicyPriority, floatingIPPolicyPriority}
+
 // BuildVPCEgressRoutePatch builds a merge patch for the Vpc's policy routes: one "ip4.src == <cidr>" reroute
 // to the NAT gateway at lanIP per public subnet CIDR, or no policy routes when there are no public CIDRs.
 // Private subnets get no path to the gateway: a VPC-wide 0.0.0.0/0 route would let their traffic reach it
