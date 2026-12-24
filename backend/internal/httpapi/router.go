@@ -52,6 +52,16 @@ type Store interface {
 	DeleteVolume(ctx context.Context, projectID string, id string, clusterDelete func(domain.Volume) error) error
 	AttachVolume(ctx context.Context, projectID string, volumeID string, vmID string) error
 	DetachVolume(ctx context.Context, projectID string, volumeID string) error
+	ListVolumesOfVM(ctx context.Context, projectID string, vmID string) ([]domain.Volume, error)
+	CreateVolumeFromSnapshot(ctx context.Context, projectID string, name string, s domain.Snapshot) (domain.Volume, error)
+	ListVolumesFromSnapshot(ctx context.Context, projectID string, snapshotID string) ([]domain.Volume, error)
+	CreateSnapshot(ctx context.Context, projectID string, name string, v domain.Volume) (domain.Snapshot, error)
+	ListSnapshots(ctx context.Context, projectID string) ([]domain.Snapshot, error)
+	ListSnapshotsOfVolume(ctx context.Context, projectID string, volumeID string) ([]domain.Snapshot, error)
+	ListUnreadySnapshotsOfVolumes(ctx context.Context, projectID string, volumeIDs []string) ([]domain.Snapshot, error)
+	GetSnapshot(ctx context.Context, projectID string, id string) (domain.Snapshot, error)
+	MarkSnapshotReady(ctx context.Context, id string) error
+	DeleteSnapshot(ctx context.Context, projectID string, id string, clusterDelete func(domain.Snapshot) error) error
 	ListSecurityGroups(ctx context.Context, projectID, networkID string) ([]domain.SecurityGroup, error)
 	GetSecurityGroup(ctx context.Context, projectID, groupID string) (domain.SecurityGroupDetail, error)
 	CreateSecurityGroup(ctx context.Context, projectID, networkID, name, description string) (domain.SecurityGroupDetail, error)
@@ -86,6 +96,8 @@ type Provisioner interface {
 	DeleteVolume(ctx context.Context, v domain.Volume) error
 	AttachVolume(ctx context.Context, vmID string, v domain.Volume) error
 	DetachVolume(ctx context.Context, vmID string, volumeID string) error
+	CreateSnapshot(ctx context.Context, s domain.Snapshot) error
+	DeleteSnapshot(ctx context.Context, s domain.Snapshot) error
 }
 
 // ImageCache keeps registered images imported in the cluster so VMs clone them instead of downloading.
@@ -153,6 +165,8 @@ func (noopProvisioner) CreateVolume(context.Context, domain.Volume) error       
 func (noopProvisioner) DeleteVolume(context.Context, domain.Volume) error         { return nil }
 func (noopProvisioner) AttachVolume(context.Context, string, domain.Volume) error { return nil }
 func (noopProvisioner) DetachVolume(context.Context, string, string) error        { return nil }
+func (noopProvisioner) CreateSnapshot(context.Context, domain.Snapshot) error     { return nil }
+func (noopProvisioner) DeleteSnapshot(context.Context, domain.Snapshot) error     { return nil }
 
 type noopStatusReader struct{}
 
@@ -298,6 +312,8 @@ type Dependencies struct {
 	ImageCache ImageCache
 	// VolumeStateReader works out volumes' status from the cluster; nil reports them from the store alone.
 	VolumeStateReader VolumeStateReader
+	// SnapshotStateReader reads snapshots from the cluster; nil turns snapshots off.
+	SnapshotStateReader SnapshotStateReader
 }
 
 func NewRouter(version string, store Store) http.Handler {
@@ -377,6 +393,8 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			"publicSubnets": publicSubnetsAvailable(r.Context(), deps),
 			// The console hides floating IPs when this is false.
 			"floatingIps": floatingIPsAvailable(r.Context(), deps),
+			// The console hides snapshots when this is false.
+			"snapshots": snapshotsAvailable(r.Context(), deps.SnapshotStateReader),
 		})
 	})
 
@@ -669,6 +687,24 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
 			return
 		}
+		// Under the VM's lock, so a snapshot of its volumes cannot begin between the check and the start.
+		unlockVM, ok := lockVM(w, r, vmLocks, vm.ID)
+		if !ok {
+			return
+		}
+		defer unlockVM()
+		attached, err := store.ListVolumesOfVM(r.Context(), vm.ProjectID, vm.ID)
+		if err != nil {
+			writeVolumeError(w, 0, err)
+			return
+		}
+		volumeIDs := make([]string, len(attached))
+		for i, v := range attached {
+			volumeIDs[i] = v.ID
+		}
+		if !refuseWhileSnapshotting(w, r, store, deps.SnapshotStateReader, vm.ProjectID, volumeIDs) {
+			return
+		}
 		if err := provisioner.StartVirtualMachine(r.Context(), vm); err != nil {
 			writeError(w, http.StatusBadGateway, "VM_START_FAILED", "failed to start virtual machine")
 			return
@@ -785,7 +821,8 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 		}
 	})
 
-	registerVolumeRoutes(router, store, provisioner, deps.VolumeStateReader, vmLocks)
+	registerVolumeRoutes(router, store, provisioner, deps.VolumeStateReader, deps.SnapshotStateReader, vmLocks)
+	registerSnapshotRoutes(router, store, provisioner, deps.SnapshotStateReader, deps.VolumeStateReader, vmLocks)
 
 	router.Get("/api/v1/projects/{projectID}/networks", func(w http.ResponseWriter, r *http.Request) {
 		networks, err := store.ListNetworks(r.Context(), chi.URLParam(r, "projectID"))

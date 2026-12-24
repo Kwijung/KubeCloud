@@ -1,7 +1,7 @@
 import { AlertCircle, Image as ImageIcon, Loader, Network, Plus } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { projectPath, useProject } from "../app/Layout";
-import { machineTypeMap, machineTypeName, isVMBusy, useAllMachineTypes, useImages, useNetworks, useAllSubnets, useVMs, useVolumes } from "../app/queries";
+import { machineTypeMap, machineTypeName, isVMBusy, useAllMachineTypes, useImages, useNetworks, useAllSubnets, useSnapshots, useSnapshotsOn, useVMs, useVolumes } from "../app/queries";
 import { fill, formatBytes, formatRelative } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Badge, Button, Card, Empty, PageHeader } from "../ui";
@@ -17,6 +17,9 @@ export function Dashboard() {
   const machineTypes = machineTypeMap(useAllMachineTypes().data);
   const volumes = useVolumes(projectId);
   const volumeBytes = (volumes.data ?? []).reduce((sum, v) => sum + v.sizeBytes, 0);
+  const snapshotsOn = useSnapshotsOn();
+  const snapshots = useSnapshots(projectId, snapshotsOn);
+  const storedBytes = (snapshots.data ?? []).reduce((sum, s) => sum + (s.storedBytes ?? 0), 0);
 
   const list = vms.data ?? [];
   const running = list.filter((vm) => vm.status === "Running");
@@ -43,6 +46,18 @@ export function Dashboard() {
       to: "volumes",
       loading: volumes.isLoading,
     },
+    ...(snapshotsOn
+      ? [
+          {
+            label: t.navSnapshots,
+            count: snapshots.data?.length ?? 0,
+            note: fill(t.dashSnapshotsNote, { size: formatBytes(storedBytes) }),
+            color: "var(--c-info)",
+            to: "snapshots",
+            loading: snapshots.isLoading,
+          },
+        ]
+      : []),
   ];
 
   const recent = [

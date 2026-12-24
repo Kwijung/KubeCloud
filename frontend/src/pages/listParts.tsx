@@ -22,6 +22,7 @@ export function BulkDeleteDialog({
   picks: initialPicks,
   skipTitle,
   skipBody,
+  notice,
   remove,
   onDone,
   onClose,
@@ -32,6 +33,7 @@ export function BulkDeleteDialog({
   picks: DeletePick[];
   skipTitle?: string;
   skipBody?: string;
+  notice?: string; // something the user should know before deleting, shown as a note
   remove: (pick: DeletePick) => Promise<unknown>;
   onDone: (failures: DeleteFailure[]) => void;
   onClose: () => void;
@@ -90,6 +92,7 @@ export function BulkDeleteDialog({
             </li>
           ))}
         </ul>
+        {notice && <Alert tone="info">{notice}</Alert>}
         {skipTitle && deletable.length < picks.length && (
           <Alert tone="warning" title={skipTitle}>
             {skipBody}

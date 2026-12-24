@@ -1,12 +1,13 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { HardDrive, Link2, Link2Off, Trash2 } from "lucide-react";
+import { Camera, HardDrive, Link2, Link2Off, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { BUSY_REFRESH_MS, isVolumeBusy, keys, LIST_REFRESH_MS, useVMs, useVolumes } from "../app/queries";
+import { BUSY_REFRESH_MS, isVolumeBusy, keys, LIST_REFRESH_MS, useSnapshots, useSnapshotsOn, useVMs, useVolumes } from "../app/queries";
 import { fill, formatBytes, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
+import { snapshotBlockReason, SnapshotStatus, storedText, TakeSnapshotDialog } from "./snapshotParts";
 import { AttachToVMDialog, DetachDialog, useVolumeRefresh, VolumeStatus, volumeStatusText } from "./volumeParts";
 import { Alert, Button, Card, DescriptionList, Empty, PageHeader, Spinner, useConfirm } from "../ui";
 
@@ -19,7 +20,9 @@ export function VolumeDetail() {
   const refresh = useVolumeRefresh(projectId);
   const vms = useVMs(projectId);
   const volumes = useVolumes(projectId);
-  const [dialog, setDialog] = useState<"" | "attach" | "detach">("");
+  const [dialog, setDialog] = useState<"" | "attach" | "detach" | "snapshot">("");
+  const snapshotsOn = useSnapshotsOn();
+  const snapshots = useSnapshots(projectId, snapshotsOn);
   const detail = useQuery({
     queryKey: [...keys.volumes(projectId), volumeId],
     queryFn: () => api.volume(projectId, volumeId),
@@ -51,11 +54,13 @@ export function VolumeDetail() {
   const volume = detail.data;
   const vm = vms.data?.find((item) => item.id === volume.vmId);
   const vmName = vm?.name ?? volume.vmId ?? "";
+  const own = (snapshots.data ?? []).filter((s) => s.volumeId === volume.id);
+  const blocked = snapshotBlockReason(t, volume, vm);
 
   async function onDelete() {
     const ok = await confirm({
       title: fill(t.bulkDeleteTitle, { noun: t.nounVolume, verb: t.delete }),
-      message: `${volume.name} — ${t.volDeleteMessage}`,
+      message: `${volume.name} — ${t.volDeleteMessage}${own.length > 0 ? ` ${fill(t.volDeleteSnapshotsLeft, { n: own.length })}` : ""}`,
       confirmLabel: t.delete,
       cancelLabel: t.cancel,
       danger: true,
@@ -78,6 +83,11 @@ export function VolumeDetail() {
         subtitle={<span className="mono">{volume.id}</span>}
         actions={
           <>
+            {snapshotsOn && (
+              <Button icon={Camera} disabled={Boolean(blocked)} title={blocked} onClick={() => setDialog("snapshot")}>
+                {t.snapTake}
+              </Button>
+            )}
             {volume.vmId ? (
               <Button icon={Link2Off} onClick={() => setDialog("detach")}>
                 {t.volDetach}
@@ -101,6 +111,11 @@ export function VolumeDetail() {
         }
       />
       {volume.vmId && <p className="muted small" style={{ margin: "-8px 0 0", textAlign: "right" }}>{t.volDeleteAttachedHint}</p>}
+      {snapshotsOn && blocked && (
+        <p className="muted small" style={{ margin: "-8px 0 0", textAlign: "right" }}>
+          {t.snapTake}: {blocked}
+        </p>
+      )}
       {remove.isError && <Alert tone="error">{errorText(remove.error)}</Alert>}
       {volume.statusMessage && (volume.status === "Failed" || volume.status === "Attaching") && (
         <Alert tone={volume.status === "Failed" ? "error" : "info"}>{volume.statusMessage}</Alert>
@@ -141,6 +156,44 @@ export function VolumeDetail() {
         </Card>
       </div>
 
+      {snapshotsOn && (
+        <Card title={`${t.navSnapshots} (${own.length})`} actions={<Link to={projectPath(projectId, "snapshots")}>{t.snapAll}</Link>} flush>
+          {own.length === 0 ? (
+            <p className="muted" style={{ margin: 0, padding: 16 }}>
+              {t.snapNone}
+            </p>
+          ) : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>{t.name}</th>
+                    <th>{t.status}</th>
+                    <th className="num">{t.snapStored}</th>
+                    <th>{t.created}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {own.map((s) => (
+                    <tr key={s.id}>
+                      <td>
+                        <Link to={projectPath(projectId, `snapshots/${s.id}`)}>{s.name}</Link>
+                      </td>
+                      <td>
+                        <SnapshotStatus snapshot={s} />
+                      </td>
+                      <td className="num">{storedText(s)}</td>
+                      <td className="muted">{formatDateTime(s.createdAt, language)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {dialog === "snapshot" && <TakeSnapshotDialog projectId={projectId} volume={volume} onClose={() => setDialog("")} />}
       {dialog === "attach" && (
         <AttachToVMDialog projectId={projectId} volume={volume} vms={vms.data ?? []} volumes={volumes.data ?? []} onClose={() => setDialog("")} />
       )}

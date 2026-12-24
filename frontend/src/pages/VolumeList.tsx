@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { isVolumeBusy, useVMs, useVolumes } from "../app/queries";
+import { isVolumeBusy, useSnapshots, useSnapshotsOn, useVMs, useVolumes } from "../app/queries";
 import { fill, formatBytes, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
@@ -20,6 +20,8 @@ export function VolumeList() {
   const failureText = useDeleteFailureText();
   const volumes = useVolumes(projectId);
   const vms = useVMs(projectId);
+  const snapshots = useSnapshots(projectId, useSnapshotsOn());
+  const snapshotCount = (volumeId: string) => (snapshots.data ?? []).filter((s) => s.volumeId === volumeId).length;
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [creating, setCreating] = useState(false);
@@ -153,7 +155,7 @@ export function VolumeList() {
           picks={selection.picked.map((v) => ({
             id: v.id,
             name: v.name,
-            detail: formatBytes(v.sizeBytes),
+            detail: snapshotCount(v.id) > 0 ? `${formatBytes(v.sizeBytes)} · ${fill(t.volSnapshotsNote, { n: snapshotCount(v.id) })}` : formatBytes(v.sizeBytes),
             skip: v.vmId
               ? fill(t.volSkipAttached, { vm: vmName(v.vmId) })
               : isVolumeBusy(v.status)
@@ -162,6 +164,10 @@ export function VolumeList() {
           }))}
           skipTitle={t.volSkipTitle}
           skipBody={t.volSkipBody}
+          notice={(() => {
+            const n = selection.picked.filter((v) => !v.vmId && !isVolumeBusy(v.status)).reduce((sum, v) => sum + snapshotCount(v.id), 0);
+            return n > 0 ? fill(t.volDeleteSnapshotsLeft, { n }) : undefined;
+          })()}
           remove={(pick) => api.deleteVolume(projectId, pick.id)}
           onClose={() => setDeleting(false)}
           onDone={(failures) => {
