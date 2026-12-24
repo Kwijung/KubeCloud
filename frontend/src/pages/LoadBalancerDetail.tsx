@@ -1,11 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import type { LoadBalancer, LoadBalancerTarget } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useAllSubnets, useFloatingIPsOn, useLoadBalancer, useNetworks } from "../app/queries";
+import { keys, useAllSubnets, useFloatingIPsOn, useLoadBalancer, useNetworks, useVMs } from "../app/queries";
 import { fill, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
 import type { Messages } from "../i18n";
@@ -14,7 +14,7 @@ import type { Tone } from "../ui";
 import { AttachToThisDialog, useDetachFloatingIP } from "./floatingIPParts";
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
 import type { DeletePick } from "./listParts";
-import { algorithmText, HealthCount, listenerInput, LoadBalancerStatus, MAX_LISTENERS } from "./loadBalancerParts";
+import { algorithmText, currentLoadBalancer, HealthCount, listenerInput, LoadBalancerStatus, MAX_LISTENERS } from "./loadBalancerParts";
 
 export function LoadBalancerDetail() {
   const id = useParams().loadBalancerId ?? "";
@@ -36,12 +36,21 @@ function LoadBalancerPage({ id }: { id: string }) {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   // Left by the create page when the load balancer was made but its floating IP was not attached.
-  const attachError = (useLocation().state as { attachError?: string } | null)?.attachError;
+  const location = useLocation();
+  const attachError = (location.state as { attachError?: string } | null)?.attachError;
+  const lb = currentLoadBalancer(detail);
+  const attached = Boolean(lb?.floatingIp);
+  useEffect(() => {
+    // Settled once one is attached: the browser would keep the message, and show it again after a detach.
+    if (attachError && attached) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [attachError, attached, location.pathname, navigate]);
 
   if (detail.isLoading) {
     return <Empty title={<Spinner label={t.loading} />} />;
   }
-  if (!detail.data) {
+  if (!lb) {
     return (
       <>
         <PageHeader crumbs={[{ label: t.navLoadBalancers, to: projectPath(projectId, "load-balancers") }]} title={t.navLoadBalancers} />
@@ -49,7 +58,6 @@ function LoadBalancerPage({ id }: { id: string }) {
       </>
     );
   }
-  const lb = detail.data;
   const ip = lb.floatingIp;
   const subnetType = subnets.byId.get(lb.subnetId)?.type;
   const blockedReason = !floatingIpsOn ? t.fipOff : subnetType === "private" ? t.lbFipNeedsPublic : undefined;
@@ -299,8 +307,9 @@ function Listeners({ projectId, lb }: { projectId: string; lb: LoadBalancer }) {
 
 const targetTone: Record<string, Tone> = { healthy: "success", unhealthy: "error" };
 
-function targetReason(t: Messages, target: LoadBalancerTarget) {
-  if (target.privateIp === "") {
+function targetReason(t: Messages, target: LoadBalancerTarget, vmStatus: string | undefined) {
+  // Not told from an empty address: a VM that runs has none either while it cannot be read.
+  if (vmStatus === "Stopped") {
     return t.lbVmOff;
   }
   return target.blockedBySecurityGroup ? t.lbBlocked : "—";
@@ -308,6 +317,7 @@ function targetReason(t: Messages, target: LoadBalancerTarget) {
 
 function Targets({ projectId, lb }: { projectId: string; lb: LoadBalancer }) {
   const { t } = useI18n();
+  const vms = useVMs(projectId);
   const [picked, setPort] = useState("");
   const route = (listener: { port: number; targetPort: number }) => `${listener.port} → ${listener.targetPort}`;
   // The listener filtered by can be deleted meanwhile.
@@ -357,7 +367,7 @@ function Targets({ projectId, lb }: { projectId: string; lb: LoadBalancer }) {
                       {{ healthy: t.lbHealthy, unhealthy: t.lbUnhealthy }[target.status] ?? t.lbUnchecked}
                     </Badge>
                   </td>
-                  <td className="muted">{targetReason(t, target)}</td>
+                  <td className="muted">{targetReason(t, target, vms.data?.find((vm) => vm.id === target.vmId)?.status)}</td>
                 </tr>
               ))}
             </tbody>

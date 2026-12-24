@@ -76,8 +76,8 @@ export function AttachDialog({ projectId, ip, onClose }: { projectId: string; ip
     onSuccess: onClose,
     onSettled: refresh,
   });
-  const loading = vms.isLoading || loadBalancers.isLoading || networks.isLoading || subnets.loading || ips.isLoading;
-  const loadError = vms.error ?? loadBalancers.error ?? networks.error ?? subnets.error ?? ips.error;
+  const loading = vms.isLoading || networks.isLoading || subnets.loading || ips.isLoading;
+  const loadError = vms.error ?? networks.error ?? subnets.error ?? ips.error;
   return (
     <Modal
       title={fill(t.fipAttachTitle, { address: ip.address })}
@@ -96,7 +96,7 @@ export function AttachDialog({ projectId, ip, onClose }: { projectId: string; ip
       <div className="stack">
         {loadError ? (
           <Alert tone="error">{errorText(loadError)}</Alert>
-        ) : !loading && targets.length === 0 ? (
+        ) : !loading && loadBalancers.isSuccess && targets.length === 0 ? (
           <Alert tone="warning">{t.fipNoTargets}</Alert>
         ) : (
           <>
@@ -122,6 +122,8 @@ export function AttachDialog({ projectId, ip, onClose }: { projectId: string; ip
                 </Select>
               )}
             </Field>
+            {/* Attaching to a VM works all the same. */}
+            {loadBalancers.isError && <Alert tone="error">{errorText(loadBalancers.error)}</Alert>}
             {type === "vm" && targetId !== "" && <Alert tone="warning">{t.fipFirstWarning}</Alert>}
           </>
         )}

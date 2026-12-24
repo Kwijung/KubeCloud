@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ApiError } from "../api";
 import type { BalancingAlgorithm, LoadBalancer, LoadBalancerListener, LoadBalancerListenerInput, Subnet, VirtualMachine } from "../api";
 import { useAllSubnets, useNetworks, useVMs } from "../app/queries";
 import { formatCidr, parseCidr } from "../cidr";
@@ -46,6 +47,11 @@ export function HealthCount({ lb, listeners }: { lb: LoadBalancer; listeners: Lo
   );
 }
 
+// currentLoadBalancer is the loaded load balancer, or undefined once it is deleted: the query keeps its last data.
+export function currentLoadBalancer({ data, error }: { data?: LoadBalancer; error: unknown }) {
+  return error instanceof ApiError && error.status === 404 ? undefined : data;
+}
+
 // ListenerDraft is a listener as it is being typed.
 export type ListenerDraft = {
   key: number;
@@ -71,6 +77,15 @@ export function listenerDraft(listener: LoadBalancerListener): ListenerDraft {
   };
 }
 
+// sameListener says whether two listeners have the same settings and targets.
+export function sameListener(a: LoadBalancerListener, b: LoadBalancerListener) {
+  const form = (listener: LoadBalancerListener) => {
+    const { vmIds, ...rest } = listenerInput(listener);
+    return JSON.stringify([rest.port, rest.targetPort, rest.algorithm, [...rest.allowedCidrs].sort(), [...vmIds].sort()]);
+  };
+  return form(a) === form(b);
+}
+
 export function listenerInput({ targets, ...listener }: LoadBalancerListener): LoadBalancerListenerInput {
   return { ...listener, vmIds: targets.map((target) => target.vmId) };
 }
@@ -94,12 +109,12 @@ function readCidrs(text: string) {
 }
 
 // checkListener reads a draft. input is undefined while something is missing or wrong; the messages say what is
-// wrong, not what is still missing. known leaves out picked VMs that are gone.
-export function checkListener(draft: ListenerDraft, takenPorts: (number | undefined)[], known: VirtualMachine[], t: Messages) {
+// wrong, not what is still missing.
+export function checkListener(draft: ListenerDraft, takenPorts: (number | undefined)[], t: Messages) {
   const port = readPort(draft.port);
   const targetPort = readPort(draft.targetPort);
   const allowedCidrs = readCidrs(draft.cidrs);
-  const vmIds = draft.vmIds.filter((id) => known.some((vm) => vm.id === id));
+  const { vmIds } = draft;
   const errors = {
     port: draft.port.trim() === "" ? "" : !port ? t.lbCheckPort : takenPorts.includes(port) ? t.lbCheckPortTaken : "",
     targetPort: draft.targetPort.trim() === "" || targetPort ? "" : t.lbCheckPort,
@@ -114,9 +129,9 @@ export function checkListener(draft: ListenerDraft, takenPorts: (number | undefi
 }
 
 // checkListeners checks drafts that are saved together.
-export function checkListeners(drafts: ListenerDraft[], known: VirtualMachine[], t: Messages) {
+export function checkListeners(drafts: ListenerDraft[], t: Messages) {
   const ports = drafts.map((draft) => readPort(draft.port));
-  return drafts.map((draft, index) => checkListener(draft, ports.filter((_, other) => other !== index), known, t));
+  return drafts.map((draft, index) => checkListener(draft, ports.filter((_, other) => other !== index), t));
 }
 
 // useTargetChoices loads the VMs of a VPC, any of which can be a target.
@@ -128,7 +143,6 @@ export function useTargetChoices(projectId: string, networkId: string) {
   return {
     vms: (vms.data ?? []).filter((vm) => subnets.byId.get(vm.subnetId ?? "")?.networkId === networkId),
     subnets,
-    // Without the whole list, a picked VM could look gone.
     ready: vms.data !== undefined && networks.data !== undefined && !subnets.loading && !subnets.error,
     error,
   };
@@ -160,8 +174,11 @@ export function ListenerEditor({
 }) {
   const { t, statusText } = useI18n();
   const label = (field: string) => `${name} ${field}`;
-  const picked = vms.filter((vm) => draft.vmIds.includes(vm.id));
-  const allPicked = vms.length > 0 && picked.length === vms.length;
+  // A picked VM that is not in the list, deleted or not loaded yet, stays in sight: it is saved like the others.
+  const missing = draft.vmIds.filter((id) => !vms.some((vm) => vm.id === id));
+  const rows = [...vms, ...missing.map((id) => ({ id, name: id, subnetId: undefined, privateIp: undefined, status: "" }))];
+  const pickedCount = draft.vmIds.length;
+  const allPicked = rows.length > 0 && pickedCount === rows.length;
   return (
     <section className="card" aria-label={title}>
       <header className="card-header">
@@ -218,14 +235,14 @@ export function ListenerEditor({
         {errors.targets ? (
           <span className="field-error">{errors.targets}</span>
         ) : (
-          picked.length > 0 && <span className="muted small">{fill(t.selectedCount, { n: picked.length })}</span>
+          pickedCount > 0 && <span className="muted small">{fill(t.selectedCount, { n: pickedCount })}</span>
         )}
       </div>
       {loading ? (
         <div className="card-body">
           <Spinner label={t.loading} />
         </div>
-      ) : vms.length === 0 ? (
+      ) : rows.length === 0 ? (
         <div className="card-body muted">{t.lbNoVms}</div>
       ) : (
         <div className="table-wrap listener-targets">
@@ -237,7 +254,7 @@ export function ListenerEditor({
                     type="checkbox"
                     aria-label={fill(t.vmSelect, { name: label(t.lbTargets) })}
                     checked={allPicked}
-                    onChange={() => onChange({ vmIds: allPicked ? [] : vms.map((vm) => vm.id) })}
+                    onChange={() => onChange({ vmIds: allPicked ? [] : rows.map((vm) => vm.id) })}
                   />
                 </th>
                 <th>{t.vpcVms}</th>
@@ -247,7 +264,7 @@ export function ListenerEditor({
               </tr>
             </thead>
             <tbody>
-              {vms.map((vm) => {
+              {rows.map((vm) => {
                 const on = draft.vmIds.includes(vm.id);
                 return (
                   <tr key={vm.id} className={on ? "is-selected" : undefined}>
@@ -264,7 +281,7 @@ export function ListenerEditor({
                     <td className="mono">{vm.privateIp || "—"}</td>
                     <td>
                       <Badge tone={statusTone(vm.status)} dot>
-                        {statusText(vm.status)}
+                        {vm.status ? statusText(vm.status) : t.lbVmMissing}
                       </Badge>
                     </td>
                   </tr>

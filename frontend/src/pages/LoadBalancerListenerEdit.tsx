@@ -2,13 +2,13 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { FormEvent } from "react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import type { LoadBalancer, LoadBalancerListener, LoadBalancerListenerInput } from "../api";
 import { projectPath, useProject } from "../app/Layout";
 import { keys, useLoadBalancer } from "../app/queries";
 import { useI18n } from "../i18n";
 import { Alert, Button, Empty, PageHeader, Spinner } from "../ui";
-import { checkListener, emptyListener, ListenerEditor, listenerDraft, listenerInput, useTargetChoices } from "./loadBalancerParts";
+import { checkListener, currentLoadBalancer, emptyListener, ListenerEditor, listenerDraft, listenerInput, sameListener, useTargetChoices } from "./loadBalancerParts";
 
 // LoadBalancerListenerEdit is the page that adds a listener, or changes the one whose port is in the URL.
 export function LoadBalancerListenerEdit() {
@@ -16,26 +16,27 @@ export function LoadBalancerListenerEdit() {
   const { projectId } = useProject();
   const { loadBalancerId = "", port } = useParams();
   const detail = useLoadBalancer(projectId, loadBalancerId);
+  const lb = currentLoadBalancer(detail);
   // The listener as it was when the page opened: a refresh must not replace what is being typed.
   const [opened, setOpened] = useState<{ listener?: LoadBalancerListener }>();
-  if (detail.data && !opened) {
-    setOpened({ listener: detail.data.listeners.find((item) => String(item.port) === port) });
+  if (lb && !opened) {
+    setOpened({ listener: lb.listeners.find((item) => String(item.port) === port) });
   }
   if (detail.isLoading) {
     return <Empty title={<Spinner label={t.loading} />} />;
   }
-  if (!detail.data || !opened || (port !== undefined && !opened.listener)) {
+  if (!lb || !opened || (port !== undefined && !opened.listener)) {
     return (
       <>
         <PageHeader
           crumbs={[{ label: t.navLoadBalancers, to: projectPath(projectId, "load-balancers") }]}
           title={port === undefined ? t.lbListenerAdd : t.lbListenerEdit}
         />
-        <Alert tone="error">{detail.data ? t.lbListenerGone : detail.error ? errorText(detail.error) : t.lbNotFound}</Alert>
+        <Alert tone="error">{lb ? t.lbListenerGone : detail.error ? errorText(detail.error) : t.lbNotFound}</Alert>
       </>
     );
   }
-  return <ListenerForm lb={detail.data} listener={opened.listener} />;
+  return <ListenerForm lb={lb} listener={opened.listener} />;
 }
 
 function ListenerForm({ lb, listener }: { lb: LoadBalancer; listener?: LoadBalancerListener }) {
@@ -49,7 +50,6 @@ function ListenerForm({ lb, listener }: { lb: LoadBalancer; listener?: LoadBalan
   const { errors, input } = checkListener(
     draft,
     others.map((item) => item.port),
-    choices.vms,
     t,
   );
   const valid = input !== undefined && choices.ready;
@@ -59,10 +59,19 @@ function ListenerForm({ lb, listener }: { lb: LoadBalancer; listener?: LoadBalan
   const save = useMutation({
     mutationFn: async (next: LoadBalancerListenerInput) => {
       // The API replaces the whole list: start from the current one, not from what this page last saw.
-      const current = (await api.loadBalancer(projectId, lb.id)).listeners.map(listenerInput);
-      const at = current.findIndex((item) => item.port === listener?.port);
-      return api.replaceListeners(projectId, lb.id, at < 0 ? [...current, next] : current.map((item, index) => (index === at ? next : item)));
+      const current = (await api.loadBalancer(projectId, lb.id)).listeners;
+      if (!listener) {
+        return api.replaceListeners(projectId, lb.id, [...current.map(listenerInput), next]);
+      }
+      const now = current.find((item) => item.port === listener.port);
+      // This form shows the listener as it was when the page opened: saving it would undo what changed since.
+      if (!now || !sameListener(now, listener)) {
+        throw new ApiError(now ? "LISTENER_CHANGED" : "LISTENER_GONE", 409, "the listener changed since the page opened");
+      }
+      return api.replaceListeners(projectId, lb.id, current.map((item) => (item === now ? next : listenerInput(item))));
     },
+    // The detail page and the next edit start from this, not from what was loaded before.
+    onSuccess: (saved) => queryClient.setQueryData(keys.loadBalancer(projectId, lb.id), saved),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: keys.loadBalancers(projectId) }),
   });
 

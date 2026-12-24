@@ -25,25 +25,32 @@ export function LoadBalancerCreate() {
   const queryClient = useQueryClient();
   const ips = useFloatingIPs(projectId);
   const [name, setName] = useState("");
-  const [pickedNetwork, setNetwork] = useState("");
-  const [pickedSubnet, setSubnet] = useState("");
+  // Undefined until there is a first one to start with. A pick that disappears is not replaced by another.
+  const [pickedNetwork, setNetwork] = useState<string>();
+  const [pickedSubnet, setSubnet] = useState<string>();
   const [pickedIp, setIp] = useState(""); // empty for none
   const [listeners, setListeners] = useState<ListenerDraft[]>([emptyListener(1)]);
   const [nextKey, setNextKey] = useState(2);
 
-  // The first VPC and its first subnet until the user picks others.
   const networks = useNetworks(projectId).data ?? [];
-  const network = networks.find((item) => item.id === pickedNetwork) ?? networks[0];
+  const network = networks.find((item) => item.id === pickedNetwork);
+  if (pickedNetwork === undefined && networks.length > 0) {
+    setNetwork(networks[0].id);
+  }
   const choices = useTargetChoices(projectId, network?.id ?? "");
   const subnets = choices.subnets.byNetwork.get(network?.id ?? "") ?? [];
-  const subnet = subnets.find((item) => item.id === pickedSubnet) ?? subnets[0];
+  const subnet = subnets.find((item) => item.id === pickedSubnet);
+  if (pickedSubnet === undefined && subnets.length > 0) {
+    setSubnet(subnets[0].id);
+  }
   const free = (ips.data ?? []).filter((ip) => !ip.target);
   const canHaveIp = floatingIpsOn && subnet?.type === "public";
-  const ip = canHaveIp && (pickedIp === NEW_ADDRESS || free.some((item) => item.id === pickedIp)) ? pickedIp : "";
+  const ip = canHaveIp ? pickedIp : "";
+  const ipGone = ip !== "" && ip !== NEW_ADDRESS && !free.some((item) => item.id === ip);
 
-  const checks = checkListeners(listeners, choices.vms, t);
+  const checks = checkListeners(listeners, t);
   const inputs = checks.flatMap((check) => check.input ?? []);
-  const valid = networking && choices.ready && name.trim() !== "" && subnet !== undefined && inputs.length === listeners.length;
+  const valid = networking && choices.ready && name.trim() !== "" && subnet !== undefined && !ipGone && inputs.length === listeners.length;
 
   const create = useMutation({
     mutationFn: async (body: { name: string; subnetId: string; listeners: LoadBalancerListenerInput[]; ip: string }) => {
@@ -81,7 +88,7 @@ export function LoadBalancerCreate() {
     );
   }
 
-  const ipLabel = ip === "" ? t.lbFipNone : ip === NEW_ADDRESS ? t.fipNewAddress : free.find((item) => item.id === ip)?.address;
+  const ipLabel = ip === "" ? t.lbFipNone : ip === NEW_ADDRESS ? t.fipNewAddress : free.find((item) => item.id === ip)?.address ?? t.createNotChosen;
 
   return (
     <form onSubmit={submit} className="stack">
@@ -110,6 +117,7 @@ export function LoadBalancerCreate() {
                       value={network?.id ?? ""}
                       onChange={(event) => {
                         setNetwork(event.target.value);
+                        setSubnet(undefined);
                         // Targets are VMs of the VPC.
                         setListeners((current) => current.map((item) => ({ ...item, vmIds: [] })));
                       }}
@@ -138,6 +146,7 @@ export function LoadBalancerCreate() {
                 <Field label={t.navFloatingIps} hint={!floatingIpsOn ? t.fipOff : subnet && !canHaveIp ? t.lbFipNeedsPublic : undefined}>
                   {(id) => (
                     <Select id={id} value={ip} disabled={!canHaveIp} onChange={(event) => setIp(event.target.value)}>
+                      {ipGone && <option value={ip}>{t.createNotChosen}</option>}
                       <option value="">{t.lbFipNone}</option>
                       <option value={NEW_ADDRESS}>{t.fipNewAddress}</option>
                       {free.map((item) => (
