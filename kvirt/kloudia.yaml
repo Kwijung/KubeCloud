@@ -1,0 +1,416 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kloudia-api
+  namespace: kloudia-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kloudia-api-egress
+  namespace: kloudia-vms
+rules:
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kloudia-api
+rules:
+- apiGroups:
+  - kubevirt.io
+  resources:
+  - virtualmachines
+  - virtualmachineinstances
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - subresources.kubevirt.io
+  resources:
+  - virtualmachineinstances/console
+  - virtualmachines/start
+  - virtualmachines/stop
+  - virtualmachines/restart
+  verbs:
+  - get
+  - update
+  - put
+- apiGroups:
+  - cdi.kubevirt.io
+  resources:
+  - datavolumes
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - cdi.kubevirt.io
+  resources:
+  - datavolumes/source
+  verbs:
+  - create
+- apiGroups:
+  - snapshot.storage.k8s.io
+  resources:
+  - volumesnapshots
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - delete
+- apiGroups:
+  - kubeovn.io
+  resources:
+  - vpcs
+  - subnets
+  - vpc-nat-gateways
+  - iptables-eips
+  - iptables-snat-rules
+  - iptables-fip-rules
+  - security-groups
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - k8s.cni.cncf.io
+  resources:
+  - network-attachment-definitions
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - storage.k8s.io
+  resources:
+  - storageclasses
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - apiextensions.k8s.io
+  resources:
+  - customresourcedefinitions
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  - persistentvolumeclaims
+  - pods
+  - events
+  - nodes
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - persistentvolumeclaims
+  verbs:
+  - delete
+- apiGroups:
+  - ""
+  resources:
+  - pods/log
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kloudia-api-egress
+  namespace: kloudia-vms
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kloudia-api-egress
+subjects:
+- kind: ServiceAccount
+  name: kloudia-api
+  namespace: kloudia-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kloudia-api
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kloudia-api
+subjects:
+- kind: ServiceAccount
+  name: kloudia-api
+  namespace: kloudia-system
+---
+apiVersion: v1
+data:
+  backup.sh: |
+    set -eu
+    umask 077
+    file=/backup/$1-$(date -u +%Y%m%dT%H%M%SZ).sql.gz
+    # Make room first: on a full volume the write below fails, and the API would stay down.
+    trap 'rm -f "$file.part"' EXIT
+    find /backup -name '*.part' -mmin +60 -exec rm -f {} +
+    ls -1 /backup | grep "^$1-.*\.sql\.gz\$" | sort -r | tail -n +30 | sed 's|^|/backup/|' | xargs -r rm -f --
+    pg_dump --no-password > /tmp/dump.sql
+    gzip -c /tmp/dump.sql > "$file.part"
+    mv "$file.part" "$file"
+    echo "wrote $file"
+kind: ConfigMap
+metadata:
+  name: kloudia-postgres-backup
+  namespace: kloudia-system
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kloudia-api
+  namespace: kloudia-system
+spec:
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+  selector:
+    app.kubernetes.io/name: kloudia-api
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kloudia-web
+  namespace: kloudia-system
+spec:
+  ports:
+  - name: http
+    nodePort: 30080
+    port: 80
+    targetPort: http
+  selector:
+    app.kubernetes.io/name: kloudia-web
+  type: NodePort
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kloudia-postgres-backup
+  namespace: kloudia-system
+spec:
+  accessModes:
+  - ReadWriteMany
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: kvirt
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kloudia-api
+  namespace: kloudia-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kloudia-api
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kloudia-api
+    spec:
+      containers:
+      - env:
+        - name: KLOUDIA_KUBEVIRT_STORAGE_CLASS
+          value: kvirt
+        - name: KLOUDIA_FLOATING_IP_RANGE
+          value: 172.31.50.100-172.31.50.199
+        - name: KLOUDIA_EGRESS_MODE
+          value: node
+        - name: KLOUDIA_RESERVED_CIDRS
+          value: 10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16,172.31.50.0/24
+        - name: KLOUDIA_VM_DNS_SERVERS
+          value: 172.31.0.2
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: POSTGRES_PASSWORD
+              name: kloudia-postgres
+        - name: DATABASE_URL
+          value: postgres://kloudia:$(POSTGRES_PASSWORD)@kloudia-postgres:5432/kloudia?sslmode=disable
+        - name: KLOUDIA_KUBEVIRT_ENABLED
+          value: "true"
+        - name: KLOUDIA_KUBEVIRT_NAMESPACE
+          value: kloudia-vms
+        - name: KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE
+          value: ReadWriteMany
+        - name: KLOUDIA_NETWORK_PROVISIONING_ENABLED
+          value: "true"
+        - name: KLOUDIA_OVN_EXTERNAL_NETWORK
+          value: ovn-vpc-external-network
+        image: ghcr.io/kwijung/kloudia-api:4b9c3fd10ff3072c7b177b143fd014cdaf4d6d1c
+        imagePullPolicy: IfNotPresent
+        name: api
+        ports:
+        - containerPort: 8080
+          name: http
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+      initContainers:
+      - command:
+        - sh
+        - /scripts/backup.sh
+        - before-start
+        env:
+        - name: PGHOST
+          value: kloudia-postgres
+        - name: PGUSER
+          value: kloudia
+        - name: PGDATABASE
+          value: kloudia
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: POSTGRES_PASSWORD
+              name: kloudia-postgres
+        image: postgres:16-alpine
+        name: backup
+        volumeMounts:
+        - mountPath: /backup
+          name: backup
+        - mountPath: /scripts
+          name: scripts
+      serviceAccountName: kloudia-api
+      volumes:
+      - name: backup
+        persistentVolumeClaim:
+          claimName: kloudia-postgres-backup
+      - configMap:
+          name: kloudia-postgres-backup
+        name: scripts
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kloudia-web
+  namespace: kloudia-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kloudia-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kloudia-web
+    spec:
+      containers:
+      - image: ghcr.io/kwijung/kloudia-web:4b9c3fd10ff3072c7b177b143fd014cdaf4d6d1c
+        imagePullPolicy: IfNotPresent
+        name: web
+        ports:
+        - containerPort: 80
+          name: http
+        readinessProbe:
+          httpGet:
+            path: /
+            port: http
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 20m
+            memory: 32Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: kloudia-postgres-backup
+  namespace: kloudia-system
+spec:
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          containers:
+          - command:
+            - sh
+            - /scripts/backup.sh
+            - daily
+            env:
+            - name: PGHOST
+              value: kloudia-postgres
+            - name: PGUSER
+              value: kloudia
+            - name: PGDATABASE
+              value: kloudia
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: POSTGRES_PASSWORD
+                  name: kloudia-postgres
+            image: postgres:16-alpine
+            name: backup
+            volumeMounts:
+            - mountPath: /backup
+              name: backup
+            - mountPath: /scripts
+              name: scripts
+          restartPolicy: Never
+          volumes:
+          - name: backup
+            persistentVolumeClaim:
+              claimName: kloudia-postgres-backup
+          - configMap:
+              name: kloudia-postgres-backup
+            name: scripts
+  schedule: 0 18 * * *
