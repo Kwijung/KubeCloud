@@ -260,6 +260,7 @@ export type CreateVirtualMachineRequest = {
   machineTypeId?: string;
   custom?: MachineSize;
   subnetId?: string;
+  privateIp?: string; // any free address when absent
   securityGroupIds?: string[]; // the VPC's default group when absent
   cloudInit?: {
     username?: string;

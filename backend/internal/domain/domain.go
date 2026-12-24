@@ -152,6 +152,8 @@ type CreateVirtualMachineInput struct {
 	// Custom is the size the user entered instead of a machine type; set exactly one of the two.
 	Custom   *MachineSize
 	SubnetID string
+	// PrivateIP is the address in the subnet the VM is to have; empty leaves it to the network.
+	PrivateIP string
 	// SecurityGroupIDs are groups in the subnet's VPC; empty attaches the VPC's default group.
 	SecurityGroupIDs []string
 	CloudInit        *CloudInitConfig
@@ -182,6 +184,8 @@ type VirtualMachineProvisioningPlan struct {
 	VirtualMachine VirtualMachine
 	Image          Image
 	Subnet         *Subnet
+	// PrivateIP is the address the user chose; empty leaves it to the network.
+	PrivateIP string
 	// VPCDNS is set when the VPC has a DNS server for the VM to ask.
 	VPCDNS         bool
 	SecurityGroups []SecurityGroupRef

@@ -330,6 +330,25 @@ func (a *DynamicApplier) PatchVPCRoutes(ctx context.Context, patch map[string]an
 }
 
 func (a *DynamicApplier) ReserveSubnetIPs(ctx context.Context, name string, ips []string) error {
+	return a.editExcludedIPs(ctx, name, func(reserved []string) []string {
+		for _, ip := range ips {
+			if !slices.Contains(reserved, ip) {
+				reserved = append(reserved, ip)
+			}
+		}
+		return reserved
+	})
+}
+
+func (a *DynamicApplier) ReleaseSubnetIP(ctx context.Context, name string, ip string) error {
+	return a.editExcludedIPs(ctx, name, func(reserved []string) []string {
+		return slices.DeleteFunc(reserved, func(r string) bool { return r == ip })
+	})
+}
+
+// editExcludedIPs changes the addresses kube-ovn does not hand out in a Subnet, starting over when someone else
+// writes the Subnet in between. edit only adds or only removes.
+func (a *DynamicApplier) editExcludedIPs(ctx context.Context, name string, edit func([]string) []string) error {
 	if a == nil || a.client == nil {
 		return fmt.Errorf("dynamic client is not configured")
 	}
@@ -344,12 +363,7 @@ func (a *DynamicApplier) ReserveSubnetIPs(ctx context.Context, name string, ips 
 			return err
 		}
 		before := len(reserved)
-		for _, ip := range ips {
-			if !slices.Contains(reserved, ip) {
-				reserved = append(reserved, ip)
-			}
-		}
-		if len(reserved) == before {
+		if reserved = edit(reserved); len(reserved) == before {
 			return nil
 		}
 		if err := unstructured.SetNestedStringSlice(subnet.Object, reserved, "spec", "excludeIps"); err != nil {

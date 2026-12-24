@@ -2,6 +2,7 @@ package kubevirt
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -86,6 +87,11 @@ func (a *recordingApplier) ReserveSubnetIPs(_ context.Context, name string, ips 
 	for _, ip := range ips {
 		a.reservedIPs = append(a.reservedIPs, name+" "+ip)
 	}
+	return nil
+}
+
+func (a *recordingApplier) ReleaseSubnetIP(_ context.Context, name string, ip string) error {
+	a.reservedIPs = slices.DeleteFunc(a.reservedIPs, func(r string) bool { return r == name+" "+ip })
 	return nil
 }
 
