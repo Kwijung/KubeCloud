@@ -169,6 +169,15 @@ func TestContainers(t *testing.T) {
 	if status, out := c.logs(job.ID); status != http.StatusOK || out != "42 $(PATH)\n" {
 		t.Errorf("log of the job: %d %q", status, out)
 	}
+	// It is done for good, even when its pod goes away.
+	time.Sleep(20 * time.Second) // the loop saves that it ended
+	if err := c.core.CoreV1().Pods(containerNamespace).Delete(context.Background(), "kloudia-"+job.ID, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Second)
+	if now := c.wait(job.ID, "Exited"); now.ExitCode == nil || *now.ExitCode != 3 {
+		t.Errorf("the job whose pod is gone: %+v", now)
+	}
 	if now := c.wait(broken.ID, "Error"); now.Reason != "START_FAILED" {
 		t.Errorf("a program that is not there: %+v", now)
 	} else {
