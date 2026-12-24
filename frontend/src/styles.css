@@ -613,6 +613,19 @@
   font-size: 20px;
 }
 
+/* Security group picker: a checkbox, the group and its rule counts */
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  cursor: pointer;
+}
+
+.check-row .muted {
+  margin-left: auto;
+}
+
 /* Volumes: the collapsible mount guide on a VM's Volumes tab. */
 .guide-toggle {
   display: flex;

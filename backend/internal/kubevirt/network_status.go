@@ -3,6 +3,8 @@ package kubevirt
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -42,6 +44,30 @@ func (r *StatusReader) VirtualMachineIPs(ctx context.Context, projectID string) 
 		}
 	}
 	return ips, nil
+}
+
+// SecurityGroupsInUse says whether a VM instance of a project, one that is shutting down included, still has any
+// of the groups.
+func (r *StatusReader) SecurityGroupsInUse(ctx context.Context, projectID string, groups []domain.SecurityGroup) (bool, error) {
+	if r == nil || r.client == nil {
+		return false, nil
+	}
+	list, err := r.client.Resource(vmInstances).Namespace(r.namespace).List(ctx, metav1.ListOptions{LabelSelector: "kloudia.io/project=" + projectID})
+	if err != nil {
+		return false, err
+	}
+	for i := range list.Items {
+		for key, value := range list.Items[i].GetAnnotations() {
+			if !strings.HasSuffix(key, ".kubernetes.io/security_groups") {
+				continue
+			}
+			attached := strings.Split(value, ",")
+			if slices.ContainsFunc(groups, func(g domain.SecurityGroup) bool { return slices.Contains(attached, g.OVNName) }) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // instanceIP is the address of a VM instance's first interface.

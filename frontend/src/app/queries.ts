@@ -19,6 +19,9 @@ export const keys = {
   images: (projectId: string) => ["images", projectId] as const,
   networks: (projectId: string) => ["networks", projectId] as const,
   subnets: (projectId: string, networkId: string) => ["subnets", projectId, networkId] as const,
+  securityGroups: (projectId: string) => ["security-groups", projectId] as const,
+  securityGroup: (projectId: string, id: string) => ["security-groups", projectId, id] as const,
+  floatingIps: (projectId: string) => ["floating-ips", projectId] as const,
   volumes: (projectId: string) => ["volumes", projectId] as const,
   adminMachineTypes: ["admin", "machine-types"] as const,
   adminImages: ["admin", "images"] as const,
@@ -145,6 +148,29 @@ export function useVPCNetworking() {
 // usePublicSubnets says whether public subnets can get out on this cluster, on the same terms.
 export function usePublicSubnets() {
   return useHealth().data?.publicSubnets !== false;
+}
+
+// useFloatingIPsOn says whether floating IPs are set up on this cluster, on the same terms.
+export function useFloatingIPsOn() {
+  return useHealth().data?.floatingIps !== false;
+}
+
+export function useSecurityGroups(projectId: string) {
+  return useQuery({
+    queryKey: keys.securityGroups(projectId),
+    queryFn: () => api.securityGroups(projectId),
+    enabled: projectId !== "",
+    refetchInterval: LIST_REFRESH_MS,
+  });
+}
+
+export function useFloatingIPs(projectId: string) {
+  return useQuery({
+    queryKey: keys.floatingIps(projectId),
+    queryFn: () => api.floatingIps(projectId),
+    enabled: projectId !== "",
+    refetchInterval: (query) => ((query.state.data ?? []).some((ip) => ip.status === "Provisioning") ? BUSY_REFRESH_MS : LIST_REFRESH_MS),
+  });
 }
 
 function useHealth() {
