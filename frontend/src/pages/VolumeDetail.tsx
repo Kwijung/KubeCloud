@@ -54,7 +54,7 @@ export function VolumeDetail() {
 
   async function onDelete() {
     const ok = await confirm({
-      title: fill(t.bulkDeleteTitle, { noun: t.nounVolume }),
+      title: fill(t.bulkDeleteTitle, { noun: t.nounVolume, verb: t.delete }),
       message: `${volume.name} — ${t.volDeleteMessage}`,
       confirmLabel: t.delete,
       cancelLabel: t.cancel,

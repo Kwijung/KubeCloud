@@ -123,6 +123,17 @@ cd backend
 KLOUDIA_STORE_TEST_DATABASE_URL='postgres://kloudia:kloudia@localhost:5432/kloudia?sslmode=disable' go test ./internal/store
 ```
 
+## CI and Images
+
+Every push to any branch runs the tests, including the store tests against Postgres, and the console build
+(`.github/workflows/ci.yml`). When they pass, CI pushes linux/amd64 images tagged with the full commit hash:
+
+- `ghcr.io/kwijung/kloudia-api:<commit>`
+- `ghcr.io/kwijung/kloudia-web:<commit>`
+
+There is no `latest` or `dev` tag. An API image from CI reports its commit as `version` in `/api/v1/health`.
+The e2e tests need a real cluster and do not run in CI. CI does not deploy anything.
+
 ## Test Cluster Development
 
 The current test cluster runs on `cloudia@192.168.160.81`. Dev-only cluster

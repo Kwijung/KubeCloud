@@ -50,8 +50,8 @@ test("navigation and admin mode", async ({ page }) => {
   await nav.getByRole("link", { name: "서브넷" }).click();
   await expect(page.getByRole("heading", { name: "서브넷", exact: true })).toBeVisible();
   // Features not built yet are listed as planned, not as links.
-  await expect(nav.getByText("보안 그룹")).toBeVisible();
-  await expect(nav.getByRole("link", { name: "보안 그룹" })).toHaveCount(0);
+  await expect(nav.getByText("로드 밸런서")).toBeVisible();
+  await expect(nav.getByRole("link", { name: "로드 밸런서" })).toHaveCount(0);
 
   // Admin pages appear only in admin mode.
   await expect(nav.getByRole("link", { name: "클러스터" })).toHaveCount(0);
@@ -186,6 +186,20 @@ test("VPC and subnet lifecycle", async ({ page, request }) => {
   const name = `ui${suffix}`;
   // 172.20-29/16: private, and clear of the cluster ranges in KLOUDIA_RESERVED_CIDRS and the API e2e VPCs (10.60-89).
   const octet = 20 + (Number(suffix) % 10);
+  // The first VPC list is read before the VPC exists but arrives after it is created: the new VPC must still show.
+  const created = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/networks"), { timeout: 0 });
+  created.catch(() => {});
+  let held = false;
+  await page.route(`**/projects/${project}/networks`, async (route) => {
+    if (held || route.request().method() !== "GET") {
+      return route.continue();
+    }
+    held = true;
+    const response = await route.fetch();
+    await created;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.fulfill({ response });
+  });
   await page.goto(`/projects/${project}/vpcs`);
   await page.getByRole("button", { name: "VPC 만들기" }).click();
   await expect(page).toHaveURL(new RegExp(`/projects/${project}/vpcs/new$`));
@@ -404,5 +418,6 @@ async function deleteVPC(request: APIRequestContext, networkId: string) {
       await request.delete(`${base}/subnets/${subnet.id}`);
     }
   }
-  await request.delete(base);
+  // A deleted VM of the VPC may still be shutting down.
+  await expect.poll(async () => [204, 404].includes((await request.delete(base)).status()), { timeout: 3 * 60 * 1000, intervals: [3000] }).toBeTruthy();
 }

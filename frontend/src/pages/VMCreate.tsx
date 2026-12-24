@@ -6,11 +6,12 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import type { Image, MachineSize, MachineType } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useAllSubnets, useCustomMachineType, useImages, useMachineTypes, useNetworks, useVPCNetworking } from "../app/queries";
+import { keys, useAllSubnets, useCustomMachineType, useImages, useMachineTypes, useNetworks, useVPCNetworking, useSecurityGroups } from "../app/queries";
 import { bytesToGib, fill, formatBytes, gibToBytes } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, DescriptionList, Field, IconButton, Input, PageHeader, Select, Tabs, Textarea } from "../ui";
 import { MAX_VOLUMES_PER_VM, volumeNameError, volumeSizeError } from "./volumeParts";
+import { SecurityGroupPicker } from "./securityGroupParts";
 
 const unusable = (status: string) => ["Failed", "Missing", "Unavailable"].includes(status);
 
@@ -25,6 +26,7 @@ export function VMCreate() {
   const customSettings = useCustomMachineType().data;
   const networks = useNetworks(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
+  const securityGroups = useSecurityGroups(projectId);
 
   const [name, setName] = useState("");
   const [imageId, setImageId] = useState("");
@@ -37,6 +39,8 @@ export function VMCreate() {
   const [customDiskEdited, setCustomDiskEdited] = useState(false);
   const [networkId, setNetworkId] = useState("");
   const [subnetId, setSubnetId] = useState("");
+  // Undefined until the user changes the groups: the VPC's default group.
+  const [groupIds, setGroupIds] = useState<string[]>();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [sshKey, setSshKey] = useState("");
@@ -67,6 +71,9 @@ export function VMCreate() {
   const network = networking ? networks.data?.find((item) => item.id === networkId) : undefined;
   const vpcSubnets = network ? subnets.byNetwork.get(network.id) ?? [] : [];
   const subnet = vpcSubnets.find((item) => item.id === subnetId && !unusable(item.status));
+
+  const vpcGroups = network ? (securityGroups.data ?? []).filter((group) => group.networkId === network.id) : [];
+  const pickedGroups = vpcGroups.filter((group) => (groupIds ? groupIds.includes(group.id) : group.isDefault));
 
   // Pick the first ready image, then keep the machine type one whose disk holds the image.
   useEffect(() => {
@@ -104,6 +111,7 @@ export function VMCreate() {
         imageId,
         ...(useCustom ? { custom: customSize } : { machineTypeId }),
         subnetId: subnet?.id,
+        securityGroupIds: subnet && groupIds ? pickedGroups.map((group) => group.id) : undefined,
         cloudInit: {
           username: username.trim() || undefined,
           password: password || undefined,
@@ -113,17 +121,19 @@ export function VMCreate() {
       }),
     onSuccess: (vm) => {
       void queryClient.invalidateQueries({ queryKey: keys.vms(projectId) });
+      void queryClient.invalidateQueries({ queryKey: keys.securityGroups(projectId) });
       navigate(projectPath(projectId, `vms/${vm.id}`));
     },
   });
 
   const subnetMissing = network !== undefined && !subnet;
+  const groupsMissing = network !== undefined && groupIds !== undefined && pickedGroups.length === 0;
   const volumeNames = newVolumes.map((v) => v.name.trim());
   const volumesValid = newVolumes.every(
     (v, i) => v.name.trim() !== "" && !volumeNameError(t, v.name) && !volumeSizeError(t, v.size) && volumeNames.indexOf(v.name.trim()) === i,
   );
   const volumeGiB = newVolumes.reduce((sum, v) => sum + (Number(v.size) || 0), 0);
-  const canCreate = name.trim() !== "" && Boolean(image) && Boolean(size) && !subnetMissing && volumesValid;
+  const canCreate = name.trim() !== "" && Boolean(image) && Boolean(size) && !subnetMissing && !groupsMissing && volumesValid;
   const setVolume = (key: number, change: Partial<{ name: string; size: string }>) =>
     setNewVolumes(newVolumes.map((v) => (v.key === key ? { ...v, ...change } : v)));
 
@@ -303,6 +313,7 @@ export function VMCreate() {
                         onChange={(event) => {
                           setNetworkId(event.target.value);
                           setSubnetId("");
+                          setGroupIds(undefined);
                         }}
                       >
                         <option value="">{t.createNoVpc}</option>
@@ -346,6 +357,12 @@ export function VMCreate() {
                           ))}
                         </div>
                       )}
+                    </div>
+                  )}
+                  {vpcGroups.length > 0 && (
+                    <div>
+                      <div className="choice-group-label">{t.navSecurityGroups}</div>
+                      <SecurityGroupPicker groups={vpcGroups} picked={pickedGroups.map((group) => group.id)} onChange={setGroupIds} />
                     </div>
                   )}
                   <Alert tone="info">{networkId ? t.createDnsNote : t.createPodNetworkNote}</Alert>
@@ -454,6 +471,9 @@ export function VMCreate() {
                     label: t.vmNetwork,
                     value: network ? `${network.name} / ${subnet?.name ?? "?"}` : t.vmDefaultNetwork,
                   },
+                  ...(network
+                    ? [{ label: t.navSecurityGroups, value: pickedGroups.map((group) => group.name).join(", ") || t.createNotChosen }]
+                    : []),
                   {
                     label: t.navVolumes,
                     value: newVolumes.length
