@@ -32,6 +32,8 @@ func NewDynamicStatusReader(namespace string, storageClassName string, kubeconfi
 	if err != nil {
 		return nil, err
 	}
+	// Listing load balancers takes two requests for each, and client-go allows 5 a second by default.
+	cfg.QPS, cfg.Burst = 50, 100
 	client, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return nil, err

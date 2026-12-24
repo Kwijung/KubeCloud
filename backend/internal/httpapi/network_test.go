@@ -73,6 +73,9 @@ type recordingNetworkProvisioner struct {
 	floatingIPCalls []string
 	floatingIPErr   error // fails the next floating IP call
 	floatingIPErrs  int   // how many calls after that one fail too
+
+	loadBalancerCalls []string
+	onLoadBalancer    func(call string) error // decides whether a load balancer call fails
 }
 
 func (p *recordingNetworkProvisioner) CreateNetwork(_ context.Context, n domain.Network) error {

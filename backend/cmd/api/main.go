@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kloudia/kloudia/backend/internal/config"
+	"github.com/kloudia/kloudia/backend/internal/domain"
 	"github.com/kloudia/kloudia/backend/internal/httpapi"
 	"github.com/kloudia/kloudia/backend/internal/imageprobe"
 	"github.com/kloudia/kloudia/backend/internal/kubevirt"
@@ -83,10 +84,12 @@ func main() {
 			networkProvisioner := kubevirt.NewNetworkProvisioner(cfg.KubeVirtNamespace, cfg.OVNExternalNetwork, applier)
 			deps.NetworkProvisioner = networkProvisioner
 			deps.NetworkStatusReader = statusReader
+			// Before anything writes a subnet's reserved addresses, which would otherwise lose the load balancers'.
+			networkProvisioner.UseLoadBalancers(cfg.LoadBalancerImage, db.ListSubnetLoadBalancerIPs)
 			// Before serving, so VPCs from before security groups have their default group in the cluster when a
 			// VM is attached to it. A failure leaves the groups as they were; the API is still useful.
 			syncCtx, cancelSync := context.WithTimeout(context.Background(), time.Minute)
-			if err := networkProvisioner.SyncSecurityGroups(syncCtx, db.ListAllSecurityGroups); err != nil {
+			if err := networkProvisioner.SyncSecurityGroups(syncCtx, securityGroupsToSync(db.ListAllSecurityGroups, db.ListAllLoadBalancers)); err != nil {
 				log.Printf("sync security groups: %v", err)
 			}
 			cancelSync()
@@ -122,7 +125,11 @@ func main() {
 			deps.VPCNetworkingUnavailable = true
 			log.Printf("network provisioning disabled: VPCs and subnets cannot be created, and VMs use the default pod network")
 		}
-		handler = httpapi.NewRouterWithDependencies(deps)
+		var loadBalancers *httpapi.LoadBalancerSync
+		handler, loadBalancers = httpapi.NewRouterWithLoadBalancerSync(deps)
+		if cfg.NetworkProvisioningEnabled {
+			go loadBalancers.Run(context.Background(), 15*time.Second)
+		}
 		log.Printf("kubevirt provisioning enabled: namespace=%s storageClass=%s", cfg.KubeVirtNamespace, cfg.KubeVirtStorageClassName)
 	}
 
@@ -134,6 +141,28 @@ func main() {
 	log.Printf("kloudia api listening on %s", cfg.Addr)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("api server failed: %v", err)
+	}
+}
+
+// securityGroupsToSync lists the users' groups and the load balancers' own. The sync deletes every group it is
+// not given, so an error in either list is one for both.
+func securityGroupsToSync(
+	groups func(context.Context) ([]domain.SecurityGroupDetail, error),
+	loadBalancers func(context.Context) ([]domain.LoadBalancer, error),
+) func(context.Context) ([]domain.SecurityGroupDetail, error) {
+	return func(ctx context.Context) ([]domain.SecurityGroupDetail, error) {
+		all, err := groups(ctx)
+		if err != nil {
+			return nil, err
+		}
+		lbs, err := loadBalancers(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, lb := range lbs {
+			all = append(all, lb.SecurityGroup())
+		}
+		return all, nil
 	}
 }
 
