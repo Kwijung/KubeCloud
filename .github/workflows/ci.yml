@@ -126,9 +126,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
-    concurrency:
-      group: manifests
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,4 +133,9 @@ jobs:
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          ./scripts/publish-manifests.sh "$GITHUB_SHA"
+          # The push is refused when another commit was published meanwhile; then look at the branch again.
+          for attempt in 1 2 3; do
+            ./scripts/publish-manifests.sh "$GITHUB_SHA" && exit 0
+            sleep 5
+          done
+          exit 1

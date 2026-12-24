@@ -132,21 +132,33 @@ Every push to any branch runs the tests, including the store tests against Postg
 - `ghcr.io/kwijung/kloudia-web:<commit>`
 
 There is no `latest` or `dev` tag. An API image from CI reports its commit as `version` in `/api/v1/health`.
-The e2e tests need a real cluster and do not run in CI. CI does not deploy anything.
+The e2e tests need a real cluster and do not run in CI.
 
 ## Deploying to the kvirt Cluster
 
-`deploy/kvirt` holds the settings of http://192.168.140.99 on top of `deploy/dev/kloudia.yaml`. Set `newTag` in
-its `kustomization.yaml` to a commit whose CI passed, look at the difference, then apply it:
+`deploy/kvirt` holds the settings of http://192.168.140.99 on top of `deploy/dev/kloudia.yaml`. When a commit on
+`main` passes CI and its images are pushed, CI renders these manifests with its hash and commits them to the
+`deploy` branch. Flux (`deploy/flux/kvirt.yaml`), once installed and connected, applies that branch to the cluster.
+Undo a deploy with `git revert` on `main`.
+
+Flux reverts what is changed by hand, so stop it before trying a branch on this cluster, and start it again after:
+
+```bash
+flux suspend kustomization kloudia
+flux resume kustomization kloudia
+```
+
+To apply by hand, set `newTag` in `deploy/kvirt/kustomization.yaml` to a commit whose CI passed, then:
 
 ```bash
 kubectl diff -k deploy/kvirt
 kubectl apply -k deploy/kvirt
 ```
 
-A starting API changes the database schema, so back the database up first: an older image may not run on the
-new schema. Postgres and the namespaces are not part of `deploy/kvirt`. The API reads the database password from
-the Secret `kloudia-postgres`, which is only in the cluster.
+A starting API changes the database schema, and an older image may not run on the new one. The API therefore
+starts only after a backup is written to the volume `kloudia-postgres-backup`; there is a daily one too. Postgres
+and the namespaces are not part of `deploy/kvirt`. The API reads the database password from the Secret
+`kloudia-postgres`, which is only in the cluster.
 
 ## Test Cluster Development
 
