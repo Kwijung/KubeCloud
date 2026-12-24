@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
 
@@ -19,8 +20,8 @@ var (
 	ErrNetworkCIDRInvalid = errors.New("vpc cidr must be a private ipv4 range from /16 to /28")
 	// ErrSubnetCIDROverlap is returned when a subnet CIDR overlaps another subnet in the same VPC.
 	ErrSubnetCIDROverlap = errors.New("subnet cidr overlaps an existing subnet in the same vpc")
-	// ErrSubnetInUse is returned when deleting a subnet that still has VMs attached.
-	ErrSubnetInUse = errors.New("subnet still has virtual machines attached")
+	// ErrSubnetInUse is returned when deleting a subnet that still has VMs or other resources.
+	ErrSubnetInUse = errors.New("subnet is still in use")
 	// ErrSubnetHostsNATGateway is returned when deleting the public subnet that hosts the VPC NAT gateway while other public subnets still depend on it.
 	ErrSubnetHostsNATGateway = errors.New("subnet hosts the vpc nat gateway used by other public subnets")
 	// ErrNetworkInUse is returned when deleting a VPC that still has subnets.
@@ -370,7 +371,14 @@ FOR UPDATE`, projectID, subnetID).
 		}
 	}
 
-	if _, err := tx.Exec(ctx, `DELETE FROM subnets WHERE id = $1`, subnetID); err != nil {
+	_, err = tx.Exec(ctx, `DELETE FROM subnets WHERE id = $1`, subnetID)
+	// Something else refers to it: a VM added at this moment, or what a newer version that was rolled back keeps
+	// in subnets.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+		return domain.Subnet{}, ErrSubnetInUse
+	}
+	if err != nil {
 		return domain.Subnet{}, err
 	}
 
