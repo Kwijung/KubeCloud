@@ -23,11 +23,12 @@ const vpcDNSPolicyPriority = 30500
 const vpcDNSLabel = "kloudia.io/dns-network-id"
 
 // vpcDNSNetworkScript runs once before the DNS server. DNS_ADDRESS, which guests ask, is on the pod's loopback;
-// the VPC router sends it here. Answers go back through the VPC router whatever the pod's own routes say, as
-// a VPC may use the same range as the cluster or the upstream servers. From the VPC only DNS and ping of that
+// the VPC router sends it here. Answers go back through the VPC router, and nothing else goes into the VPC, not
+// even to net1's own subnet: a VPC may use the same range as the cluster or the upstream servers. From the VPC only DNS and ping of that
 // address get in, and nothing passes through.
 const vpcDNSNetworkScript = `set -eu
 sysctl -w net.ipv4.ip_forward=0 net.ipv4.conf.net1.rp_filter=0
+sysctl -w net.ipv6.conf.net1.disable_ipv6=1 || true
 iptables -P FORWARD DROP
 iptables -F INPUT
 for proto in udp tcp; do
@@ -36,7 +37,8 @@ done
 iptables -A INPUT -i net1 -d "$DNS_ADDRESS" -p icmp -j ACCEPT
 iptables -A INPUT -i net1 -j DROP
 ip addr replace "$DNS_ADDRESS/32" dev lo
-ip route replace default via "$LAN_GATEWAY" dev net1 table 100
+ip route replace default via "$LAN_GATEWAY" dev net1 onlink table 100
+ip route flush dev net1 table main
 ip rule del from "$DNS_ADDRESS" lookup 100 2>/dev/null || true
 ip rule add from "$DNS_ADDRESS" lookup 100
 `
@@ -61,18 +63,19 @@ func (p *NetworkProvisioner) UseVPCDNSLookup(lookup func(ctx context.Context, ov
 	p.dnsLookup = lookup
 }
 
-// addDNSRoute adds the route to the VPC's DNS server to a VPC's route patch, if there is one.
-func (p *NetworkProvisioner) addDNSRoute(ctx context.Context, ovnVPCName string, patch map[string]any) error {
+func (p *NetworkProvisioner) lookUpVPCDNS(ctx context.Context, ovnVPCName string) (string, error) {
 	if p.dnsLookup == nil || p.dns == nil {
-		return nil
+		return "", nil
 	}
 	ip, err := p.dnsLookup(ctx, ovnVPCName)
 	if err != nil {
-		return fmt.Errorf("look up dns server: %w", err)
+		return "", fmt.Errorf("look up dns server: %w", err)
 	}
-	if ip == "" {
-		return nil
-	}
+	return ip, nil
+}
+
+// addDNSRoute adds the route to the DNS server at ip to a VPC's route patch.
+func (p *NetworkProvisioner) addDNSRoute(patch map[string]any, ip string) {
 	spec := patch["spec"].(map[string]any)
 	policies, _ := spec["policyRoutes"].([]any)
 	spec["policyRoutes"] = append(policies, map[string]any{
@@ -81,7 +84,6 @@ func (p *NetworkProvisioner) addDNSRoute(ctx context.Context, ovnVPCName string,
 		"action":    "reroute",
 		"nextHopIP": ip,
 	})
-	return nil
 }
 
 func vpcDNSName(ovnVPCName string) string { return ovnVPCName + "-dns" }
@@ -149,7 +151,9 @@ func vpcDNSLabels(d domain.VPCDNS) map[string]any {
 
 // buildVPCDNSDeployment builds a VPC's DNS server: net1 is its interface on the VPC, eth0 the cluster pod
 // network, over which it asks the upstream servers. Recreate, as two pods cannot hold the same address.
-func buildVPCDNSDeployment(namespace string, c vpcDNS, d domain.VPCDNS) map[string]any {
+// The server only reads its Corefile when it starts, so another corefile makes another pod.
+func buildVPCDNSDeployment(namespace string, c vpcDNS, d domain.VPCDNS, corefile string) map[string]any {
+	corefileHash := sha256.Sum256([]byte(corefile))
 	name := vpcDNSName(d.Network.OVNVPCName)
 	prefix := nadProvider(namespace, d.Subnet) + ".kubernetes.io/"
 	resource := vpcDNSRef("apps/v1", "Deployment", namespace, d.Network.OVNVPCName)
@@ -165,6 +169,7 @@ func buildVPCDNSDeployment(namespace string, c vpcDNS, d domain.VPCDNS) map[stri
 					"k8s.v1.cni.cncf.io/networks": namespace + "/" + d.Subnet.NADName,
 					prefix + "ip_address":         d.PrivateIP,
 					prefix + "mac_address":        fixedMAC(name),
+					"kloudia.io/corefile-hash":    hex.EncodeToString(corefileHash[:8]),
 				},
 			},
 			"spec": map[string]any{
@@ -232,7 +237,8 @@ func (p *NetworkProvisioner) ApplyVPCDNS(ctx context.Context, d domain.VPCDNS, r
 	config := vpcDNSRef("v1", "ConfigMap", p.namespace, d.Network.OVNVPCName)
 	config["metadata"].(map[string]any)["labels"] = vpcDNSLabels(d)
 	data, hash := map[string]any{}, sha256.New()
-	for name, content := range VPCDNSData(p.dns.address, p.dns.upstream, records) {
+	content := VPCDNSData(p.dns.address, p.dns.upstream, records)
+	for name, content := range content {
 		data[name] = content
 	}
 	for _, name := range []string{"Corefile", "zone", "hosts"} {
@@ -242,7 +248,7 @@ func (p *NetworkProvisioner) ApplyVPCDNS(ctx context.Context, d domain.VPCDNS, r
 	if err := p.applier.Apply(ctx, config); err != nil {
 		return fmt.Errorf("apply config: %w", err)
 	}
-	if err := p.applier.Apply(ctx, buildVPCDNSDeployment(p.namespace, *p.dns, d)); err != nil {
+	if err := p.applier.Apply(ctx, buildVPCDNSDeployment(p.namespace, *p.dns, d, content["Corefile"])); err != nil {
 		return fmt.Errorf("apply deployment: %w", err)
 	}
 	if err := p.patchEgressRoutes(ctx, d.Network.OVNVPCName, d.PublicSubnets); err != nil {
@@ -258,7 +264,7 @@ func (p *NetworkProvisioner) ApplyVPCDNS(ctx context.Context, d domain.VPCDNS, r
 }
 
 // DeleteVPCDNS removes a VPC's DNS server from the cluster and returns once its pod is gone. Its address stays
-// reserved and routed until ReleaseVPCDNS, after the database no longer has it.
+// reserved and routed until ReleaseVPCDNS.
 func (p *NetworkProvisioner) DeleteVPCDNS(ctx context.Context, d domain.VPCDNS) error {
 	if p == nil || p.applier == nil {
 		return errors.New("network applier is not configured")
@@ -272,19 +278,25 @@ func (p *NetworkProvisioner) DeleteVPCDNS(ctx context.Context, d domain.VPCDNS) 
 	return nil
 }
 
-// ReleaseVPCDNS takes away the route to a deleted DNS server and gives back its address.
+// ReleaseVPCDNS takes away the route to a deleted DNS server and gives back its address. The database still has
+// the server, so a failure can be tried again.
 func (p *NetworkProvisioner) ReleaseVPCDNS(ctx context.Context, d domain.VPCDNS) error {
 	if p == nil || p.applier == nil {
 		return errors.New("network applier is not configured")
 	}
 	// A VPC or subnet that is already gone has neither.
-	if err := p.patchEgressRoutes(ctx, d.Network.OVNVPCName, d.PublicSubnets); err != nil && !apierrors.IsNotFound(err) {
+	attached, err := p.routedFloatingIPs(ctx, d.Network.OVNVPCName, d.PublicSubnets)
+	if err != nil {
+		return err
+	}
+	if err := p.patchRoutes(ctx, d.Network.OVNVPCName, d.PublicSubnets, attached, ""); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("remove route: %w", err)
 	}
 	reserved, err := p.lookUpReservedIPs(ctx, d.Subnet)
 	if err != nil {
 		return err
 	}
+	reserved = slices.DeleteFunc(slices.Clone(reserved), func(ip string) bool { return ip == d.PrivateIP })
 	if err := p.patchReservedIPs(ctx, d.Network.OVNVPCName, d.Subnet, reserved); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("give back address: %w", err)
 	}

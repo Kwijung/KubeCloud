@@ -80,8 +80,9 @@ type recordingNetworkProvisioner struct {
 	detachDeadline       time.Time               // of the last floating IP detach
 	onLoadBalancer       func(call string) error // decides whether a load balancer call fails
 
-	dnsCalls []string
-	dnsErr   error // fails the DNS server calls
+	dnsCalls   []string
+	dnsErr     error // fails applying and deleting a DNS server
+	releaseErr error
 }
 
 func (p *recordingNetworkProvisioner) CreateNetwork(_ context.Context, n domain.Network) error {

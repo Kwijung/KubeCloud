@@ -183,40 +183,49 @@ func (p *NetworkProvisioner) applyEgressGateway(ctx context.Context, ovnVPCName 
 // patchEgressRoutes reroutes every public subnet's traffic, by source, to the NAT gateway's LAN address on
 // the anchor subnet, or clears the egress policies when there are no public subnets.
 func (p *NetworkProvisioner) patchEgressRoutes(ctx context.Context, ovnVPCName string, publicSubnets []domain.Subnet) error {
-	var attached []domain.FloatingIP
-	if p.nodeEgress != nil && len(publicSubnets) > 0 {
-		var err error
-		if attached, err = p.lookUpFloatingIPs(ctx, ovnVPCName); err != nil {
-			return err
-		}
+	attached, err := p.routedFloatingIPs(ctx, ovnVPCName, publicSubnets)
+	if err != nil {
+		return err
 	}
 	return p.patchEgressRoutesFor(ctx, ovnVPCName, publicSubnets, attached)
 }
 
-// patchEgressRoutesFor is patchEgressRoutes with the floating IPs, of the node egress mode, to route.
-func (p *NetworkProvisioner) patchEgressRoutesFor(ctx context.Context, ovnVPCName string, publicSubnets []domain.Subnet, attached []domain.FloatingIP) error {
-	anchor, ok := domain.NATGatewayAnchor(publicSubnets)
-	if !ok {
-		patch := BuildVPCEgressRoutePatch(ovnVPCName, "", nil)
-		if err := p.addDNSRoute(ctx, ovnVPCName, patch); err != nil {
-			return err
-		}
-		return p.applier.PatchVPCRoutes(ctx, patch)
+// routedFloatingIPs looks up the floating IPs that need a route, which are those of the node egress mode.
+func (p *NetworkProvisioner) routedFloatingIPs(ctx context.Context, ovnVPCName string, publicSubnets []domain.Subnet) ([]domain.FloatingIP, error) {
+	if p.nodeEgress == nil || len(publicSubnets) == 0 {
+		return nil, nil
 	}
-	lanIP, err := natGatewayLanIP(anchor)
+	return p.lookUpFloatingIPs(ctx, ovnVPCName)
+}
+
+// patchEgressRoutesFor is patchEgressRoutes with the floating IPs to route.
+func (p *NetworkProvisioner) patchEgressRoutesFor(ctx context.Context, ovnVPCName string, publicSubnets []domain.Subnet, attached []domain.FloatingIP) error {
+	dnsIP, err := p.lookUpVPCDNS(ctx, ovnVPCName)
 	if err != nil {
 		return err
 	}
-	cidrs := make([]string, 0, len(publicSubnets))
-	for _, s := range publicSubnets {
-		cidrs = append(cidrs, s.CIDR)
+	return p.patchRoutes(ctx, ovnVPCName, publicSubnets, attached, dnsIP)
+}
+
+// patchRoutes writes a VPC's policy routes. dnsIP is the address of its DNS server, empty when it has none.
+func (p *NetworkProvisioner) patchRoutes(ctx context.Context, ovnVPCName string, publicSubnets []domain.Subnet, attached []domain.FloatingIP, dnsIP string) error {
+	patch := BuildVPCEgressRoutePatch(ovnVPCName, "", nil)
+	if anchor, ok := domain.NATGatewayAnchor(publicSubnets); ok {
+		lanIP, err := natGatewayLanIP(anchor)
+		if err != nil {
+			return err
+		}
+		cidrs := make([]string, 0, len(publicSubnets))
+		for _, s := range publicSubnets {
+			cidrs = append(cidrs, s.CIDR)
+		}
+		patch = BuildVPCEgressRoutePatch(ovnVPCName, lanIP, cidrs)
+		if err := addFloatingIPRoutes(patch, anchor, attached); err != nil {
+			return err
+		}
 	}
-	patch := BuildVPCEgressRoutePatch(ovnVPCName, lanIP, cidrs)
-	if err := addFloatingIPRoutes(patch, anchor, attached); err != nil {
-		return err
-	}
-	if err := p.addDNSRoute(ctx, ovnVPCName, patch); err != nil {
-		return err
+	if dnsIP != "" {
+		p.addDNSRoute(patch, dnsIP)
 	}
 	return p.applier.PatchVPCRoutes(ctx, patch)
 }

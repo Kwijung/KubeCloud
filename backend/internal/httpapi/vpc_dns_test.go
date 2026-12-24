@@ -89,7 +89,7 @@ func (p *recordingNetworkProvisioner) DeleteVPCDNS(_ context.Context, d domain.V
 
 func (p *recordingNetworkProvisioner) ReleaseVPCDNS(_ context.Context, d domain.VPCDNS) error {
 	p.dnsCalls = append(p.dnsCalls, "release "+d.Subnet.ID+" "+d.PrivateIP)
-	return p.dnsErr
+	return p.releaseErr
 }
 
 func (p *recordingProvisioner) SetVirtualMachineDNS(_ context.Context, vm domain.VirtualMachine, vpcDNS bool) error {
@@ -99,8 +99,16 @@ func (p *recordingProvisioner) SetVirtualMachineDNS(_ context.Context, vm domain
 
 type dnsStatusReader struct {
 	fakeNetworkStatusReader
-	ips *map[string]string
-	err *error
+	ips     *map[string]string
+	err     *error
+	missing *string // a subnet only the store has
+}
+
+func (r dnsStatusReader) GetSubnetStatus(_ context.Context, s domain.Subnet) (string, string, error) {
+	if s.ID == *r.missing {
+		return "Missing", "", nil
+	}
+	return "Ready", "", nil
 }
 
 func (r dnsStatusReader) VirtualMachineIPs(context.Context, string) (map[string]string, error) {
@@ -112,14 +120,15 @@ func (dnsStatusReader) SubnetAddresses(context.Context, domain.Subnet) (map[stri
 }
 
 type dnsFixture struct {
-	store  *fakeCatalogStore
-	np     *recordingNetworkProvisioner
-	vms    *recordingProvisioner
-	ips    map[string]string
-	ipsErr error
-	deps   Dependencies
-	router http.Handler
-	sync   *VPCDNSSync
+	store   *fakeCatalogStore
+	np      *recordingNetworkProvisioner
+	vms     *recordingProvisioner
+	ips     map[string]string
+	ipsErr  error
+	missing string
+	deps    Dependencies
+	router  http.Handler
+	sync    *VPCDNSSync
 }
 
 func newDNSFixture(subnets ...string) *dnsFixture {
@@ -134,7 +143,7 @@ func newDNSFixture(subnets ...string) *dnsFixture {
 			Type: "private", CIDR: fmt.Sprintf("10.0.%d.0/24", i), Gateway: fmt.Sprintf("10.0.%d.1", i)})
 	}
 	f.deps = Dependencies{Store: f.store, NetworkProvisioner: f.np, Provisioner: f.vms, VPCDNS: true,
-		NetworkStatusReader: dnsStatusReader{ips: &f.ips, err: &f.ipsErr}}
+		NetworkStatusReader: dnsStatusReader{ips: &f.ips, err: &f.ipsErr, missing: &f.missing}}
 	f.restart()
 	return f
 }
@@ -208,6 +217,10 @@ func TestDNSSyncFollowsVMs(t *testing.T) {
 	f.sync.round(ctx)
 	wantCalls(t, "db starts", f.calls(), "apply a 10.0.0.252 [{web 10.0.0.5} {db 10.0.1.7}]")
 
+	f.ips["platform-db"] = "" // runs, but nobody knows where
+	f.sync.round(ctx)
+	wantCalls(t, "db's address unknown", f.calls())
+
 	f.ipsErr = errors.New("cluster away")
 	f.ips = map[string]string{}
 	f.sync.round(ctx)
@@ -243,6 +256,27 @@ func TestDeleteSubnetMovesDNSServer(t *testing.T) {
 	wantCalls(t, "last subnet", f.calls(), "delete b", "release b 10.0.1.252")
 }
 
+// A failure after the pod is gone leaves the record, so the loop brings the server back.
+func TestDeleteLastSubnetFailsHalfWay(t *testing.T) {
+	f := newDNSFixture("a")
+	f.sync.round(context.Background())
+	f.calls()
+	f.np.releaseErr = errors.New("cluster away")
+	if rec := f.do("DELETE", "/networks/platform-app/subnets/a", ""); rec.Code != http.StatusBadGateway || len(f.store.dns) != 1 || len(f.store.subnets) != 1 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	f.calls()
+	f.sync.round(context.Background())
+	wantCalls(t, "next round", f.calls(), "apply a 10.0.0.252 []")
+}
+
+func TestDNSServerSkipsSubnetMissingInCluster(t *testing.T) {
+	f := newDNSFixture("a", "b")
+	f.missing = "a"
+	f.sync.round(context.Background())
+	wantCalls(t, "first round", f.calls(), "apply b 10.0.1.252 []")
+}
+
 func TestTurningDNSOffRemovesServers(t *testing.T) {
 	f := newDNSFixture("a")
 	f.store.vms = []domain.VirtualMachine{{ID: "platform-web", ProjectID: "platform", Name: "web", SubnetID: "a"}}
@@ -250,6 +284,13 @@ func TestTurningDNSOffRemovesServers(t *testing.T) {
 	f.calls()
 	f.deps.VPCDNS = false
 	f.restart()
+	f.np.releaseErr = errors.New("cluster away")
+	f.sync.round(context.Background())
+	if len(f.store.dns) != 1 {
+		t.Error("record gone before the cluster is clean")
+	}
+	f.np.releaseErr = nil
+	f.calls()
 	f.sync.round(context.Background())
 	wantCalls(t, "off", f.calls(), "delete a", "release a 10.0.0.252", "platform-web false")
 	if len(f.store.dns) != 0 {

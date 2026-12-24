@@ -2,6 +2,7 @@ package kubevirt
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -50,9 +51,6 @@ func TestVPCDNSInCluster(t *testing.T) {
 	d := testVPCDNS()
 	saved := d.PrivateIP
 	p.UseLoadBalancers("haproxy", func(context.Context, string) ([]string, error) {
-		if saved == "" {
-			return []string{"10.0.0.9"}, nil
-		}
 		return []string{"10.0.0.9", saved}, nil
 	})
 	p.UseVPCDNSLookup(func(_ context.Context, vpc string) (string, error) {
@@ -94,13 +92,15 @@ func TestVPCDNSInCluster(t *testing.T) {
 	if want := []string{"delete and wait Deployment/kloudia-vpc-x-dns", "delete ConfigMap/kloudia-vpc-x-dns"}; !slices.Equal(applier.calls, want) {
 		t.Errorf("delete: %v", applier.calls)
 	}
-	saved = ""
 	if err := p.ReleaseVPCDNS(ctx, d); err != nil {
 		t.Fatal(err)
 	}
 	for _, r := range applier.patchedResources[len(applier.patchedResources)-2:] {
 		if kindOf(r) == "Vpc" && len(routes(t, r)) != 1 {
 			t.Errorf("released routes %v", routes(t, r))
+		}
+		if kindOf(r) == "Subnet" && strings.Contains(fmt.Sprint(r["spec"]), d.PrivateIP) {
+			t.Errorf("address still reserved: %v", r["spec"])
 		}
 	}
 }
@@ -135,5 +135,30 @@ func TestSetVirtualMachineDNS(t *testing.T) {
 	}
 	if _, config := dns(); !reflect.DeepEqual(config, map[string]any{"nameservers": []any{"1.1.1.1"}}) {
 		t.Errorf("off with servers: %v", config)
+	}
+}
+
+// Records reach a running server; anything else it reads only when it starts.
+func TestVPCDNSRestartsForCorefileOnly(t *testing.T) {
+	template := func(upstream string, records ...domain.DNSRecord) any {
+		p := NewNetworkProvisioner("kloudia-vms", "external", &recordingApplier{})
+		p.UseVPCDNS("coredns", "tools", "198.18.0.53", []string{upstream})
+		if err := p.ApplyVPCDNS(context.Background(), testVPCDNS(), records); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range p.applier.(*recordingApplier).resources {
+			if kindOf(r) == "Deployment" {
+				return r["spec"].(map[string]any)["template"]
+			}
+		}
+		t.Fatal("no deployment")
+		return nil
+	}
+	before := template("1.1.1.1")
+	if !reflect.DeepEqual(before, template("1.1.1.1", domain.DNSRecord{Name: "web", Address: "10.0.0.5"})) {
+		t.Error("a record restarts the server")
+	}
+	if reflect.DeepEqual(before, template("8.8.8.8")) {
+		t.Error("another upstream server does not")
 	}
 }
