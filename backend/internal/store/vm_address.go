@@ -7,8 +7,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ErrPrivateIPTaken is returned when another VM of the subnet was given the address.
-var ErrPrivateIPTaken = errors.New("the private ip belongs to another virtual machine")
+// ErrPrivateIPTaken is returned when something else in the subnet has the private IP.
+var ErrPrivateIPTaken = errors.New("the private ip is already taken in the subnet")
 
 const vmAddressSchema = `
 -- The private IPs users chose for VMs; a VM without a row gets any free one.

@@ -1,0 +1,14 @@
+# Runs a pod in a Kata virtual machine of its own. It needs Kata on the nodes it selects: here Kata 4.5.0 in
+# /opt/kata, with /etc/containerd/conf.d/kata.toml naming the runtime. The overhead is what the Kata chart sets.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: kata-qemu
+handler: kata-qemu
+overhead:
+  podFixed:
+    cpu: 250m
+    memory: 320Mi
+scheduling:
+  nodeSelector:
+    kloudia.io/kvm: "true"

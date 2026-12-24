@@ -226,7 +226,7 @@ test("security groups and floating IPs", async ({ page, request }) => {
   await page.getByRole("checkbox", { name: `${vpcName} ${groupName} 선택` }).check();
   await shot(page, "sg-list");
   await page.getByRole("button", { name: "삭제", exact: true }).click();
-  await expect(dialog.getByText(/가상 머신 1대가 사용/)).toBeVisible();
+  await expect(dialog.getByText(/가상 머신 1대에서 사용/)).toBeVisible();
   await shot(page, "sg-delete");
   await dialog.getByRole("button", { name: "취소" }).click();
 
@@ -244,7 +244,7 @@ test("security groups and floating IPs", async ({ page, request }) => {
   await dialog.getByRole("button", { name: "연결 끊기" }).click();
   await expect(row).toContainText("연결 안 됨", { timeout: 2 * 60 * 1000 });
   await row.getByRole("button", { name: "연결", exact: true }).click();
-  await expect(dialog.getByLabel("연결 대상")).toContainText(vmName);
+  await expect(dialog.getByLabel("연결 대상", { exact: true })).toContainText(vmName);
   await shot(page, "fip-attach-list");
   await dialog.getByRole("button", { name: "취소" }).click();
   await page.getByRole("button", { name: "해제", exact: true }).click();

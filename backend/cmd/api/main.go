@@ -87,7 +87,8 @@ func main() {
 			networkProvisioner := kubevirt.NewNetworkProvisioner(cfg.KubeVirtNamespace, cfg.OVNExternalNetwork, applier)
 			deps.NetworkProvisioner = networkProvisioner
 			deps.NetworkStatusReader = statusReader
-			// Before anything writes a subnet's reserved addresses, which would otherwise lose the load balancers'.
+			// Before anything writes a subnet's reserved addresses, which would otherwise lose those of load
+			// balancers, DNS servers and containers.
 			networkProvisioner.UseLoadBalancers(cfg.LoadBalancerImage, db.ListSubnetReservedIPs)
 			dnsImage, dnsAddress, err := cfg.VPCDNS()
 			if err != nil {
@@ -132,6 +133,15 @@ func main() {
 				log.Printf("sync floating ips: %v", err)
 			}
 			cancelSync()
+			// Containers need a VPC: the default pod network leads to the cluster.
+			containers, err := kubevirt.NewContainerCluster(kubevirt.ContainerConfig{
+				Namespace: cfg.ContainerNamespace, NetworkNamespace: cfg.KubeVirtNamespace, RuntimeClass: cfg.ContainerRuntimeClass,
+				DNSServers: vmDNSServers, VPCDNSAddress: dnsAddress,
+			}, cfg.KubeconfigPath)
+			if err != nil {
+				log.Fatalf("container setup failed: %v", err)
+			}
+			deps.Containers = containers
 			go deleteLeftoverFloatingIPs(networkProvisioner, db, time.Minute)
 			log.Printf("floating ips: range=%q", cfg.FloatingIPRange)
 		} else {
@@ -140,8 +150,10 @@ func main() {
 		}
 		var loadBalancers *httpapi.LoadBalancerSync
 		var dns *httpapi.VPCDNSSync
-		handler, loadBalancers, dns = httpapi.NewRouterWithSyncs(deps)
+		var containers *httpapi.ContainerSync
+		handler, loadBalancers, dns, containers = httpapi.NewRouterWithSyncs(deps)
 		if cfg.NetworkProvisioningEnabled {
+			go containers.Run(context.Background(), 10*time.Second)
 			go loadBalancers.Run(context.Background(), 15*time.Second)
 			go dns.Run(context.Background(), 5*time.Second)
 		}

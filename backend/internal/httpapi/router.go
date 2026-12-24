@@ -94,6 +94,24 @@ type Store interface {
 	DetachFloatingIP(ctx context.Context, projectID, id string) error
 	ListLoadBalancers(ctx context.Context, projectID, networkID string) ([]domain.LoadBalancer, error)
 	GetLoadBalancer(ctx context.Context, projectID, id string) (domain.LoadBalancer, error)
+	CreateContainer(ctx context.Context, projectID, privateIP string, input domain.ContainerInput) (domain.Container, error)
+	ListContainers(ctx context.Context, projectID, networkID string) ([]domain.Container, error)
+	ListAllContainers(ctx context.Context) ([]domain.Container, error)
+	GetContainer(ctx context.Context, projectID, id string) (domain.Container, error)
+	// StartContainer, RestartContainer and SetContainerImage make a container start afresh, unless it is stopped.
+	StartContainer(ctx context.Context, projectID, id string) (domain.Container, error)
+	RestartContainer(ctx context.Context, projectID, id string) (domain.Container, error)
+	StopContainer(ctx context.Context, projectID, id string) (domain.Container, error)
+	SetContainerImage(ctx context.Context, projectID, id, image string) (domain.Container, error)
+	SetContainerSecurityGroups(ctx context.Context, projectID, id string, groupIDs []string) (domain.Container, error)
+	MarkContainerLaunched(ctx context.Context, id string, generation int) error
+	MarkContainerEnded(ctx context.Context, id string, generation, code int) error
+	// MarkContainerDeleting comes before DeleteContainer, which only removes the record.
+	MarkContainerDeleting(ctx context.Context, projectID, id string) error
+	DeleteContainer(ctx context.Context, projectID, id string) error
+	ListSecurityGroupContainers(ctx context.Context, projectID, groupID string) ([]domain.SecurityGroupVM, error)
+	ListLoadBalancersOfContainer(ctx context.Context, projectID, containerID string) ([]domain.LoadBalancer, error)
+	RemoveLoadBalancerContainer(ctx context.Context, projectID, containerID string) error
 	ListLoadBalancersOfVM(ctx context.Context, projectID, vmID string) ([]domain.LoadBalancer, error)
 	ListAllLoadBalancers(ctx context.Context) ([]domain.LoadBalancer, error)
 	ListSubnetReservedIPs(ctx context.Context, subnetID string) ([]string, error)
@@ -113,8 +131,8 @@ type Store interface {
 	ListNetworksWithoutDNS(ctx context.Context) ([]domain.Network, error)
 	SaveVPCDNS(ctx context.Context, networkID, subnetID, privateIP string) error
 	DeleteVPCDNS(ctx context.Context, networkID string) error
-	// ListTargetSecurityGroups returns the security groups of VMs, as far as domain.InboundAllowed needs them.
-	ListTargetSecurityGroups(ctx context.Context, projectID string, vmIDs []string) (map[string][]domain.SecurityGroupDetail, error)
+	// ListTargetSecurityGroups returns the security groups of VMs and containers by ID, as far as domain.InboundAllowed needs them.
+	ListTargetSecurityGroups(ctx context.Context, projectID string, targetIDs []string) (map[string][]domain.SecurityGroupDetail, error)
 }
 
 // ImageProber reads an image's virtual disk size from its URL.
@@ -178,7 +196,7 @@ type NetworkStatusReader interface {
 	ReadyFloatingIPs(ctx context.Context) (map[string]bool, error)
 	// SubnetAddresses returns the addresses in use in a subnet.
 	SubnetAddresses(ctx context.Context, subnet domain.Subnet) (map[string]bool, error)
-	// LoadBalancerState says whether a load balancer runs, and gives each target's state by "<port>/<VM ID>".
+	// LoadBalancerState says whether a load balancer runs, and gives each target's state by "<port>/<target ID>".
 	LoadBalancerState(ctx context.Context, lb domain.LoadBalancer) (ready bool, targets map[string]string, err error)
 }
 
@@ -277,6 +295,9 @@ type NetworkProvisioner interface {
 	ApplyLoadBalancer(ctx context.Context, lb domain.LoadBalancer, subnet domain.Subnet, ovnVPCName string) error
 	// DeleteLoadBalancer returns once the load balancer is gone. It can be repeated after a failure.
 	DeleteLoadBalancer(ctx context.Context, lb domain.LoadBalancer, subnet domain.Subnet, ovnVPCName string) error
+	// ReserveSubnetIP keeps the network from handing out an address of a subnet; ReleaseSubnetIP gives it back.
+	ReserveSubnetIP(ctx context.Context, ovnVPCName string, subnet domain.Subnet, ip string) error
+	ReleaseSubnetIP(ctx context.Context, ovnVPCName string, subnet domain.Subnet, ip string) error
 	// ReserveAddress keeps the network from giving an address a user chose for a VM to anything else. It returns
 	// kubevirt.ErrAddressInUse when that has happened already; the caller releases the address after any error.
 	ReserveAddress(ctx context.Context, subnet domain.Subnet, ip string) error
@@ -289,6 +310,13 @@ type NetworkProvisioner interface {
 }
 
 type noopNetworkProvisioner struct{}
+
+func (noopNetworkProvisioner) ReserveSubnetIP(context.Context, string, domain.Subnet, string) error {
+	return nil
+}
+func (noopNetworkProvisioner) ReleaseSubnetIP(context.Context, string, domain.Subnet, string) error {
+	return nil
+}
 
 func (noopNetworkProvisioner) CreateNetwork(context.Context, domain.Network) error { return nil }
 func (noopNetworkProvisioner) DeleteNetwork(context.Context, domain.Network) error { return nil }
@@ -405,6 +433,8 @@ type Dependencies struct {
 	VolumeStateReader VolumeStateReader
 	// SnapshotStateReader reads snapshots from the cluster; nil turns snapshots off.
 	SnapshotStateReader SnapshotStateReader
+	// Containers runs containers; nil turns them off.
+	Containers ContainerCluster
 }
 
 func NewRouter(version string, store Store) http.Handler {
@@ -430,13 +460,13 @@ func NewRouterWithProvisionerStatusReaderAndConsoleStreamer(version string, stor
 }
 
 func NewRouterWithDependencies(deps Dependencies) http.Handler {
-	router, _, _ := NewRouterWithSyncs(deps)
+	router, _, _, _ := NewRouterWithSyncs(deps)
 	return router
 }
 
-// NewRouterWithSyncs also returns the loops that keep load balancers and DNS servers up to date. They share the
-// VPC locks of the router's handlers, so no two change a VPC at the same time.
-func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VPCDNSSync) {
+// NewRouterWithSyncs also returns the loops that keep load balancers, DNS servers and containers up to date. They
+// share the VPC locks of the router's handlers, so no two change a VPC at the same time.
+func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VPCDNSSync, *ContainerSync) {
 	version := deps.Version
 	store := deps.Store
 	provisioner := deps.Provisioner
@@ -462,7 +492,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 	dns := vpcDNS{deps, store, networkProvisioner, locks, &sync.Map{}}
 	router := chi.NewRouter()
 	router.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   []string{"http://localhost:5173", "http://localhost:5174", "http://127.0.0.1:5173", "http://127.0.0.1:5174"},
+		AllowedOrigins:   devOrigins,
 		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
 		AllowCredentials: true,
@@ -495,6 +525,8 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			"floatingIps": floatingIPsAvailable(r.Context(), deps),
 			// The console hides snapshots when this is false.
 			"snapshots": snapshotsAvailable(r.Context(), deps.SnapshotStateReader),
+			// The console hides containers when this is false.
+			"containers": containersAvailable(r.Context(), deps),
 		})
 	})
 
@@ -967,7 +999,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 		})
 	})
 
-	router.Get("/api/v1/projects/{projectID}/vms/{vmID}/console/stream", func(w http.ResponseWriter, r *http.Request) {
+	router.With(ownPages).Get("/api/v1/projects/{projectID}/vms/{vmID}/console/stream", func(w http.ResponseWriter, r *http.Request) {
 		vm, err := store.GetVirtualMachine(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "vmID"))
 		if err != nil {
 			writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
@@ -1264,6 +1296,8 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 				writeError(w, http.StatusConflict, "SUBNET_IN_USE", "subnet is still in use")
 			case errors.Is(err, storepkg.ErrSubnetHasLoadBalancers):
 				writeError(w, http.StatusConflict, "SUBNET_HAS_LOAD_BALANCERS", "subnet still has load balancers")
+			case errors.Is(err, storepkg.ErrSubnetHasContainers):
+				writeError(w, http.StatusConflict, "SUBNET_HAS_CONTAINERS", "subnet still has containers")
 			case errors.Is(err, storepkg.ErrSubnetHostsNATGateway):
 				writeError(w, http.StatusConflict, "SUBNET_HOSTS_NAT_GATEWAY", "subnet hosts the vpc nat gateway; delete the other public subnets first")
 			default:
@@ -1281,10 +1315,13 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 	securityGroupRoutes{deps, store, networkProvisioner, locks}.register(router)
 	floatingIPs.register(router)
 	loadBalancers.register(router)
+	containers := newContainerSync(store, networkProvisioner, deps.Containers, locks, deps.VPCDNS)
+	containerRoutes{deps, store, networkProvisioner, locks, loadBalancers, containers}.register(router)
 
 	return router,
 		&LoadBalancerSync{routes: loadBalancers, failures: failureLog{"load balancer sync", map[string]time.Time{}}, waited: map[string]int{}},
-		&VPCDNSSync{dns: dns, vms: provisioner, failures: failureLog{"dns sync", map[string]time.Time{}}}
+		&VPCDNSSync{dns: dns, vms: provisioner, failures: failureLog{"dns sync", map[string]time.Time{}}},
+		containers
 }
 
 var linuxUsername = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)

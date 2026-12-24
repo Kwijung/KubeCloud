@@ -97,6 +97,7 @@ KLOUDIA_VM_DNS_SERVERS=10.0.0.2
 # CoreDNS image of the DNS server each VPC gets, so its VMs find each other as <name>.vpc.internal. It passes other
 # names on to KLOUDIA_VM_DNS_SERVERS, or to the nodes' servers when that is empty. "none" removes the servers; VMs
 # then ask KLOUDIA_VM_DNS_SERVERS themselves from their next start on.
+# Containers take over a changed server or address when they are restarted from the console or the API.
 KLOUDIA_VPC_DNS_IMAGE=registry.k8s.io/coredns/coredns:v1.12.1
 # The address VMs ask, in every VPC. Not a private one, and nothing VMs need may use it.
 KLOUDIA_VPC_DNS_ADDRESS=198.18.0.53
@@ -106,6 +107,13 @@ KLOUDIA_VPC_DNS_ADDRESS=198.18.0.53
 KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE=ReadWriteOnce
 # HAProxy image that runs a load balancer. Set it when the nodes cannot pull from Docker Hub.
 KLOUDIA_LOAD_BALANCER_IMAGE=docker.io/library/haproxy:3.4.10-alpine
+# Containers run as Kata pods: the RuntimeClass they use, and the namespace they are in. Without the
+# RuntimeClass (deploy/kvirt/containers.yaml has one) or without VPCs there are no containers. That one runs them on
+# nodes with Kata and hardware virtualization, which you mark: kubectl label node NODE kloudia.io/kvm=true
+# Set serializeImagePulls: false in the kubelet configuration of these nodes. By default a node pulls one image at
+# a time, so an address that does not answer keeps every other container there from starting for minutes.
+KLOUDIA_CONTAINER_RUNTIME_CLASS=kata-qemu
+KLOUDIA_CONTAINER_NAMESPACE=kloudia-containers
 ```
 
 A VM on a subnet uses that subnet as its only NIC and as the launcher pod's default network, so the guest
@@ -155,8 +163,8 @@ KLOUDIA_E2E_API=http://<kloudia address>/api/v1 KUBECONFIG=<cluster kubeconfig> 
 Every push to any branch runs the tests, including the store tests against Postgres, and the console build
 (`.github/workflows/ci.yml`). When they pass, CI pushes linux/amd64 images tagged with the full commit hash:
 
-- `ghcr.io/kwijung/kloudia-api:<commit>`
-- `ghcr.io/kwijung/kloudia-web:<commit>`
+- `ghcr.io/vldskj/kloudia-api:<commit>`
+- `ghcr.io/vldskj/kloudia-web:<commit>`
 
 There is no `latest` or `dev` tag. An API image from CI reports its commit as `version` in `/api/v1/health`.
 The e2e tests need a real cluster and do not run in CI.

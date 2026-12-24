@@ -11,12 +11,13 @@ kind: Kustomization
 resources:
   - ../dev
   - backup.yaml
+  - containers.yaml
 images:
   - name: localhost/kloudia-api
-    newName: ghcr.io/kwijung/kloudia-api
+    newName: ghcr.io/vldskj/kloudia-api
     newTag: f146eb4552b57d2fb8d652ed354550b4721e93ad
   - name: localhost/kloudia-web
-    newName: ghcr.io/kwijung/kloudia-web
+    newName: ghcr.io/vldskj/kloudia-web
     newTag: f146eb4552b57d2fb8d652ed354550b4721e93ad
 patches:
   - path: api.yaml

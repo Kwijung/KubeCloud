@@ -12,7 +12,7 @@ import { fill } from "../format";
 import { useI18n } from "../i18n";
 import { Alert, Button, Card, Empty, IconButton, Input, PageHeader, Segmented, Select, Spinner } from "../ui";
 import { NetworkingOffNotice } from "./networkingOff";
-import { ANYWHERE, parsePort, protocolText, serviceLabel, services } from "./securityGroupParts";
+import { ANYWHERE, parsePort, protocolText, serviceLabel, services, usedBy } from "./securityGroupParts";
 import type { ServiceId } from "./securityGroupParts";
 
 const MAX_ROWS = 50; // what the API takes at a time
@@ -181,7 +181,7 @@ function RuleForm({ group }: { group: SecurityGroupDetail }) {
         title={inbound ? t.sgInboundAdd : t.sgOutboundAdd}
         subtitle={
           <>
-            {t.navSecurityGroups} <Link to={detailPath}>{group.name}</Link> · {fill(t.sgVmCount, { n: (group.vms ?? []).length })}
+            {t.navSecurityGroups} <Link to={detailPath}>{group.name}</Link> · {fill(t.sgUsedBy, { what: usedBy(t, (group.vms ?? []).length, (group.containers ?? []).length) })}
           </>
         }
       />

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -15,8 +16,9 @@ var (
 	ErrLoadBalancerNameTaken = errors.New("a load balancer with this name already exists in the vpc")
 	// ErrInvalidLoadBalancerName is returned for a blank name or one over 63 characters.
 	ErrInvalidLoadBalancerName = errors.New("load balancer name must be 1 to 63 characters")
-	// ErrLoadBalancerTarget is returned for a target that is not a VM of the project on a subnet of the load balancer's VPC.
-	ErrLoadBalancerTarget = errors.New("a target must be a virtual machine in the vpc of the load balancer")
+	// ErrLoadBalancerTarget is returned for a target that is not a VM or container of the project on a subnet of
+	// the load balancer's VPC, or that is being deleted.
+	ErrLoadBalancerTarget = errors.New("a target must be a virtual machine or container in the vpc of the load balancer")
 	// ErrInvalidListeners is returned for a malformed listener list; the wrapping error says what is wrong.
 	ErrInvalidListeners = domain.ErrInvalidListeners
 	// ErrSubnetHasLoadBalancers is returned when deleting a subnet that holds a load balancer.
@@ -109,7 +111,7 @@ func scanLoadBalancerTarget(row pgx.CollectableRow) (loadBalancerTargetRow, erro
 	// The cluster fills in the rest of a target.
 	r := loadBalancerTargetRow{target: domain.LoadBalancerTarget{Status: "unknown"}}
 	subnet := &r.target.Subnet
-	err := row.Scan(&r.loadBalancerID, &r.port, &r.target.VMID, &r.target.VMName, &subnet.ID, &subnet.CIDR, &subnet.Gateway, &subnet.Type, &r.target.ReservedIPs)
+	err := row.Scan(&r.loadBalancerID, &r.port, &r.target.VMID, &r.target.VMName, &r.target.ContainerID, &r.target.ContainerName, &r.target.PrivateIP, &subnet.ID, &subnet.CIDR, &subnet.Gateway, &subnet.Type, &r.target.ReservedIPs)
 	return r, err
 }
 
@@ -136,13 +138,18 @@ WHERE load_balancer_id = ANY($1) ORDER BY load_balancer_id, port`, ids)
 		lb.Listeners = append(lb.Listeners, r.listener)
 	}
 	targets, err := queryAll(ctx, q, scanLoadBalancerTarget, `
-SELECT t.load_balancer_id, t.port, t.vm_id, v.name, s.id, s.cidr, s.gateway, s.type,
-  ARRAY(SELECT o.private_ip FROM load_balancers o WHERE o.subnet_id = s.id
-    UNION SELECT d.private_ip FROM vpc_dns d WHERE d.subnet_id = s.id)
-FROM load_balancer_targets t
-JOIN virtual_machines v ON v.id = t.vm_id
-JOIN subnets s ON s.id = v.subnet_id
-WHERE t.load_balancer_id = ANY($1) ORDER BY v.name, v.id`, ids)
+SELECT t.load_balancer_id, t.port, t.vm_id, t.vm_name, t.container_id, t.container_name, t.private_ip, s.id, s.cidr, s.gateway, s.type,
+  ARRAY(SELECT private_ip FROM load_balancers WHERE subnet_id = s.id UNION ALL SELECT private_ip FROM containers WHERE subnet_id = s.id
+    UNION ALL SELECT private_ip FROM vpc_dns WHERE subnet_id = s.id)
+FROM (
+  SELECT t.load_balancer_id, t.port, v.id AS vm_id, v.name AS vm_name, '' AS container_id, '' AS container_name, '' AS private_ip, v.subnet_id
+  FROM load_balancer_targets t JOIN virtual_machines v ON v.id = t.vm_id
+  UNION ALL
+  SELECT t.load_balancer_id, t.port, '', '', c.id, c.name, c.private_ip, c.subnet_id
+  FROM load_balancer_container_targets t JOIN containers c ON c.id = t.container_id
+) t
+JOIN subnets s ON s.id = t.subnet_id
+WHERE t.load_balancer_id = ANY($1) ORDER BY t.container_id <> '', t.vm_name, t.container_name, t.vm_id, t.container_id`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -208,16 +215,6 @@ func (p *Postgres) ListAllLoadBalancers(ctx context.Context) ([]domain.LoadBalan
 	return p.readLoadBalancers(ctx, `ORDER BY lb.id`)
 }
 
-// ListSubnetReservedIPs lists the private IPs of a subnet that kube-ovn must not hand out: its load balancers',
-// the VPC's DNS server's and the ones users chose for VMs.
-func (p *Postgres) ListSubnetReservedIPs(ctx context.Context, subnetID string) ([]string, error) {
-	return queryAll(ctx, p.pool, pgx.RowTo[string], `
-SELECT private_ip FROM load_balancers WHERE subnet_id = $1
-UNION SELECT private_ip FROM vpc_dns WHERE subnet_id = $1
-UNION SELECT private_ip FROM vm_private_ips WHERE subnet_id = $1
-ORDER BY 1`, subnetID)
-}
-
 // CreateLoadBalancer saves a load balancer with the private IP the caller picked.
 func (p *Postgres) CreateLoadBalancer(ctx context.Context, projectID, subnetID, name, privateIP string, listeners []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error) {
 	name = strings.TrimSpace(name)
@@ -246,6 +243,14 @@ func (p *Postgres) CreateLoadBalancer(ctx context.Context, projectID, subnetID, 
 	}
 	if tag.RowsAffected() == 0 {
 		return domain.LoadBalancer{}, ErrNotFound
+	}
+	// CreateContainer locks the subnet too, so no container takes the address after this.
+	var taken bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM containers WHERE subnet_id = $1 AND private_ip = $2)`, subnetID, privateIP).Scan(&taken); err != nil {
+		return domain.LoadBalancer{}, err
+	}
+	if taken {
+		return domain.LoadBalancer{}, ErrLoadBalancerIPTaken
 	}
 	tag, err = tx.Exec(ctx, `
 INSERT INTO load_balancers (id, project_id, network_id, subnet_id, name, private_ip)
@@ -313,30 +318,41 @@ func (p *Postgres) ReplaceLoadBalancerListeners(ctx context.Context, projectID, 
 	return lb, tx.Commit(ctx)
 }
 
-// lockTargets locks the VMs the listeners name, so none can be deleted before its target row exists, and
-// checks that each is a VM of the load balancer's VPC.
+// lockTargets locks the VMs and containers the listeners name, so none can be deleted before its target row
+// exists, and checks that each is one of the load balancer's VPC.
 func lockTargets(ctx context.Context, tx pgx.Tx, projectID, id string, listeners []domain.LoadBalancerListenerInput) error {
-	wanted := map[string]bool{}
+	var vms, containers []string
 	for _, l := range listeners {
-		for _, vm := range l.VMIDs {
-			wanted[vm] = true
-		}
+		vms = append(vms, l.VMIDs...)
+		containers = append(containers, l.ContainerIDs...)
 	}
-	if len(wanted) > 0 {
-		vmIDs := make([]string, 0, len(wanted))
-		for vm := range wanted {
-			vmIDs = append(vmIDs, vm)
-		}
-		locked, err := queryAll(ctx, tx, pgx.RowTo[string], `
-SELECT v.id FROM virtual_machines v
-JOIN subnets s ON s.id = v.subnet_id
+	for _, kind := range []struct {
+		ids   []string
+		query string
+	}{
+		{vms, `
+SELECT t.id FROM virtual_machines t
+JOIN subnets s ON s.id = t.subnet_id
 JOIN load_balancers lb ON lb.network_id = s.network_id
-WHERE lb.id = $1 AND v.project_id = $2 AND v.id = ANY($3)
-FOR SHARE OF v`, id, projectID, vmIDs)
+WHERE lb.id = $1 AND t.project_id = $2 AND t.id = ANY($3)
+ORDER BY t.id FOR SHARE OF t`},
+		{containers, `
+SELECT t.id FROM containers t
+JOIN subnets s ON s.id = t.subnet_id
+JOIN load_balancers lb ON lb.network_id = s.network_id
+WHERE lb.id = $1 AND t.project_id = $2 AND t.id = ANY($3) AND NOT t.deleting
+ORDER BY t.id FOR SHARE OF t`},
+	} {
+		slices.Sort(kind.ids)
+		wanted := slices.Compact(kind.ids)
+		if len(wanted) == 0 {
+			continue
+		}
+		locked, err := queryAll(ctx, tx, pgx.RowTo[string], kind.query, id, projectID, wanted)
 		if err != nil {
 			return err
 		}
-		if len(locked) != len(vmIDs) {
+		if len(locked) != len(wanted) {
 			return ErrLoadBalancerTarget
 		}
 	}
@@ -351,11 +367,12 @@ INSERT INTO load_balancer_listeners (load_balancer_id, port, target_port, algori
 			id, l.Port, l.TargetPort, l.Algorithm, l.AllowedCIDRs); err != nil {
 			return err
 		}
-		if len(l.VMIDs) == 0 {
-			continue
-		}
 		if _, err := tx.Exec(ctx, `
 INSERT INTO load_balancer_targets (load_balancer_id, port, vm_id) SELECT $1, $2, unnest($3::text[])`, id, l.Port, l.VMIDs); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO load_balancer_container_targets (load_balancer_id, port, container_id) SELECT $1, $2, unnest($3::text[])`, id, l.Port, l.ContainerIDs); err != nil {
 			return err
 		}
 	}
@@ -395,31 +412,35 @@ func (p *Postgres) MarkLoadBalancerDeleting(ctx context.Context, projectID, id s
 	return nil
 }
 
-// ListTargetSecurityGroups returns the security groups of VMs by VM ID, holding only the rules that
-// domain.InboundAllowed looks at. A VM without groups is left out.
-func (p *Postgres) ListTargetSecurityGroups(ctx context.Context, projectID string, vmIDs []string) (map[string][]domain.SecurityGroupDetail, error) {
+// ListTargetSecurityGroups returns the security groups of VMs and containers by their ID, holding only the rules
+// that domain.InboundAllowed looks at. One without groups is left out.
+func (p *Postgres) ListTargetSecurityGroups(ctx context.Context, projectID string, targetIDs []string) (map[string][]domain.SecurityGroupDetail, error) {
 	type row struct {
-		vmID, groupID string
-		protocol      *string // nil for a group without such rules
-		rule          domain.SecurityGroupRule
+		targetID, groupID string
+		protocol          *string // nil for a group without such rules
+		rule              domain.SecurityGroupRule
 	}
 	rows, err := queryAll(ctx, p.pool, func(r pgx.CollectableRow) (row, error) {
 		var out row
-		err := r.Scan(&out.vmID, &out.groupID, &out.protocol, &out.rule.PortMin, &out.rule.PortMax, &out.rule.RemoteCIDR)
+		err := r.Scan(&out.targetID, &out.groupID, &out.protocol, &out.rule.PortMin, &out.rule.PortMax, &out.rule.RemoteCIDR)
 		return out, err
 	}, `
-SELECT a.vm_id, a.security_group_id, r.protocol, r.port_min, r.port_max, r.remote_cidr
-FROM virtual_machine_security_groups a
-JOIN virtual_machines v ON v.id = a.vm_id
+SELECT a.target_id, a.security_group_id, r.protocol, r.port_min, r.port_max, r.remote_cidr
+FROM (
+  SELECT a.vm_id AS target_id, a.security_group_id FROM virtual_machine_security_groups a
+  JOIN virtual_machines v ON v.id = a.vm_id WHERE v.project_id = $1 AND a.vm_id = ANY($2)
+  UNION ALL
+  SELECT a.container_id, a.security_group_id FROM container_security_groups a
+  JOIN containers c ON c.id = a.container_id WHERE c.project_id = $1 AND a.container_id = ANY($2)
+) a
 LEFT JOIN security_group_rules r ON r.security_group_id = a.security_group_id AND r.direction = 'inbound' AND r.remote_cidr IS NOT NULL
-WHERE v.project_id = $1 AND a.vm_id = ANY($2)
-ORDER BY a.vm_id, a.security_group_id`, projectID, vmIDs)
+ORDER BY a.target_id, a.security_group_id`, projectID, targetIDs)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string][]domain.SecurityGroupDetail{}
 	for _, r := range rows {
-		groups := out[r.vmID]
+		groups := out[r.targetID]
 		if len(groups) == 0 || groups[len(groups)-1].ID != r.groupID {
 			groups = append(groups, domain.SecurityGroupDetail{SecurityGroup: domain.SecurityGroup{ID: r.groupID}})
 		}
@@ -428,7 +449,7 @@ ORDER BY a.vm_id, a.security_group_id`, projectID, vmIDs)
 			last := &groups[len(groups)-1]
 			last.Rules = append(last.Rules, r.rule)
 		}
-		out[r.vmID] = groups
+		out[r.targetID] = groups
 	}
 	return out, nil
 }

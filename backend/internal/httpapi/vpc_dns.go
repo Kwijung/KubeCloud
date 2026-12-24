@@ -123,7 +123,7 @@ func (s vpcDNS) place(ctx context.Context, network domain.Network, except string
 			}
 		}
 		ip, err := pickSubnetAddress(ctx, s.deps, s.store, subnet)
-		if errors.Is(err, kubevirt.ErrNoLoadBalancerAddress) {
+		if errors.Is(err, kubevirt.ErrNoSubnetAddress) {
 			full = fmt.Errorf("no subnet has a free address: %w", err)
 			continue
 		}
@@ -173,7 +173,7 @@ func (s vpcDNS) leave(ctx context.Context, network domain.Network, subnetID stri
 	}
 	placed := false
 	if s.deps.VPCDNS {
-		if placed, err = s.place(ctx, network, subnetID); err != nil && !errors.Is(err, kubevirt.ErrNoLoadBalancerAddress) {
+		if placed, err = s.place(ctx, network, subnetID); err != nil && !errors.Is(err, kubevirt.ErrNoSubnetAddress) {
 			return err
 		}
 	}

@@ -146,6 +146,11 @@ func (s securityGroupRoutes) get(w http.ResponseWriter, r *http.Request) {
 		securityGroupError("list security group VMs", err).write(w)
 		return
 	}
+	containers, err := s.store.ListSecurityGroupContainers(r.Context(), projectID, groupID)
+	if err != nil {
+		securityGroupError("list security group containers", err).write(w)
+		return
+	}
 	if len(vms) > 0 && s.deps.NetworkStatusReader != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), statusReadTimeout)
 		defer cancel()
@@ -159,8 +164,9 @@ func (s securityGroupRoutes) get(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": struct {
 		domain.SecurityGroupDetail
-		VMs []domain.SecurityGroupVM `json:"vms"`
-	}{group, vms}})
+		VMs        []domain.SecurityGroupVM `json:"vms"`
+		Containers []domain.SecurityGroupVM `json:"containers"`
+	}{group, vms, containers}})
 }
 
 func (s securityGroupRoutes) create(w http.ResponseWriter, r *http.Request) {

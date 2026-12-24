@@ -118,8 +118,8 @@ export function LoadBalancerCreate() {
                       onChange={(event) => {
                         setNetwork(event.target.value);
                         setSubnet(undefined);
-                        // Targets are VMs of the VPC.
-                        setListeners((current) => current.map((item) => ({ ...item, vmIds: [] })));
+                        // Targets are VMs and containers of the VPC.
+                        setListeners((current) => current.map((item) => ({ ...item, vmIds: [], containerIds: [] })));
                       }}
                     >
                       {!network && <option value="">{t.createNotChosen}</option>}
@@ -175,7 +175,7 @@ export function LoadBalancerCreate() {
                 }
                 draft={draft}
                 errors={checks[index].errors}
-                vms={choices.vms}
+                targets={choices.targets}
                 subnets={choices.subnets.byId}
                 loading={!choices.ready && !choices.error}
                 onChange={(patch) => update(draft.key, patch)}

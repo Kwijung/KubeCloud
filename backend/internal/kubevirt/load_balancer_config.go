@@ -53,7 +53,7 @@ defaults
 `
 
 // loadBalancerScript runs HAProxy, reloads it when the mounted config changes, and prints every target's state
-// every 5 seconds as "KLB <port>/<vm id> <state>". A config HAProxy refuses is tried once and the running one
+// every 5 seconds as "KLB <port>/<target id> <state>". A config HAProxy refuses is tried once and the running one
 // kept. A stop comes as USR1, the HAProxy image's stop signal, or as TERM.
 //
 // Old processes keep their connections after a reload, unless more than 200 MB is in use: then they are closed, as
@@ -103,11 +103,11 @@ var haproxyAlgorithms = map[string]string{
 	domain.AlgorithmSourceIP:         "source",
 }
 
-// haproxyServerName is what a VM ID looks like. Nothing else may get into the config as a server's name.
+// haproxyServerName is what a VM or container ID looks like. Nothing else may get into the config as a server's name.
 var haproxyServerName = regexp.MustCompile(`^[a-z0-9-]+$`)
 
 // BuildLoadBalancerConfig builds the HAProxy config of a load balancer, leaving out targets without an address.
-// It holds only parsed addresses, numbers and VM IDs, never text a user wrote.
+// It holds only parsed addresses, numbers and target IDs, never text a user wrote.
 func BuildLoadBalancerConfig(lb domain.LoadBalancer) string {
 	var b strings.Builder
 	b.WriteString(loadBalancerConfigHeader)
@@ -118,12 +118,12 @@ func BuildLoadBalancerConfig(lb domain.LoadBalancer) string {
 		for _, t := range l.Targets {
 			// An address must not lead back into the pod.
 			addr, err := netip.ParseAddr(t.PrivateIP)
-			if err != nil || t.PrivateIP == lb.PrivateIP || !addr.Is4() || !addr.IsGlobalUnicast() || !haproxyServerName.MatchString(t.VMID) {
+			if err != nil || t.PrivateIP == lb.PrivateIP || !addr.Is4() || !addr.IsGlobalUnicast() || !haproxyServerName.MatchString(t.ID()) {
 				continue
 			}
 			// It starts down until a first check succeeds. tcp-ut ends a connection whose target has taken no data
 			// for a minute: HAProxy does not notice when the client of such a connection leaves.
-			fmt.Fprintf(&b, "  server %s %s:%d check inter 5s fall 3 rise 2 init-state down tcp-ut 1m\n", t.VMID, addr, l.TargetPort)
+			fmt.Fprintf(&b, "  server %s %s:%d check inter 5s fall 3 rise 2 init-state down tcp-ut 1m\n", t.ID(), addr, l.TargetPort)
 		}
 	}
 	return b.String()

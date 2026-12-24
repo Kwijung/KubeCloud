@@ -10,7 +10,7 @@ import { fill, formatBytes, formatDateTime, formatRelative } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, DescriptionList, Empty, PageHeader, Spinner, Tabs, useConfirm } from "../ui";
 import { AttachToThisDialog, FloatingIPStatus, useDetachFloatingIP } from "./floatingIPParts";
-import { VMSecurityGroupsDialog } from "./securityGroupParts";
+import { SecurityGroupsDialog } from "./securityGroupParts";
 import { BootLog, SerialConsole } from "./VMConsole";
 import { SnapshotsTab } from "./vmSnapshotsTab";
 import { VolumesTab } from "./vmVolumesTab";
@@ -282,6 +282,7 @@ function NetworkTab({ projectId, data, subnetLabel }: { projectId: string; data:
   const groups = useSecurityGroups(projectId);
   const ips = useFloatingIPs(projectId);
   const { ask, detach } = useDetachFloatingIP(projectId);
+  const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<"groups" | "floatingIp">();
   const { network, subnet, floatingIp, virtualMachine: vm } = data;
   if (!network) {
@@ -357,11 +358,14 @@ function NetworkTab({ projectId, data, subnetLabel }: { projectId: string; data:
         />
       </Card>
       {dialog === "groups" && (
-        <VMSecurityGroupsDialog
-          projectId={projectId}
-          vmId={vm.id}
+        <SecurityGroupsDialog
           groups={vpcGroups}
           current={attached.map((group) => group.id)}
+          save={(ids) => api.setVMSecurityGroups(projectId, vm.id, ids)}
+          onSaved={() => {
+            void queryClient.invalidateQueries({ queryKey: keys.vm(projectId, vm.id) });
+            void queryClient.invalidateQueries({ queryKey: keys.securityGroups(projectId) });
+          }}
           onClose={() => setDialog(undefined)}
         />
       )}

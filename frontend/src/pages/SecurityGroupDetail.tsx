@@ -3,14 +3,14 @@ import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
-import type { RuleDirection, SecurityGroupDetail as Group } from "../api";
+import type { RuleDirection, SecurityGroupDetail as Group, SecurityGroupVM } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, LIST_REFRESH_MS, useVPCNetworking } from "../app/queries";
+import { keys, LIST_REFRESH_MS, useContainersOn, useVPCNetworking } from "../app/queries";
 import { fill } from "../format";
 import { useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, Empty, PageHeader, Spinner, Tabs, useConfirm, useSelection } from "../ui";
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
-import { protocolText, rulePeer, rulePort, ruleService } from "./securityGroupParts";
+import { protocolText, rulePeer, rulePort, ruleService, usedBy } from "./securityGroupParts";
 
 // SecurityGroupDetail starts afresh for each group: a rule links to another group's page.
 export function SecurityGroupDetail() {
@@ -24,7 +24,8 @@ function GroupPage({ groupId }: { groupId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
-  const [tab, setTab] = useState<RuleDirection | "vms">(useSearchParams()[0].get("tab") === "outbound" ? "outbound" : "inbound");
+  const containersOn = useContainersOn();
+  const [tab, setTab] = useState<RuleDirection | "vms" | "containers">(useSearchParams()[0].get("tab") === "outbound" ? "outbound" : "inbound");
   const detail = useQuery({
     queryKey: keys.securityGroup(projectId, groupId),
     queryFn: () => api.securityGroup(projectId, groupId),
@@ -51,6 +52,9 @@ function GroupPage({ groupId }: { groupId: string }) {
   }
   const group = detail.data;
   const vms = group.vms ?? [];
+  const containers = group.containers ?? [];
+  const inUse = vms.length + containers.length > 0;
+  const users = usedBy(t, vms.length, containers.length);
   const count = (direction: RuleDirection) => group.rules.filter((rule) => rule.direction === direction).length;
 
   async function removeGroup() {
@@ -79,14 +83,14 @@ function GroupPage({ groupId }: { groupId: string }) {
         subtitle={
           <>
             {group.description && `${group.description} · `}VPC <Link to={projectPath(projectId, `vpcs/${group.networkId}`)}>{group.networkName}</Link> ·{" "}
-            {fill(t.sgVmCount, { n: vms.length })}
+            {fill(t.sgUsedBy, { what: users })}
           </>
         }
         actions={
           <Button
             icon={Trash2}
-            disabled={group.isDefault || vms.length > 0}
-            title={group.isDefault ? t.sgDefaultLocked : vms.length > 0 ? fill(t.sgInUse, { n: vms.length }) : undefined}
+            disabled={group.isDefault || inUse}
+            title={group.isDefault ? t.sgDefaultLocked : inUse ? fill(t.sgInUse, { what: users }) : undefined}
             loading={remove.isPending}
             onClick={removeGroup}
           >
@@ -103,44 +107,53 @@ function GroupPage({ groupId }: { groupId: string }) {
           { value: "inbound", label: `${t.sgInbound} (${count("inbound")})` },
           { value: "outbound", label: `${t.sgOutbound} (${count("outbound")})` },
           { value: "vms", label: `${t.vpcVms} (${vms.length})` },
+          ...(containersOn || containers.length > 0 ? [{ value: "containers" as const, label: `${t.navContainers} (${containers.length})` }] : []),
         ]}
       />
-      {tab !== "vms" ? (
+      {tab === "inbound" || tab === "outbound" ? (
         // The key drops the checked rows when the direction changes.
         <Rules key={tab} projectId={projectId} group={group} direction={tab} />
       ) : (
-        <Card title={t.vpcVms} flush>
-          {vms.length === 0 ? (
-            <Empty title={t.sgNoVms} />
-          ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{t.name}</th>
-                    <th>{t.detailSubnet}</th>
-                    <th>{t.detailIp}</th>
-                    <th>{t.navSecurityGroups}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {vms.map((vm) => (
-                    <tr key={vm.id}>
-                      <td>
-                        <Link to={projectPath(projectId, `vms/${vm.id}/network`)}>{vm.name}</Link>
-                      </td>
-                      <td>{vm.subnetName}</td>
-                      <td className="mono">{vm.privateIp || "—"}</td>
-                      <td>{vm.securityGroups.map((item) => item.name).join(", ")}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
+        <Users projectId={projectId} containers={tab === "containers"} users={tab === "containers" ? containers : vms} />
       )}
     </>
+  );
+}
+
+// Users lists the VMs or the containers that use the group.
+function Users({ projectId, containers, users }: { projectId: string; containers: boolean; users: SecurityGroupVM[] }) {
+  const { t } = useI18n();
+  return (
+    <Card title={containers ? t.navContainers : t.vpcVms} flush>
+      {users.length === 0 ? (
+        <Empty title={containers ? t.sgNoContainers : t.sgNoVms} />
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t.name}</th>
+                <th>{t.detailSubnet}</th>
+                <th>{t.detailIp}</th>
+                <th>{t.navSecurityGroups}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((user) => (
+                <tr key={user.id}>
+                  <td>
+                    <Link to={projectPath(projectId, containers ? `containers/${user.id}` : `vms/${user.id}/network`)}>{user.name}</Link>
+                  </td>
+                  <td>{user.subnetName}</td>
+                  <td className="mono">{user.privateIp || "—"}</td>
+                  <td>{user.securityGroups.map((item) => item.name).join(", ")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }
 

@@ -77,7 +77,7 @@ func (s *fakeCatalogStore) GetLoadBalancer(_ context.Context, projectID, id stri
 
 func hasTarget(lb domain.LoadBalancer, vmID string) bool {
 	return slices.ContainsFunc(lb.Listeners, func(l domain.LoadBalancerListener) bool {
-		return slices.ContainsFunc(l.Targets, func(t domain.LoadBalancerTarget) bool { return t.VMID == vmID })
+		return slices.ContainsFunc(l.Targets, func(t domain.LoadBalancerTarget) bool { return t.ID() == vmID })
 	})
 }
 
@@ -98,6 +98,13 @@ func (s *fakeCatalogStore) ListSubnetReservedIPs(_ context.Context, subnetID str
 	for _, lb := range s.loadBalancers {
 		if lb.SubnetID == subnetID {
 			ips = append(ips, lb.PrivateIP)
+		}
+	}
+	containerMu.Lock()
+	defer containerMu.Unlock()
+	for _, c := range s.containers {
+		if c.SubnetID == subnetID {
+			ips = append(ips, c.PrivateIP)
 		}
 	}
 	for _, d := range s.dns {
@@ -121,6 +128,13 @@ func (s *fakeCatalogStore) listeners(in []domain.LoadBalancerListenerInput) ([]d
 				return nil, storepkg.ErrLoadBalancerTarget
 			}
 			targets = append(targets, domain.LoadBalancerTarget{VMID: id, VMName: id, Status: "unknown"})
+		}
+		for _, id := range l.ContainerIDs {
+			c, err := s.GetContainer(context.Background(), "platform", id)
+			if err != nil {
+				return nil, storepkg.ErrLoadBalancerTarget
+			}
+			targets = append(targets, domain.LoadBalancerTarget{ContainerID: id, ContainerName: c.Name, PrivateIP: c.PrivateIP, Status: "unknown"})
 		}
 		out = append(out, domain.LoadBalancerListener{Port: l.Port, TargetPort: l.TargetPort, Algorithm: l.Algorithm, AllowedCIDRs: l.AllowedCIDRs, Targets: targets})
 	}
@@ -204,7 +218,7 @@ func (s *fakeCatalogStore) RemoveLoadBalancerTarget(_ context.Context, projectID
 			continue
 		}
 		for i := range lb.Listeners {
-			lb.Listeners[i].Targets = slices.DeleteFunc(lb.Listeners[i].Targets, func(t domain.LoadBalancerTarget) bool { return t.VMID == vmID })
+			lb.Listeners[i].Targets = slices.DeleteFunc(lb.Listeners[i].Targets, func(t domain.LoadBalancerTarget) bool { return t.ID() == vmID })
 		}
 	}
 	return s.removeTargetErr
@@ -228,7 +242,7 @@ func (p *recordingNetworkProvisioner) ApplyLoadBalancer(ctx context.Context, lb 
 	for _, l := range lb.Listeners {
 		var targets []string
 		for _, t := range l.Targets {
-			targets = append(targets, strings.TrimPrefix(t.VMID, "platform-")+"="+t.PrivateIP)
+			targets = append(targets, strings.TrimPrefix(t.ID(), "platform-")+"="+t.PrivateIP)
 		}
 		call += fmt.Sprintf(" %d:%s", l.Port, strings.Join(targets, ","))
 	}
@@ -293,7 +307,7 @@ func newLBFixture(t *testing.T, change func(*Dependencies)) lbFixture {
 		deps = d
 	})
 	f.store.subnets[1].CIDR = "10.20.2.0/24"
-	router, sync, _ := NewRouterWithSyncs(*deps)
+	router, sync, _, _ := NewRouterWithSyncs(*deps)
 	f.router = router
 	return lbFixture{f, reader, sync, *deps}
 }
@@ -741,7 +755,7 @@ func TestReconcileKeepsTheAddressOfARunningVM(t *testing.T) {
 func TestReconcileWaitsForAnUnknownAddress(t *testing.T) {
 	f := newLBFixture(t, nil).withWeb()
 	f.reader.ips["platform-vm"] = ""
-	_, f.sync, _ = NewRouterWithSyncs(f.deps) // the API restarts
+	_, f.sync, _, _ = NewRouterWithSyncs(f.deps) // the API restarts
 	for range 3 {
 		f.sync.round(context.Background())
 	}
@@ -784,7 +798,7 @@ func TestTargetAddressFromTheGuestIsChecked(t *testing.T) {
 			f.wantCalls("apply web 80:off=,vm=10.20.1.9")
 
 			f.reader.ips["platform-vm"] = address
-			_, f.sync, _ = NewRouterWithSyncs(f.deps) // the API restarts and knows no last address
+			_, f.sync, _, _ = NewRouterWithSyncs(f.deps) // the API restarts and knows no last address
 			for range 3 {
 				f.sync.round(ctx)
 			}

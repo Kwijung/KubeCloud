@@ -16,6 +16,7 @@ type SecurityGroup struct {
 	InboundRuleCount  int       `json:"inboundRuleCount"`
 	OutboundRuleCount int       `json:"outboundRuleCount"`
 	VMCount           int       `json:"vmCount"`
+	ContainerCount    int       `json:"containerCount"`
 	CreatedAt         time.Time `json:"createdAt"`
 	// OfLoadBalancer is set for the group Kloudia makes for a load balancer.
 	OfLoadBalancer bool `json:"-"`
@@ -61,7 +62,7 @@ type SecurityGroupRef struct {
 	OVNName string `json:"-"`
 }
 
-// SecurityGroupVM is a VM a group is attached to.
+// SecurityGroupVM is a VM or container a group is attached to.
 type SecurityGroupVM struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`

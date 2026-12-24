@@ -740,3 +740,29 @@
 .volume-row .icon-btn {
   margin-top: 26px;
 }
+
+/* Containers */
+.size-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+
+.env-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.container-log {
+  max-height: 560px;
+}
+
+.cell-wrap {
+  overflow-wrap: anywhere;
+}
+
+.cell-nowrap {
+  white-space: nowrap;
+}

@@ -291,14 +291,19 @@ type console struct {
 
 func (e *env) openConsole(t *testing.T, project, id string) *console {
 	t.Helper()
-	u, err := url.Parse(e.api + "/projects/" + project + "/vms/" + id + "/console/stream")
+	return e.openStream(t, "/projects/"+project+"/vms/"+id+"/console/stream")
+}
+
+func (e *env) openStream(t *testing.T, path string) *console {
+	t.Helper()
+	u, err := url.Parse(e.api + path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	u.Scheme = strings.Replace(u.Scheme, "http", "ws", 1)
 	conn, _, err := websocket.DefaultDialer.Dial(u.String(), nil)
 	if err != nil {
-		t.Fatalf("console %s: %v", id, err)
+		t.Fatalf("console %s: %v", path, err)
 	}
 	c := &console{t: t, conn: conn, out: make(chan string, 1024)}
 	go func() {

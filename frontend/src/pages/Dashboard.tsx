@@ -1,7 +1,7 @@
 import { AlertCircle, Image as ImageIcon, Loader, Network, Plus } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { projectPath, useProject } from "../app/Layout";
-import { machineTypeMap, machineTypeName, isVMBusy, useAllMachineTypes, useImages, useNetworks, useAllSubnets, useSnapshots, useSnapshotsOn, useVMs, useVolumes } from "../app/queries";
+import { machineTypeMap, machineTypeName, isVMBusy, useAllMachineTypes, useContainers, useContainersOn, useImages, useNetworks, useAllSubnets, useSnapshots, useSnapshotsOn, useVMs, useVolumes } from "../app/queries";
 import { fill, formatBytes, formatRelative } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Badge, Button, Card, Empty, PageHeader } from "../ui";
@@ -17,6 +17,8 @@ export function Dashboard() {
   const machineTypes = machineTypeMap(useAllMachineTypes().data);
   const volumes = useVolumes(projectId);
   const volumeBytes = (volumes.data ?? []).reduce((sum, v) => sum + v.sizeBytes, 0);
+  const containersOn = useContainersOn();
+  const containers = useContainers(projectId);
   const snapshotsOn = useSnapshotsOn();
   const snapshots = useSnapshots(projectId, snapshotsOn);
   const storedBytes = (snapshots.data ?? []).reduce((sum, s) => sum + (s.storedBytes ?? 0), 0);
@@ -38,6 +40,18 @@ export function Dashboard() {
     { label: t.dashRunning, count: running.length, note: names(running), color: "var(--c-success)", to: "vms", loading: vms.isLoading },
     { label: t.dashStopped, count: stopped.length, note: names(stopped), color: "var(--c-border-strong)", to: "vms", loading: vms.isLoading },
     { label: t.dashAttention, count: attention.length, note: names(attention), color: "var(--c-error)", to: "vms", loading: vms.isLoading },
+    ...(containersOn
+      ? [
+          {
+            label: t.navContainers,
+            count: containers.data?.length ?? 0,
+            note: `${t.ctrStatusRunning} ${(containers.data ?? []).filter((c) => c.status === "Running").length}`,
+            color: "var(--c-info)",
+            to: "containers",
+            loading: containers.isLoading,
+          },
+        ]
+      : []),
     {
       label: t.dashVolumes,
       count: volumes.data?.length ?? 0,

@@ -45,14 +45,23 @@
 | 방화벽 규칙 묶음 | 보안 그룹 | Security group | 보안그룹 |
 | 외부에서 들어오는 공인 주소 | 플로팅 IP | Floating IP | 공인 IP, EIP |
 | 로그인용 SSH 키 (예정) | 키 페어 | Key pair | 키페어 |
-| 들어온 연결을 여러 가상 머신에 나누는 것 | 로드 밸런서 | Load balancer | 로드밸런서 |
+| 들어온 연결을 여러 가상 머신이나 컨테이너에 나누는 것 | 로드 밸런서 | Load balancer | 로드밸런서 |
 | 로드 밸런서가 연결을 받는 포트와 그 설정 | 리스너 | Listener | 수신기, 프런트엔드 |
-| 리스너가 연결을 보내는 가상 머신 | 대상 | Target | 타깃, 멤버, 백엔드 |
-| 대상의 가상 머신이 연결을 받는 포트 | 대상 포트 | Target port | 백엔드 포트 |
+| 리스너가 연결을 보내는 가상 머신이나 컨테이너 | 대상 | Target | 타깃, 멤버, 백엔드 |
+| 대상이 연결을 받는 포트 | 대상 포트 | Target port | 백엔드 포트 |
 | 연결을 대상에 나누는 방법 | 분산 방식: 라운드 로빈, 최소 연결, 소스 IP | Algorithm: Round robin, Least connections, Source IP | 알고리즘(화면) |
 | 리스너에 접속할 수 있는 주소 범위 | 허용 대역 | Allowed CIDRs | 화이트리스트 |
 | 대상 상태 | 정상, 비정상, 확인 전 | Healthy, Unhealthy, Not checked | |
 | 로드 밸런서 상태 | 만드는 중, 사용 가능, 삭제 중 | Creating, Available, Deleting | |
+| 이미지 하나를 가상 머신 없이 실행하는 것 | 컨테이너 | Container | 파드, Pod, 인스턴스 |
+| 컨테이너가 받아 쓰는 이미지의 위치 | 이미지 주소 | Image address | 이미지 URL, 레지스트리 경로 |
+| 컨테이너의 vCPU·메모리 조합 | 크기 | Size | 머신 타입, 사양 |
+| 끝난 컨테이너를 다시 실행할지 정하는 것 | 재시작 정책: 항상, 실패 시, 안 함 | Restart policy: Always, On failure, Never | |
+| 이미지의 기본 명령 대신 실행할 것 | 실행 명령 | Command | 엔트리포인트, 인자 |
+| 컨테이너에 넘기는 이름과 값 | 환경 변수 | Environment variable | |
+| 컨테이너의 프로그램이 출력한 것 | 로그 | Logs | 콘솔 로그 |
+| 컨테이너 안의 셸 | 콘솔 | Console | 터미널, exec |
+| 컨테이너 상태 | 만드는 중, 실행 중, 다시 시작하는 중, 종료됨, 중지하는 중, 중지됨, 오류, 삭제 중 | Creating, Running, Restarting, Exited, Stopping, Stopped, Error, Deleting | |
 | 시작·중지·다시 시작 | 시작, 중지, 다시 시작 | Start, Stop, Restart | 재시작, 재부팅 |
 | 시리얼 콘솔 접속 | 콘솔 연결 | Connect console | 콘솔 열기 |
 | 첫 부팅 때 만드는 로그인 계정 | 접속 계정 (cloud-init) | Login account (cloud-init) | 유저 데이터, 초기 설정 |

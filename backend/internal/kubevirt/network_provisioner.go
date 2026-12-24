@@ -21,7 +21,7 @@ type NetworkProvisioner struct {
 	floatingIPs FloatingIPLookup
 	// loadBalancerImage runs load balancers; empty when they are not set up.
 	loadBalancerImage string
-	// reservedIPs lists the private IPs a subnet's load balancers and DNS server hold; nil when there are none.
+	// reservedIPs lists the private IPs a subnet's load balancers, containers and DNS server hold; nil when there are none.
 	reservedIPs func(ctx context.Context, subnetID string) ([]string, error)
 	// dns is how VPC DNS servers are made, and dnsLookup finds a VPC's; nil when there are none.
 	dns       *vpcDNS

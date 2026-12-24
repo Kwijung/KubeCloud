@@ -31,10 +31,11 @@ var (
 )
 
 type lbTargetView struct {
-	VMID      string `json:"vmId"`
-	PrivateIP string `json:"privateIp"`
-	Status    string `json:"status"`
-	Blocked   bool   `json:"blockedBySecurityGroup"`
+	VMID        string `json:"vmId"`
+	ContainerID string `json:"containerId"`
+	PrivateIP   string `json:"privateIp"`
+	Status      string `json:"status"`
+	Blocked     bool   `json:"blockedBySecurityGroup"`
 }
 
 type lbView struct {
@@ -169,7 +170,7 @@ func (c lbCluster) checkLog(t *testing.T, lbID string) {
 func (c lbCluster) traces(t *testing.T, lb lbView, subnetID string) []string {
 	t.Helper()
 	found := []string{}
-	name, subnetName := "kloudia-"+lb.ID, "kloudia-subnet-"+subnetID
+	name := "kloudia-" + lb.ID
 	for _, o := range []struct {
 		kind, namespace string
 		gvr             schema.GroupVersionResource
@@ -183,14 +184,22 @@ func (c lbCluster) traces(t *testing.T, lb lbView, subnetID string) []string {
 	if len(c.pods(t, lb.ID)) > 0 {
 		found = append(found, "Pod")
 	}
+	return append(found, c.addressTraces(t, lb.PrivateIP, subnetID)...)
+}
+
+// addressTraces names what keeps an address of a subnet from being given out.
+func (c lbCluster) addressTraces(t *testing.T, address, subnetID string) []string {
+	t.Helper()
+	found := []string{}
+	subnetName := "kloudia-subnet-" + subnetID
 	ips, err := c.kube.Resource(gvrOVNIP).List(context.Background(), metav1.ListOptions{})
 	if err != nil {
 		t.Fatalf("list ip records: %v", err)
 	}
 	for _, ip := range ips.Items {
-		address, _, _ := unstructured.NestedString(ip.Object, "spec", "v4IpAddress")
+		held, _, _ := unstructured.NestedString(ip.Object, "spec", "v4IpAddress")
 		subnet, _, _ := unstructured.NestedString(ip.Object, "spec", "subnet")
-		if address == lb.PrivateIP && subnet == subnetName {
+		if held == address && subnet == subnetName {
 			found = append(found, "IP record")
 		}
 	}
@@ -198,7 +207,7 @@ func (c lbCluster) traces(t *testing.T, lb lbView, subnetID string) []string {
 	if err != nil {
 		t.Fatalf("read subnet %s: %v", subnetName, err)
 	}
-	if reserved, _, _ := unstructured.NestedStringSlice(subnet.Object, "spec", "excludeIps"); slices.Contains(reserved, lb.PrivateIP) {
+	if reserved, _, _ := unstructured.NestedStringSlice(subnet.Object, "spec", "excludeIps"); slices.Contains(reserved, address) {
 		found = append(found, "reserved address")
 	}
 	return found

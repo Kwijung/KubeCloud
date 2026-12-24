@@ -50,8 +50,8 @@ test("navigation and admin mode", async ({ page }) => {
   await nav.getByRole("link", { name: "서브넷" }).click();
   await expect(page.getByRole("heading", { name: "서브넷", exact: true })).toBeVisible();
   // Features not built yet are listed as planned, not as links.
-  await expect(nav.getByText("로드 밸런서")).toBeVisible();
-  await expect(nav.getByRole("link", { name: "로드 밸런서" })).toHaveCount(0);
+  await expect(nav.getByText("백업")).toBeVisible();
+  await expect(nav.getByRole("link", { name: "백업" })).toHaveCount(0);
 
   // Admin pages appear only in admin mode.
   await expect(nav.getByRole("link", { name: "클러스터" })).toHaveCount(0);

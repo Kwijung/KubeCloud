@@ -31,6 +31,11 @@ type Config struct {
 	EgressBlockedCIDRs string
 	// LoadBalancerImage is the HAProxy image load balancers run; it needs sh, nc and awk.
 	LoadBalancerImage string
+	// ContainerNamespace is where containers' pods run, apart from the VMs, as the API may open a shell in them.
+	ContainerNamespace string
+	// ContainerRuntimeClass is the RuntimeClass that gives each container a virtual machine of its own. Without
+	// it in the cluster, containers are off.
+	ContainerRuntimeClass string
 	// VPCDNSImage is the CoreDNS image of the DNS server each VPC gets, with which VMs find each other by name.
 	// "none" turns it off and removes the servers.
 	VPCDNSImage string
@@ -66,6 +71,8 @@ func Load() Config {
 		EgressMode:                 env("KLOUDIA_EGRESS_MODE", "eip"),
 		EgressGatewayImage:         env("KLOUDIA_EGRESS_GATEWAY_IMAGE", "docker.io/kubeovn/kube-ovn:v1.16.14"),
 		LoadBalancerImage:          env("KLOUDIA_LOAD_BALANCER_IMAGE", "docker.io/library/haproxy:3.4.10-alpine"),
+		ContainerNamespace:         env("KLOUDIA_CONTAINER_NAMESPACE", "kloudia-containers"),
+		ContainerRuntimeClass:      env("KLOUDIA_CONTAINER_RUNTIME_CLASS", "kata-qemu"),
 		VPCDNSImage:                env("KLOUDIA_VPC_DNS_IMAGE", "registry.k8s.io/coredns/coredns:v1.12.1"),
 		VPCDNSAddress:              env("KLOUDIA_VPC_DNS_ADDRESS", "198.18.0.53"),
 		EgressBlockedCIDRs:         env("KLOUDIA_EGRESS_BLOCKED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"),
