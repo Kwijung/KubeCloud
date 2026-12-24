@@ -16,7 +16,7 @@ type Applier interface {
 	Ensure(ctx context.Context, resource map[string]any) error
 	// DeleteAndWait deletes resource and returns once it is gone, or fails when ctx ends first. With settle it
 	// first gives the controller that long to put its finalizer on the object: one deleted earlier goes at
-	// once, whatever the controller is still doing with it.
+	// once, whatever the controller is still doing with it. A Deployment is gone only after its pods.
 	DeleteAndWait(ctx context.Context, resource map[string]any, settle time.Duration) error
 	// Patch merge-patches resource onto the existing object with the same name.
 	Patch(ctx context.Context, resource map[string]any) error

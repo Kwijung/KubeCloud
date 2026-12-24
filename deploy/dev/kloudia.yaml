@@ -28,6 +28,10 @@ rules:
   - apiGroups: ["kubeovn.io"]
     resources: ["vpcs", "subnets", "vpc-nat-gateways", "iptables-eips", "iptables-snat-rules", "iptables-fip-rules", "security-groups"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Which addresses of a subnet are taken, to pick a load balancer's.
+  - apiGroups: ["kubeovn.io"]
+    resources: ["ips"]
+    verbs: ["get", "list"]
   - apiGroups: ["k8s.cni.cncf.io"]
     resources: ["network-attachment-definitions"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
@@ -44,13 +48,15 @@ rules:
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["delete"]
-  # VM boot logs come from the virt-launcher pod's guest-console-log container.
+  # VM boot logs come from the virt-launcher pod's guest-console-log container, and the state of a load
+  # balancer's targets from its pod.
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
 ---
-# Rights the API needs only in the VM namespace: egress gateways (KLOUDIA_EGRESS_MODE=node) are Deployments
-# there, and a running VM's security groups change through its launcher pod's annotation.
+# Rights the API needs only in the VM namespace: egress gateways (KLOUDIA_EGRESS_MODE=node) and load balancers
+# are Deployments there, a load balancer's config is a ConfigMap, and a running VM's security groups and a load
+# balancer's new config are announced through a pod annotation.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -63,6 +69,9 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["patch"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
@@ -18,6 +19,8 @@ type StatusReader struct {
 	namespace        string
 	storageClassName string
 	client           dynamic.Interface
+	// pods reads load balancer pods and their logs, which the dynamic client cannot.
+	pods kubernetes.Interface
 }
 
 func NewStatusReader(namespace string, storageClassName string, client dynamic.Interface) *StatusReader {
@@ -33,7 +36,9 @@ func NewDynamicStatusReader(namespace string, storageClassName string, kubeconfi
 	if err != nil {
 		return nil, err
 	}
-	return NewStatusReader(namespace, storageClassName, client), nil
+	reader := NewStatusReader(namespace, storageClassName, client)
+	reader.pods, err = kubernetes.NewForConfig(cfg)
+	return reader, err
 }
 
 func (r *StatusReader) GetVirtualMachineStatus(ctx context.Context, vm domain.VirtualMachine) (string, error) {

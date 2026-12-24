@@ -111,12 +111,11 @@ func (p *NetworkProvisioner) AttachFloatingIP(ctx context.Context, ovnVPCName st
 		resource["metadata"].(map[string]any)["name"] = gateway
 		resource["spec"].(map[string]any)["lanIp"] = lanIP
 		// A subnet from before floating IPs does not keep the gateway's address from VMs yet.
-		reserved := BuildSubnetResource(p.namespace, ovnVPCName, anchor)["spec"].(map[string]any)["excludeIps"]
-		if err := p.applier.Patch(ctx, map[string]any{
-			"apiVersion": "kubeovn.io/v1", "kind": "Subnet",
-			"metadata": map[string]any{"name": anchor.OVNSubnetName},
-			"spec":     map[string]any{"excludeIps": reserved},
-		}); err != nil {
+		reserved, err := p.lookUpLoadBalancerIPs(ctx, anchor)
+		if err != nil {
+			return err
+		}
+		if err := p.patchReservedIPs(ctx, ovnVPCName, anchor, reserved); err != nil {
 			return fmt.Errorf("reserve gateway address: %w", err)
 		}
 		if err := p.applier.Ensure(ctx, resource); err != nil {
