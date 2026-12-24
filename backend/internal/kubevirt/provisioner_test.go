@@ -19,6 +19,8 @@ type recordingApplier struct {
 	patchedPods      []podPatch
 	ensured          []map[string]any
 	deleteErr        error    // fails DeleteAndWait
+	subnetInUse      bool     // makes WaitSubnetUnused wait until its context ends
+	unusedWaitCtxErr error    // the state of WaitSubnetUnused's context when it was called
 	floatingIPs      []string // what ListFloatingIPs returns
 	securityGroups   []string // what ListSecurityGroups returns
 	runStrategies    []string
@@ -57,6 +59,16 @@ func (a *recordingApplier) DeleteAndWait(_ context.Context, resource map[string]
 	}
 	a.called("delete and wait", resource)
 	a.deletedResources = append(a.deletedResources, resource)
+	return nil
+}
+
+func (a *recordingApplier) WaitSubnetUnused(ctx context.Context, name string) error {
+	a.calls = append(a.calls, "wait unused "+name)
+	a.unusedWaitCtxErr = ctx.Err()
+	if a.subnetInUse {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	return nil
 }
 

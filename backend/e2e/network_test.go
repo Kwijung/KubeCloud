@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"math/rand"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -142,9 +144,11 @@ func (e *env) deleteNetwork(t *testing.T, path string) {
 }
 
 // deleteSubnets deletes every subnet of a VPC. The public subnet hosting the NAT gateway can only go last,
-// and which one that is depends on creation order, so it retries until none are left.
+// and which one that is depends on creation order, so it retries until none are left. None of their addresses may
+// stay behind in kube-ovn.
 func (e *env) deleteSubnets(t *testing.T, subnetPath string) {
 	t.Helper()
+	deleted := map[string]bool{}
 	retry(t, "deleting the subnets under "+subnetPath, func() (bool, string) {
 		var resp struct {
 			Data []struct {
@@ -157,6 +161,7 @@ func (e *env) deleteSubnets(t *testing.T, subnetPath string) {
 		}
 		left, last := 0, ""
 		for _, s := range resp.Data {
+			deleted["fjord-subnet-"+s.ID] = true
 			if gone, state := e.tryDelete(subnetPath + "/" + s.ID); !gone {
 				left++
 				last = s.ID + ": " + state
@@ -164,6 +169,16 @@ func (e *env) deleteSubnets(t *testing.T, subnetPath string) {
 		}
 		return left == 0, last
 	})
+	ips, err := e.kube.Resource(gvrOVNIP).List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Errorf("list addresses: %v", err)
+		return
+	}
+	for _, ip := range ips.Items {
+		if subnet, _, _ := unstructured.NestedString(ip.Object, "spec", "subnet"); deleted[subnet] {
+			t.Errorf("address %s is left of the deleted subnet %s", ip.GetName(), subnet)
+		}
+	}
 }
 
 func conditionTrue(obj *unstructured.Unstructured, conditionType string) bool {

@@ -3,7 +3,9 @@ package kubevirt
 import (
 	"context"
 	"errors"
+	"log"
 	"sync"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -124,11 +126,13 @@ func (p *NetworkProvisioner) CreateSubnet(ctx context.Context, ovnVPCName string
 }
 
 // DeleteSubnet removes the subnet's resources. remainingPublicSubnets are the VPC's public subnets left after
-// this one is gone; when none remain, the shared NAT gateway is removed as well.
+// this one is gone; when none remain, the shared NAT gateway is removed as well. The database no longer has the
+// subnet by now, so this goes on when the caller leaves.
 func (p *NetworkProvisioner) DeleteSubnet(ctx context.Context, ovnVPCName string, subnet domain.Subnet, remainingPublicSubnets []domain.Subnet) error {
 	if p == nil || p.applier == nil {
 		return errors.New("kubevirt applier is not configured")
 	}
+	ctx = context.WithoutCancel(ctx)
 	if subnet.Type == "public" {
 		// A Vpc that is already gone has no routes left to clear; its subnets must still be deletable.
 		// Leave its gateway alone too, so no gateway is made for a VPC that is not there.
@@ -159,7 +163,19 @@ func (p *NetworkProvisioner) DeleteSubnet(ctx context.Context, ovnVPCName string
 	return p.deleteSubnetResources(ctx, ovnVPCName, subnet)
 }
 
+// subnetUnusedTimeout is how long deleting a subnet waits for the pods in it to go. A NAT gateway's pod may take
+// Kubernetes' default 30 seconds to stop.
+const subnetUnusedTimeout = 45 * time.Second
+
+// deleteSubnetResources deletes the subnet and its NAD once no pod has an address there: kube-ovn cannot tell the
+// subnet of a pod that ends after both are gone, and then keeps the pod's address record for good.
 func (p *NetworkProvisioner) deleteSubnetResources(ctx context.Context, ovnVPCName string, subnet domain.Subnet) error {
+	wait, cancel := context.WithTimeout(ctx, subnetUnusedTimeout)
+	defer cancel()
+	if err := p.applier.WaitSubnetUnused(wait, subnet.OVNSubnetName); err != nil {
+		// A record left behind does less harm than a subnet the database no longer has.
+		log.Printf("delete subnet %s without waiting longer: %v", subnet.OVNSubnetName, err)
+	}
 	if err := p.applier.Delete(ctx, BuildNADResource(p.namespace, subnet)); err != nil {
 		return err
 	}
