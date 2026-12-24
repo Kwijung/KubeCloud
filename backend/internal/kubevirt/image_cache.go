@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -51,12 +54,12 @@ func BuildImageCacheDataVolume(namespace, storageClassName, accessMode string, i
 			},
 			"annotations": map[string]any{
 				imageIDAnnotation:       image.ID,
-				imageSourceAnnotation:   image.SourceURL,
+				imageSourceAnnotation:   imageSourceKey(image),
 				bindImmediateAnnotation: "true",
 			},
 		},
 		"spec": map[string]any{
-			"source": map[string]any{"http": map[string]any{"url": image.SourceURL}},
+			"source": imageCacheSource(namespace, image),
 			"pvc": map[string]any{
 				"accessModes":      []any{accessMode},
 				"resources":        map[string]any{"requests": map[string]any{"storage": formatBytes(size)}},
@@ -65,6 +68,32 @@ func BuildImageCacheDataVolume(namespace, storageClassName, accessMode string, i
 		},
 	}
 }
+
+// imageCacheSource is where a cache is filled from: the image's URL, or the root disk snapshot it was made from.
+func imageCacheSource(namespace string, image domain.Image) map[string]any {
+	if image.SourceKind == domain.ImageSourceSnapshot {
+		return map[string]any{"snapshot": map[string]any{"namespace": namespace, "name": SnapshotName(image.SourceSnapshotID)}}
+	}
+	return map[string]any{"http": map[string]any{"url": image.SourceURL}}
+}
+
+// imageSourceKey tells a cache apart from one of an earlier image of the same name. A URL image's key is its
+// URL, as it was before other sources existed, so caches made then still match.
+func imageSourceKey(image domain.Image) string {
+	if image.SourceKind == domain.ImageSourceSnapshot {
+		return "snapshot:" + image.SourceSnapshotID
+	}
+	return image.SourceURL
+}
+
+// ImageSnapshotSource tells the image cache about the snapshot an image is filled from.
+type ImageSnapshotSource interface {
+	// SnapshotState reports whether the snapshot still exists, is ready to be copied, or has failed.
+	SnapshotState(ctx context.Context, projectID, snapshotID string) (exists bool, ready bool, failed bool, err error)
+}
+
+// imageDataLost is the message of an image whose cache is gone with nothing left to fill it again from.
+const imageDataLost = "이미지 데이터가 사라졌습니다"
 
 // ImageCacheStore is what the image cache needs from the database.
 type ImageCacheStore interface {
@@ -75,6 +104,8 @@ type ImageCacheStore interface {
 	SetImageCacheState(ctx context.Context, imageID string, from string, state domain.ImageCacheState) (bool, error)
 	// ImageCacheVolumes returns the cache volume names of all existing images.
 	ImageCacheVolumes(ctx context.Context) (map[string]bool, error)
+	// SetImageProgress records how far an image has been filled; nil clears it.
+	SetImageProgress(ctx context.Context, imageID string, progress *int) error
 }
 
 // ImageCache imports images into the cluster and tracks their caches.
@@ -85,10 +116,11 @@ type ImageCache struct {
 	applier          Applier
 	reader           *StatusReader
 	store            ImageCacheStore
+	snapshots        ImageSnapshotSource
 }
 
-func NewImageCache(namespace, storageClassName, accessMode string, applier Applier, reader *StatusReader, store ImageCacheStore) *ImageCache {
-	return &ImageCache{namespace: namespace, storageClassName: storageClassName, accessMode: accessMode, applier: applier, reader: reader, store: store}
+func NewImageCache(namespace, storageClassName, accessMode string, applier Applier, reader *StatusReader, store ImageCacheStore, snapshots ImageSnapshotSource) *ImageCache {
+	return &ImageCache{namespace: namespace, storageClassName: storageClassName, accessMode: accessMode, applier: applier, reader: reader, store: store, snapshots: snapshots}
 }
 
 // Run reconciles every interval until ctx ends. The API runs as a single replica, so one loop owns caches.
@@ -145,7 +177,9 @@ func (c *ImageCache) reconcileImage(ctx context.Context, image domain.Image) err
 			state.Status = "Failed"
 		}
 	}
+	progress := image.Progress
 	ready := func() {
+		progress = nil
 		state.CacheStatus = domain.ImageCacheReady
 		if state.Status == "Importing" {
 			state.Status, state.StatusMessage = "Ready", ""
@@ -157,6 +191,15 @@ func (c *ImageCache) reconcileImage(ctx context.Context, image domain.Image) err
 		// VMs clone the cache's volume; if it is gone, import it again and let VMs download meanwhile.
 		if _, err := c.reader.get(ctx, pvcGVR, state.CacheVolume); apierrors.IsNotFound(err) {
 			state.CacheStatus = domain.ImageCachePending
+			if image.SourceKind == domain.ImageSourceSnapshot {
+				// Only the snapshot can fill it again; without it the image is gone for good.
+				if exists, _, _, err := c.snapshots.SnapshotState(ctx, image.ProjectID, image.SourceSnapshotID); err != nil {
+					return err
+				} else if !exists {
+					fail(imageDataLost)
+					state.Status = "Failed"
+				}
+			}
 		} else if err != nil {
 			return err
 		}
@@ -174,7 +217,7 @@ func (c *ImageCache) reconcileImage(ctx context.Context, image domain.Image) err
 			}
 		case err != nil:
 			return err
-		case dv.GetAnnotations()[imageSourceAnnotation] != image.SourceURL:
+		case dv.GetAnnotations()[imageSourceAnnotation] != imageSourceKey(image):
 			// Left over from an earlier image of the same name: replace it.
 			if err := c.deleteVolume(ctx, state.CacheVolume); err != nil {
 				return err
@@ -186,6 +229,7 @@ func (c *ImageCache) reconcileImage(ctx context.Context, image domain.Image) err
 			fail("the image import failed")
 			_ = c.deleteVolume(ctx, state.CacheVolume)
 		default:
+			progress = dataVolumeProgress(dv)
 			pvc, err := c.reader.get(ctx, pvcGVR, state.CacheVolume)
 			if err != nil && !apierrors.IsNotFound(err) {
 				return err
@@ -211,7 +255,7 @@ func (c *ImageCache) reconcileImage(ctx context.Context, image domain.Image) err
 	if state.CacheStatus == domain.ImageCachePending {
 		existing, err := c.reader.get(ctx, dataVolumeGVR, state.CacheVolume)
 		switch {
-		case err == nil && existing.GetAnnotations()[imageSourceAnnotation] == image.SourceURL:
+		case err == nil && existing.GetAnnotations()[imageSourceAnnotation] == imageSourceKey(image):
 			state.CacheStatus = domain.ImageCacheImporting // already importing this image
 		case err == nil:
 			// A DataVolume of the same name from an earlier image: remove it and import on the next pass.
@@ -220,6 +264,8 @@ func (c *ImageCache) reconcileImage(ctx context.Context, image domain.Image) err
 			}
 		case !apierrors.IsNotFound(err):
 			return err
+		case image.SourceKind == domain.ImageSourceSnapshot && !c.snapshotReady(ctx, image, fail):
+			// Waiting for the snapshot, or failed for want of it.
 		default:
 			err := c.applier.Apply(ctx, BuildImageCacheDataVolume(c.namespace, c.storageClassName, c.accessMode, image))
 			switch {
@@ -233,6 +279,11 @@ func (c *ImageCache) reconcileImage(ctx context.Context, image domain.Image) err
 		}
 	}
 
+	if !sameProgress(progress, image.Progress) {
+		if err := c.store.SetImageProgress(ctx, image.ID, progress); err != nil {
+			return err
+		}
+	}
 	if state == from {
 		return nil
 	}
@@ -245,6 +296,39 @@ func (c *ImageCache) reconcileImage(ctx context.Context, image domain.Image) err
 		return c.deleteVolume(ctx, state.CacheVolume)
 	}
 	return nil
+}
+
+// snapshotReady reports whether an image's snapshot can be copied now. A snapshot that is gone or failed fails
+// the image through fail; a snapshot still being taken is waited for.
+func (c *ImageCache) snapshotReady(ctx context.Context, image domain.Image, fail func(string)) bool {
+	exists, ready, failed, err := c.snapshots.SnapshotState(ctx, image.ProjectID, image.SourceSnapshotID)
+	switch {
+	case err != nil:
+		log.Printf("image cache: snapshot %s of image %s: %v", image.SourceSnapshotID, image.ID, err)
+		return false
+	case !exists:
+		fail("원본 스냅샷이 사라졌습니다")
+		return false
+	case failed:
+		fail("원본 스냅샷을 만들지 못했습니다")
+		return false
+	}
+	return ready
+}
+
+// dataVolumeProgress reads a DataVolume's "42.5%" progress as a whole percentage, nil when it has none.
+func dataVolumeProgress(dv *unstructured.Unstructured) *int {
+	text := strings.TrimSuffix(statusField(dv, "progress"), "%")
+	value, err := strconv.ParseFloat(text, 64)
+	if err != nil || value < 0 || value > 100 {
+		return nil
+	}
+	p := int(value)
+	return &p
+}
+
+func sameProgress(a, b *int) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }
 
 // volumeBound reports whether the cache's volume exists and is bound.
