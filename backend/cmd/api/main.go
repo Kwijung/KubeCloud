@@ -26,6 +26,9 @@ func main() {
 	if err := db.ApplySchema(ctx); err != nil {
 		log.Fatalf("database schema setup failed: %v", err)
 	}
+	if err := httpapi.EnsureFirstAdmin(ctx, db, cfg.BootstrapAdminPassword); err != nil {
+		log.Fatalf("first admin: %v", err)
+	}
 
 	reservedCIDRs, err := cfg.ReservedPrefixes()
 	if err != nil {
@@ -162,7 +165,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:    cfg.Addr,
-		Handler: handler,
+		Handler: httpapi.WithAccounts(handler, db, httpapi.AccountOptions{SecureCookie: cfg.CookieSecure}),
 	}
 
 	log.Printf("fjord api listening on %s", cfg.Addr)
