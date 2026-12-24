@@ -1,0 +1,104 @@
+package kubevirt
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/client-go/util/exec"
+)
+
+func openTestConsole(t *testing.T, run execFunc) (*websocket.Conn, chan struct{}) {
+	t.Helper()
+	done := make(chan struct{})
+	cluster := &ContainerCluster{exec: run}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		if err := cluster.StreamConsole(w, r, "ctr-1"); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	conn, _, err := websocket.DefaultDialer.Dial(strings.Replace(server.URL, "http", "ws", 1), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	return conn, done
+}
+
+func waitDone(t *testing.T, done chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the console goes on")
+	}
+}
+
+func TestContainerConsole(t *testing.T) {
+	sizes := make(chan remotecommand.TerminalSize, 1)
+	conn, done := openTestConsole(t, func(_ context.Context, id string, s remotecommand.StreamOptions) error {
+		if id != "ctr-1" || !s.Tty {
+			t.Errorf("id %s, tty %v", id, s.Tty)
+		}
+		sizes <- *s.TerminalSizeQueue.Next()
+		line := make([]byte, 4)
+		if _, err := io.ReadFull(s.Stdin, line); err != nil {
+			return err
+		}
+		_, err := s.Stdout.Write(append([]byte("got "), line...))
+		return errors.Join(err, exec.CodeExitError{Err: errors.New("exit"), Code: 1}) // "exit 1" in a shell is no failure
+	})
+	for _, message := range []string{`nonsense`, `{"cols":0,"rows":5}`, `{"cols":70000,"rows":5}`, `{"cols":101,"rows":33}`} {
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(message)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if size := <-sizes; size.Width != 101 || size.Height != 33 {
+		t.Errorf("size %+v", size)
+	}
+	_ = conn.WriteMessage(websocket.BinaryMessage, []byte("ls\n\x03"))
+	if kind, message, err := conn.ReadMessage(); err != nil || kind != websocket.BinaryMessage || string(message) != "got ls\n\x03" {
+		t.Errorf("output %d %q %v", kind, message, err)
+	}
+	if _, _, err := conn.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseNormalClosure) {
+		t.Errorf("close %v", err)
+	}
+	waitDone(t, done)
+}
+
+func TestContainerConsoleFailures(t *testing.T) {
+	for _, test := range []struct {
+		err  error
+		code int
+	}{
+		{errors.New(`exec: "/bin/sh": stat /bin/sh: no such file or directory`), ConsoleNoShellCloseCode},
+		{exec.CodeExitError{Err: errors.New("exit"), Code: 127}, ConsoleNoShellCloseCode},
+		{errors.New("connection refused"), websocket.CloseInternalServerErr},
+		{nil, websocket.CloseNormalClosure},
+	} {
+		conn, done := openTestConsole(t, func(context.Context, string, remotecommand.StreamOptions) error { return test.err })
+		if _, _, err := conn.ReadMessage(); !websocket.IsCloseError(err, test.code) {
+			t.Errorf("%v: closed with %v", test.err, err)
+		}
+		waitDone(t, done)
+	}
+}
+
+func TestContainerConsoleEndsWithTheBrowser(t *testing.T) {
+	conn, done := openTestConsole(t, func(ctx context.Context, _ string, _ remotecommand.StreamOptions) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	_ = conn.Close() // without a close message, as when a laptop is shut
+	waitDone(t, done)
+}

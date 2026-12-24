@@ -356,7 +356,7 @@ func TestValidTargetAddress(t *testing.T) {
 	}
 }
 
-func TestPickLoadBalancerIP(t *testing.T) {
+func TestPickSubnetIP(t *testing.T) {
 	subnet := domain.Subnet{CIDR: "10.0.0.0/28", Gateway: "10.0.0.1"}
 	pick := func(gateway string, used ...string) string {
 		t.Helper()
@@ -366,7 +366,7 @@ func TestPickLoadBalancerIP(t *testing.T) {
 		}
 		s := subnet
 		s.Gateway = gateway
-		ip, err := PickLoadBalancerIP(s, taken)
+		ip, err := PickSubnetIP(s, taken)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -388,13 +388,13 @@ func TestPickLoadBalancerIP(t *testing.T) {
 	for i := 2; i <= 12; i++ {
 		all[fmt.Sprintf("10.0.0.%d", i)] = true
 	}
-	if ip, err := PickLoadBalancerIP(subnet, all); !errors.Is(err, ErrNoLoadBalancerAddress) {
+	if ip, err := PickSubnetIP(subnet, all); !errors.Is(err, ErrNoSubnetAddress) {
 		t.Errorf("a full subnet gave %q, %v", ip, err)
 	}
-	if ip, err := PickLoadBalancerIP(domain.Subnet{CIDR: "10.0.0.0/30", Gateway: "10.0.0.1"}, nil); !errors.Is(err, ErrNoLoadBalancerAddress) {
+	if ip, err := PickSubnetIP(domain.Subnet{CIDR: "10.0.0.0/30", Gateway: "10.0.0.1"}, nil); !errors.Is(err, ErrNoSubnetAddress) {
 		t.Errorf("a /30 gave %q, %v", ip, err)
 	}
-	if _, err := PickLoadBalancerIP(domain.Subnet{CIDR: "nonsense"}, nil); err == nil {
+	if _, err := PickSubnetIP(domain.Subnet{CIDR: "nonsense"}, nil); err == nil {
 		t.Error("picked from an invalid cidr")
 	}
 }

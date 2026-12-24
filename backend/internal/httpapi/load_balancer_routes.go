@@ -38,7 +38,7 @@ func loadBalancerError(action string, err error) *apiError {
 		return &apiError{http.StatusConflict, "LOAD_BALANCER_NAME_TAKEN", err.Error()}
 	case errors.Is(err, storepkg.ErrLoadBalancerDeleting):
 		return &apiError{http.StatusConflict, "LOAD_BALANCER_DELETING", err.Error()}
-	case errors.Is(err, kubevirt.ErrNoLoadBalancerAddress):
+	case errors.Is(err, kubevirt.ErrNoSubnetAddress):
 		return &apiError{http.StatusConflict, "SUBNET_FULL", err.Error()}
 	default:
 		log.Printf("%s: %v", action, err)
@@ -437,7 +437,7 @@ func (s loadBalancerRoutes) pickAddress(ctx context.Context, subnet domain.Subne
 	for _, ip := range saved {
 		used[ip] = true
 	}
-	ip, err := kubevirt.PickLoadBalancerIP(subnet, used)
+	ip, err := kubevirt.PickSubnetIP(subnet, used)
 	if err != nil {
 		return "", loadBalancerError("pick an address in "+subnet.ID, err)
 	}

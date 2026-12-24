@@ -31,6 +31,11 @@ type Config struct {
 	EgressBlockedCIDRs string
 	// LoadBalancerImage is the HAProxy image load balancers run; it needs sh, nc and awk.
 	LoadBalancerImage string
+	// ContainerNamespace is where containers' pods run, apart from the VMs, as the API may open a shell in them.
+	ContainerNamespace string
+	// ContainerRuntimeClass is the RuntimeClass that gives each container a virtual machine of its own. Without
+	// it in the cluster, containers are off.
+	ContainerRuntimeClass string
 	// FloatingIPRange is a comma-separated list of the addresses given out as floating IPs, each one address
 	// or a "first-last" range. They must be on OVNExternalNetwork and in its excludeIps, so kube-ovn does not
 	// hand them out itself. Empty turns floating IPs off.
@@ -61,6 +66,8 @@ func Load() Config {
 		EgressMode:                 env("KLOUDIA_EGRESS_MODE", "eip"),
 		EgressGatewayImage:         env("KLOUDIA_EGRESS_GATEWAY_IMAGE", "docker.io/kubeovn/kube-ovn:v1.16.14"),
 		LoadBalancerImage:          env("KLOUDIA_LOAD_BALANCER_IMAGE", "docker.io/library/haproxy:3.4.10-alpine"),
+		ContainerNamespace:         env("KLOUDIA_CONTAINER_NAMESPACE", "kloudia-containers"),
+		ContainerRuntimeClass:      env("KLOUDIA_CONTAINER_RUNTIME_CLASS", "kata-qemu"),
 		EgressBlockedCIDRs:         env("KLOUDIA_EGRESS_BLOCKED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"),
 		FloatingIPRange:            env("KLOUDIA_FLOATING_IP_RANGE", ""),
 		// Defaults: Cilium pod CIDR, Kubernetes service CIDR, kube-ovn default and join subnets.

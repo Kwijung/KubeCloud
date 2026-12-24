@@ -21,7 +21,7 @@ type NetworkProvisioner struct {
 	floatingIPs FloatingIPLookup
 	// loadBalancerImage runs load balancers; empty when they are not set up.
 	loadBalancerImage string
-	// loadBalancerIPs lists the private IPs of a subnet's load balancers; nil when there are none to keep.
+	// loadBalancerIPs lists the private IPs of a subnet's load balancers and containers; nil when there are none to keep.
 	loadBalancerIPs func(ctx context.Context, subnetID string) ([]string, error)
 	// leftovers keeps DeleteLeftoverFloatingIPs from deleting what an attach is just making.
 	leftovers sync.Mutex

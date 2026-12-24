@@ -44,13 +44,13 @@ func (r *StatusReader) SubnetAddresses(ctx context.Context, subnet domain.Subnet
 }
 
 // LoadBalancerState says whether a load balancer's pod is ready, and gives each target's state, healthy,
-// unhealthy or unknown, by "<listener port>/<VM ID>". The pod is only in the VPC, out of the API's reach, so
+// unhealthy or unknown, by "<listener port>/<target ID>". The pod is only in the VPC, out of the API's reach, so
 // the states come from its log.
 func (r *StatusReader) LoadBalancerState(ctx context.Context, lb domain.LoadBalancer) (ready bool, targets map[string]string, err error) {
 	targets = map[string]string{}
 	for _, l := range lb.Listeners {
 		for _, t := range l.Targets {
-			targets[fmt.Sprintf("%d/%s", l.Port, t.VMID)] = "unknown"
+			targets[fmt.Sprintf("%d/%s", l.Port, t.ID())] = "unknown"
 		}
 	}
 	if r == nil || r.pods == nil {

@@ -14,26 +14,26 @@ import (
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
 
-// ErrNoLoadBalancerAddress is returned when a subnet has no free address for a load balancer.
-var ErrNoLoadBalancerAddress = errors.New("the subnet has no free address for a load balancer")
+// ErrNoSubnetAddress is returned when a subnet has no free address for a load balancer or container.
+var ErrNoSubnetAddress = errors.New("the subnet has no free address")
 
 // loadBalancerIDLabel is on a load balancer's objects and pod.
 const loadBalancerIDLabel = "kloudia.io/load-balancer-id"
 
-// UseLoadBalancers sets the HAProxy image and how to look up the private IPs of a subnet's load balancers: a
-// subnet's reserved addresses are written as one list, so every writer has to include them.
+// UseLoadBalancers sets the HAProxy image and how to look up the private IPs that a subnet's load balancers and
+// containers hold: a subnet's reserved addresses are written as one list, so every writer has to include them.
 func (p *NetworkProvisioner) UseLoadBalancers(image string, ips func(ctx context.Context, subnetID string) ([]string, error)) {
 	p.loadBalancerImage, p.loadBalancerIPs = image, ips
 }
 
-// lookUpReservedIPs lists the addresses to reserve in a subnet for its load balancers.
+// lookUpReservedIPs lists the addresses to reserve in a subnet for its load balancers and containers.
 func (p *NetworkProvisioner) lookUpReservedIPs(ctx context.Context, subnet domain.Subnet) ([]string, error) {
 	if p.loadBalancerIPs == nil {
 		return nil, nil
 	}
 	ips, err := p.loadBalancerIPs(ctx, subnet.ID)
 	if err != nil {
-		return nil, fmt.Errorf("list load balancer addresses: %w", err)
+		return nil, fmt.Errorf("list reserved addresses: %w", err)
 	}
 	return slices.Clone(ips), nil
 }
@@ -47,9 +47,45 @@ func (p *NetworkProvisioner) patchReservedIPs(ctx context.Context, ovnVPCName st
 	return p.applier.Patch(ctx, patch)
 }
 
-// PickLoadBalancerIP picks the highest free address of a subnet, as kube-ovn hands them out from the lowest.
+// ReserveSubnetIP keeps kube-ovn from handing out an address, next to all that the database has reserved. The
+// caller holds the lock of the VPC.
+func (p *NetworkProvisioner) ReserveSubnetIP(ctx context.Context, ovnVPCName string, subnet domain.Subnet, ip string) error {
+	if p == nil || p.applier == nil {
+		return errors.New("network applier is not configured")
+	}
+	reserved, err := p.lookUpReservedIPs(ctx, subnet)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(reserved, ip) {
+		reserved = append(reserved, ip)
+	}
+	if err := p.patchReservedIPs(ctx, ovnVPCName, subnet, reserved); err != nil {
+		return fmt.Errorf("reserve address: %w", err)
+	}
+	return nil
+}
+
+// ReleaseSubnetIP gives an address back, also when the database still has it. The caller holds the lock of the VPC.
+func (p *NetworkProvisioner) ReleaseSubnetIP(ctx context.Context, ovnVPCName string, subnet domain.Subnet, ip string) error {
+	if p == nil || p.applier == nil {
+		return errors.New("network applier is not configured")
+	}
+	reserved, err := p.lookUpReservedIPs(ctx, subnet)
+	if err != nil {
+		return err
+	}
+	reserved = slices.DeleteFunc(reserved, func(held string) bool { return held == ip })
+	// A subnet that is already gone reserves nothing.
+	if err := p.patchReservedIPs(ctx, ovnVPCName, subnet, reserved); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("give back address: %w", err)
+	}
+	return nil
+}
+
+// PickSubnetIP picks the highest free address of a subnet, as kube-ovn hands them out from the lowest.
 // The subnet's gateway and the addresses kept for the NAT and floating IP gateways are never picked.
-func PickLoadBalancerIP(subnet domain.Subnet, used map[string]bool) (string, error) {
+func PickSubnetIP(subnet domain.Subnet, used map[string]bool) (string, error) {
 	nat, err := natGatewayLanIP(subnet)
 	if err != nil {
 		return "", err
@@ -68,7 +104,7 @@ func PickLoadBalancerIP(subnet domain.Subnet, used map[string]bool) (string, err
 			return ip, nil
 		}
 	}
-	return "", ErrNoLoadBalancerAddress
+	return "", ErrNoSubnetAddress
 }
 
 // ValidTargetAddress says whether a load balancer may send a target's traffic to address: only
@@ -178,15 +214,8 @@ func (p *NetworkProvisioner) ApplyLoadBalancer(ctx context.Context, lb domain.Lo
 	if addr, err := netip.ParseAddr(lb.PrivateIP); err != nil || !addr.Is4() {
 		return fmt.Errorf("load balancer %s has invalid address %q", lb.ID, lb.PrivateIP)
 	}
-	reserved, err := p.lookUpReservedIPs(ctx, subnet)
-	if err != nil {
+	if err := p.ReserveSubnetIP(ctx, ovnVPCName, subnet, lb.PrivateIP); err != nil {
 		return err
-	}
-	if !slices.Contains(reserved, lb.PrivateIP) {
-		reserved = append(reserved, lb.PrivateIP)
-	}
-	if err := p.patchReservedIPs(ctx, ovnVPCName, subnet, reserved); err != nil {
-		return fmt.Errorf("reserve address: %w", err)
 	}
 	if err := p.ApplySecurityGroup(ctx, lb.SecurityGroup()); err != nil {
 		return fmt.Errorf("apply security group: %w", err)
@@ -223,14 +252,5 @@ func (p *NetworkProvisioner) DeleteLoadBalancer(ctx context.Context, lb domain.L
 	if err := p.applier.Delete(ctx, securityGroupReference(lb.OVNName)); err != nil {
 		return fmt.Errorf("delete security group: %w", err)
 	}
-	reserved, err := p.lookUpReservedIPs(ctx, subnet)
-	if err != nil {
-		return err
-	}
-	reserved = slices.DeleteFunc(reserved, func(ip string) bool { return ip == lb.PrivateIP })
-	// A subnet that is already gone reserves nothing.
-	if err := p.patchReservedIPs(ctx, ovnVPCName, subnet, reserved); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("give back address: %w", err)
-	}
-	return nil
+	return p.ReleaseSubnetIP(ctx, ovnVPCName, subnet, lb.PrivateIP)
 }
