@@ -100,7 +100,7 @@ jobs:
       # A commit pushed to two branches is built once: a rebuild could move its tag to newer base images.
       - id: existing
         env:
-          IMAGE: ghcr.io/kwijung/${{ matrix.name }}:${{ github.sha }}
+          IMAGE: ghcr.io/vldskj/${{ matrix.name }}:${{ github.sha }}
         run: |
           if docker buildx imagetools inspect "$IMAGE"; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
       # Only the commit hash is a tag: a moving tag such as :dev lets one branch overwrite another's image.
@@ -110,7 +110,7 @@ jobs:
           context: ${{ matrix.context }}
           platforms: linux/amd64
           push: true
-          tags: ghcr.io/kwijung/${{ matrix.name }}:${{ github.sha }}
+          tags: ghcr.io/vldskj/${{ matrix.name }}:${{ github.sha }}
           build-args: ${{ matrix.build-args }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
