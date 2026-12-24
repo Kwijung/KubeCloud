@@ -1,0 +1,21 @@
+# Kloudia on the kvirt cluster (http://192.168.140.99), with images from CI. newTag is the commit that runs.
+#
+#   kubectl diff -k deploy/kvirt
+#   kubectl apply -k deploy/kvirt
+#
+# The repository is public: the database password is only in the cluster, in the Secret kloudia-postgres.
+# Do not apply deploy/dev/postgres.yaml here, which would set that Secret back to the dev password.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../dev
+images:
+  - name: localhost/kloudia-api
+    newName: ghcr.io/kwijung/kloudia-api
+    newTag: c7ca911d5626cb735e76fc36853eae1fd5295a1e
+  - name: localhost/kloudia-web
+    newName: ghcr.io/kwijung/kloudia-web
+    newTag: c7ca911d5626cb735e76fc36853eae1fd5295a1e
+patches:
+  - path: api.yaml
+  - path: web.yaml

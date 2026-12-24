@@ -134,6 +134,20 @@ Every push to any branch runs the tests, including the store tests against Postg
 There is no `latest` or `dev` tag. An API image from CI reports its commit as `version` in `/api/v1/health`.
 The e2e tests need a real cluster and do not run in CI. CI does not deploy anything.
 
+## Deploying to the kvirt Cluster
+
+`deploy/kvirt` holds the settings of http://192.168.140.99 on top of `deploy/dev/kloudia.yaml`. Set `newTag` in
+its `kustomization.yaml` to a commit whose CI passed, look at the difference, then apply it:
+
+```bash
+kubectl diff -k deploy/kvirt
+kubectl apply -k deploy/kvirt
+```
+
+A starting API changes the database schema, so back the database up first: an older image may not run on the
+new schema. Postgres and the namespaces are not part of `deploy/kvirt`. The API reads the database password from
+the Secret `kloudia-postgres`, which is only in the cluster.
+
 ## Test Cluster Development
 
 The current test cluster runs on `cloudia@192.168.160.81`. Dev-only cluster

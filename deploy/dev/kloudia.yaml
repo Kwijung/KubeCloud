@@ -119,8 +119,14 @@ spec:
             - name: http
               containerPort: 8080
           env:
+            # Goes into the URL below as is, so it must have no characters that need escaping there.
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: kloudia-postgres
+                  key: POSTGRES_PASSWORD
             - name: DATABASE_URL
-              value: postgres://kloudia:kloudia@kloudia-postgres:5432/kloudia?sslmode=disable
+              value: postgres://kloudia:$(POSTGRES_PASSWORD)@kloudia-postgres:5432/kloudia?sslmode=disable
             - name: KLOUDIA_KUBEVIRT_ENABLED
               value: "true"
             - name: KLOUDIA_KUBEVIRT_NAMESPACE
