@@ -116,7 +116,7 @@ func BuildLoadBalancerConfig(lb domain.LoadBalancer) string {
 		// saved state by name, and takes the port from there over the one in the config.
 		fmt.Fprintf(&b, "\nlisten l%d-%d\n  bind %s:%d\n  balance %s\n", l.Port, l.TargetPort, lb.PrivateIP, l.Port, haproxyAlgorithms[l.Algorithm])
 		for _, t := range l.Targets {
-			// A VM's address can come from its guest agent, so it must not lead back into the pod.
+			// An address must not lead back into the pod.
 			addr, err := netip.ParseAddr(t.PrivateIP)
 			if err != nil || t.PrivateIP == lb.PrivateIP || !addr.Is4() || !addr.IsGlobalUnicast() || !haproxyServerName.MatchString(t.VMID) {
 				continue

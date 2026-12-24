@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
@@ -200,16 +201,48 @@ func TestDynamicApplierPatchesPodsAndListsSecurityGroups(t *testing.T) {
 	}
 }
 
+// The address is the one on the pod the instance runs in, whatever the instance's status says.
 func TestVirtualMachineIPs(t *testing.T) {
-	vmi := func(name, project string, status map[string]any) *unstructured.Unstructured {
-		return clusterObject("kubevirt.io/v1", "VirtualMachineInstance", "kloudia-vms", name, map[string]any{"kloudia.io/project": project}, status)
+	vmi := func(name, project, phase string) *unstructured.Unstructured {
+		o := clusterObject("kubevirt.io/v1", "VirtualMachineInstance", "kloudia-vms", name, map[string]any{"kloudia.io/project": project}, map[string]any{
+			"phase": phase, "nodeName": "node-1", "interfaces": []any{map[string]any{"ipAddress": "10.0.1.99"}},
+		})
+		o.SetUID(types.UID("uid-" + name))
+		o.Object["spec"] = map[string]any{"networks": []any{map[string]any{"name": "net1", "multus": map[string]any{"networkName": "kloudia-vms/net-a"}}}}
+		return o
 	}
-	running := map[string]any{"phase": "Running"}
-	withIP := map[string]any{"interfaces": []any{map[string]any{"ipAddress": "10.0.1.5"}}}
-	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{vmInstances: "VirtualMachineInstanceList"},
-		vmi("data-a", "data", withIP), vmi("data-starting", "data", nil), vmi("data-silent", "data", running), vmi("other-a", "other", withIP))
+	pod := func(name, vm, project, node, phase, ip string) *unstructured.Unstructured {
+		o := clusterObject("v1", "Pod", "kloudia-vms", name, map[string]any{
+			"kubevirt.io": "virt-launcher", "kubevirt.io/created-by": "uid-" + vm, "kloudia.io/project": project,
+		}, map[string]any{"phase": phase})
+		o.Object["spec"] = map[string]any{"nodeName": node}
+		if ip != "" {
+			o.SetAnnotations(map[string]string{"net-a.kloudia-vms.ovn.kubernetes.io/ip_address": ip, "net-b.kloudia-vms.ovn.kubernetes.io/ip_address": "10.0.2.1"})
+		}
+		return o
+	}
+	onPodNetwork := vmi("data-podnet", "data", "Running")
+	onPodNetwork.Object["spec"] = map[string]any{"networks": []any{map[string]any{"name": "default", "pod": map[string]any{}}}}
+	stopping := vmi("data-stopping", "data", "Running")
+	now := metav1.Now()
+	stopping.SetDeletionTimestamp(&now)
+	stopping.SetFinalizers([]string{"x"})
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		vmInstances: "VirtualMachineInstanceList", corePods: "PodList",
+	},
+		vmi("data-a", "data", "Running"), pod("a", "data-a", "data", "node-1", "Running", "10.0.1.5"),
+		pod("a-target", "data-a", "data", "node-2", "Running", "10.0.1.6"),        // of a live migration
+		pod("a-old", "data-a", "data", "node-1", "Succeeded", "10.0.1.7"),         // of an earlier migration
+		pod("a-before", "data-a-before", "data", "node-1", "Running", "10.0.1.8"), // of the VM's instance before a restart
+		vmi("data-bare", "data", "Running"), pod("bare", "data-bare", "data", "node-1", "Running", ""),
+		vmi("data-podless", "data", "Running"),
+		vmi("data-starting", "data", "Scheduled"), pod("starting", "data-starting", "data", "node-1", "Running", "10.0.1.9"),
+		stopping, pod("stopping", "data-stopping", "data", "node-1", "Running", "10.0.1.10"),
+		onPodNetwork, pod("podnet", "data-podnet", "data", "node-1", "Running", ""),
+		vmi("other-a", "other", "Running"), pod("other", "other-a", "other", "node-1", "Running", "10.0.1.5"),
+	)
 	got, err := NewStatusReader("kloudia-vms", "", client).VirtualMachineIPs(context.Background(), "data")
-	if err != nil || !reflect.DeepEqual(got, map[string]string{"data-a": "10.0.1.5", "data-silent": ""}) {
+	if err != nil || !reflect.DeepEqual(got, map[string]string{"data-a": "10.0.1.5", "data-bare": "", "data-podless": "", "data-podnet": ""}) {
 		t.Errorf("%v %v", got, err)
 	}
 }
