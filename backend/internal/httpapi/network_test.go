@@ -81,6 +81,7 @@ type recordingNetworkProvisioner struct {
 	onLoadBalancer       func(call string) error // decides whether a load balancer call fails
 
 	addressCalls []string
+	reserveErr   error
 	dnsCalls     []string
 	dnsErr       error // fails applying and deleting a DNS server
 	releaseErr   error

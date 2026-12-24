@@ -263,7 +263,8 @@ type NetworkProvisioner interface {
 	ApplyLoadBalancer(ctx context.Context, lb domain.LoadBalancer, subnet domain.Subnet, ovnVPCName string) error
 	// DeleteLoadBalancer returns once the load balancer is gone. It can be repeated after a failure.
 	DeleteLoadBalancer(ctx context.Context, lb domain.LoadBalancer, subnet domain.Subnet, ovnVPCName string) error
-	// ReserveAddress keeps the network from giving an address a user chose for a VM to anything else.
+	// ReserveAddress keeps the network from giving an address a user chose for a VM to anything else. It returns
+	// kubevirt.ErrAddressInUse when that has happened already; the caller releases the address after any error.
 	ReserveAddress(ctx context.Context, subnet domain.Subnet, ip string) error
 	ReleaseAddress(ctx context.Context, subnet domain.Subnet, ip string) error
 	// ApplyVPCDNS writes a VPC's DNS server, which the store must have already, with these records.
@@ -674,10 +675,17 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			return
 		}
 		projectID := chi.URLParam(r, "projectID")
+		releaseIP := func() {} // for when there will be no VM record
 		if request.SubnetID != "" {
 			// Hold the VPC lock until the VM is in the cluster, so a change to its security groups cannot come
 			// in between and be overwritten. The store answers for a subnet that does not exist.
-			if subnet, err := store.GetSubnet(r.Context(), projectID, request.SubnetID); err == nil {
+			subnet, err := store.GetSubnet(r.Context(), projectID, request.SubnetID)
+			if err != nil && !errors.Is(err, storepkg.ErrNotFound) {
+				log.Printf("create virtual machine: read subnet %s: %v", request.SubnetID, err)
+				writeError(w, http.StatusInternalServerError, "VM_CREATE_FAILED", "failed to create virtual machine")
+				return
+			}
+			if err == nil {
 				unlock, err := locks.lock(r.Context(), subnet.NetworkID)
 				if err != nil {
 					writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again")
@@ -685,10 +693,11 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 				}
 				defer unlock()
 				if request.PrivateIP != "" {
-					if apiErr := checkPrivateIP(r.Context(), deps, store, subnet, request.PrivateIP); apiErr != nil {
+					if apiErr := reservePrivateIP(r.Context(), deps, store, networkProvisioner, subnet, request.PrivateIP); apiErr != nil {
 						apiErr.write(w)
 						return
 					}
+					releaseIP = func() { releasePrivateIP(r.Context(), networkProvisioner, subnet, request.PrivateIP) }
 				}
 			}
 		}
@@ -696,6 +705,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 		// below removes them again; the VM record stays as it always has.
 		newVolumes, code, err := createVolumes(r.Context(), store, provisioner, projectID, request.Volumes)
 		if err != nil {
+			releaseIP()
 			writeVolumeError(w, code, err)
 			return
 		}
@@ -711,6 +721,9 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 		})
 		if err != nil {
 			removeVolumes(r.Context(), store, provisioner, newVolumes)
+			if !errors.Is(err, storepkg.ErrPrivateIPTaken) { // then it is another VM's
+				releaseIP()
+			}
 			switch {
 			case errors.Is(err, storepkg.ErrNotFound):
 				writeError(w, http.StatusBadRequest, "INVALID_SUBNET", "subnetId not found in this project")
@@ -754,14 +767,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			plan.VPCDNS = err == nil
 		}
 		if provisioner != nil {
-			var err error
-			if plan.PrivateIP != "" {
-				err = networkProvisioner.ReserveAddress(r.Context(), *plan.Subnet, plan.PrivateIP)
-			}
-			if err == nil {
-				err = provisioner.CreateVirtualMachine(r.Context(), plan)
-			}
-			if err != nil {
+			if err := provisioner.CreateVirtualMachine(r.Context(), plan); err != nil {
 				removeVolumes(r.Context(), store, provisioner, newVolumes)
 				log.Printf("provision virtual machine %s: %v", plan.VirtualMachine.ID, err)
 				writeError(w, http.StatusBadGateway, "VM_PROVISION_FAILED", "failed to provision virtual machine")

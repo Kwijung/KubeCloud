@@ -3,8 +3,11 @@ package kubevirt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -29,12 +32,61 @@ func chosenIPAnnotations(namespace string, subnet domain.Subnet, ip string) map[
 	return map[string]any{nadProvider(namespace, subnet) + ".kubernetes.io/ip_address": ip}
 }
 
-// ReserveAddress keeps kube-ovn from giving a chosen address to anything that does not ask for it.
+// ErrAddressInUse is returned when kube-ovn has already given an address to something.
+var ErrAddressInUse = errors.New("the address is in use")
+
+const (
+	reservePollInterval = 200 * time.Millisecond
+	reserveTimeout      = 15 * time.Second
+)
+
+// ReserveAddress keeps kube-ovn from giving a chosen address to anything that does not ask for it. It returns once
+// kube-ovn does so, as a pod starting right then could still get the address. After an error the caller releases it.
 func (p *NetworkProvisioner) ReserveAddress(ctx context.Context, subnet domain.Subnet, ip string) error {
 	if p == nil || p.applier == nil {
 		return errors.New("network applier is not configured")
 	}
-	return p.applier.ReserveSubnetIPs(ctx, subnet.OVNSubnetName, []string{ip})
+	if err := p.applier.ReserveSubnetIPs(ctx, subnet.OVNSubnetName, []string{ip}); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, reserveTimeout)
+	defer cancel()
+	for {
+		available, used, err := p.applier.SubnetIPState(ctx, subnet.OVNSubnetName, ip)
+		switch {
+		case err != nil:
+			return err
+		case used:
+			return ErrAddressInUse
+		case !available:
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for %s to reserve %s: %w", subnet.OVNSubnetName, ip, ctx.Err())
+		case <-time.After(reservePollInterval):
+		}
+	}
+}
+
+// inIPRanges says whether ip is in ranges as a Subnet's status has them: "10.0.0.2,10.0.0.5-10.0.0.9".
+func inIPRanges(ranges, ip string) bool {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	for _, r := range strings.Split(ranges, ",") {
+		from, to, isRange := strings.Cut(strings.TrimSpace(r), "-")
+		if !isRange {
+			to = from
+		}
+		first, err := netip.ParseAddr(from)
+		last, err2 := netip.ParseAddr(to)
+		if err == nil && err2 == nil && first.Compare(addr) <= 0 && addr.Compare(last) <= 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // ReleaseAddress undoes ReserveAddress. A subnet that is gone is no error.

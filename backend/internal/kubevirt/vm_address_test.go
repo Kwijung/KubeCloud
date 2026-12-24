@@ -2,9 +2,11 @@ package kubevirt
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -47,6 +49,56 @@ func TestChosenAddressInVMTemplate(t *testing.T) {
 	plan.PrivateIP = ""
 	if _, ok := annotations()[prefix+"ip_address"]; ok {
 		t.Error("an address nobody chose")
+	}
+}
+
+func TestInIPRanges(t *testing.T) {
+	const ranges = "10.0.0.2,10.0.0.5-10.0.0.9,10.0.0.100-10.0.0.200"
+	for ip, want := range map[string]bool{"10.0.0.2": true, "10.0.0.3": false, "10.0.0.5": true, "10.0.0.9": true, "10.0.0.10": false, "10.0.0.20": false, "10.0.0.150": true} {
+		if got := inIPRanges(ranges, ip); got != want {
+			t.Errorf("%s: %v", ip, got)
+		}
+	}
+	if inIPRanges("", "10.0.0.2") {
+		t.Error("in no range")
+	}
+}
+
+func TestReserveWaitsForKubeOVN(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name  string
+		after map[string]any // the status once kube-ovn has taken the reservation in
+		want  error
+	}{
+		{"free", map[string]any{"v4availableIPrange": "10.0.0.8-10.0.0.254"}, nil},
+		{"a pod got it first", map[string]any{"v4availableIPrange": "10.0.0.8-10.0.0.254", "v4usingIPrange": "10.0.0.7"}, ErrAddressInUse},
+	} {
+		client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+			map[schema.GroupVersionResource]string{ovnSubnets: "SubnetList"}, &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "kubeovn.io/v1", "kind": "Subnet", "metadata": map[string]any{"name": "s"},
+				"status": map[string]any{"v4availableIPrange": "10.0.0.2-10.0.0.254"},
+			}})
+		done := make(chan error, 1)
+		go func() {
+			done <- NewNetworkProvisioner("vms", "external", &DynamicApplier{client: client}).ReserveAddress(ctx, domain.Subnet{OVNSubnetName: "s"}, "10.0.0.7")
+		}()
+		select {
+		case err := <-done:
+			t.Fatalf("%s: returned before kube-ovn knew: %v", c.name, err)
+		case <-time.After(2 * reservePollInterval):
+		}
+		subnet, err := client.Resource(ovnSubnets).Get(ctx, "s", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		subnet.Object["status"] = c.after
+		if _, err := client.Resource(ovnSubnets).Update(ctx, subnet, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
 	}
 }
 

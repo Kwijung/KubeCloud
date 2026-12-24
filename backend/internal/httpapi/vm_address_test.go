@@ -2,12 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/kloudia/kloudia/backend/internal/kubevirt"
 )
 
 func (s *fakeCatalogStore) GetChosenPrivateIP(_ context.Context, vmID string) (string, error) {
@@ -16,7 +18,7 @@ func (s *fakeCatalogStore) GetChosenPrivateIP(_ context.Context, vmID string) (s
 
 func (p *recordingNetworkProvisioner) ReserveAddress(_ context.Context, subnet domain.Subnet, ip string) error {
 	p.addressCalls = append(p.addressCalls, "reserve "+subnet.ID+" "+ip)
-	return nil
+	return p.reserveErr
 }
 
 func (p *recordingNetworkProvisioner) ReleaseAddress(_ context.Context, subnet domain.Subnet, ip string) error {
@@ -53,12 +55,34 @@ func TestCreateVirtualMachineWithPrivateIP(t *testing.T) {
 			if !slices.Equal(f.np.addressCalls, []string{"reserve a " + ip}) || len(f.vms.plans) != 1 || f.store.createInputs[0].PrivateIP != ip {
 				t.Errorf("%s: calls %v, plans %v", ip, f.np.addressCalls, f.vms.plans)
 			}
-		} else if len(f.np.addressCalls)+len(f.vms.plans) != 0 {
-			t.Errorf("%s: refused but written: %v", ip, f.np.addressCalls)
+		} else if len(f.vms.plans) != 0 || ip != "10.0.0.66" && len(f.np.addressCalls) != 0 || slices.Contains(f.np.addressCalls, "release a "+ip) {
+			t.Errorf("%s: refused, calls %v, plans %v", ip, f.np.addressCalls, f.vms.plans)
 		}
 	}
 	if rec := f.do("POST", "/vms", `{"name":"web","imageId":"i","machineTypeId":"small","privateIp":"10.0.0.7"}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("without a subnet: %d", rec.Code)
+	}
+}
+
+// Whatever stops the VM, its address and volumes do not stay behind.
+func TestFailedCreateReleasesPrivateIP(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		reserveErr error
+		vm         string
+		status     int
+	}{
+		{"given to a pod meanwhile", kubevirt.ErrAddressInUse, "web", http.StatusConflict},
+		{"cluster away", errors.New("no"), "web", http.StatusBadGateway},
+		{"name taken", nil, "taken", http.StatusConflict},
+	} {
+		f := newDNSFixture("a")
+		f.np.reserveErr = c.reserveErr
+		rec := f.do("POST", "/vms", `{"name":"`+c.vm+`","imageId":"i","machineTypeId":"small","subnetId":"a","privateIp":"10.0.0.7","volumes":[{"name":"d","sizeGiB":1}]}`)
+		if rec.Code != c.status || len(f.vms.plans) != 0 || len(f.store.volumes) != 0 ||
+			!slices.Equal(f.np.addressCalls, []string{"reserve a 10.0.0.7", "release a 10.0.0.7"}) {
+			t.Errorf("%s: %d %s, calls %v, volumes %v", c.name, rec.Code, rec.Body, f.np.addressCalls, f.store.volumes)
+		}
 	}
 }
 

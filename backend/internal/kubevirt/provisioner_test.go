@@ -95,6 +95,10 @@ func (a *recordingApplier) ReleaseSubnetIP(_ context.Context, name string, ip st
 	return nil
 }
 
+func (a *recordingApplier) SubnetIPState(context.Context, string, string) (available, used bool, err error) {
+	return false, false, nil
+}
+
 type podPatch struct {
 	selector string
 	patch    map[string]any

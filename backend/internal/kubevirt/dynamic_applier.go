@@ -346,6 +346,17 @@ func (a *DynamicApplier) ReleaseSubnetIP(ctx context.Context, name string, ip st
 	})
 }
 
+func (a *DynamicApplier) SubnetIPState(ctx context.Context, name string, ip string) (available, used bool, err error) {
+	if a == nil || a.client == nil {
+		return false, false, fmt.Errorf("dynamic client is not configured")
+	}
+	subnet, err := a.client.Resource(ovnSubnets).Get(ctx, name, v1.GetOptions{})
+	if err != nil {
+		return false, false, err
+	}
+	return inIPRanges(statusField(subnet, "v4availableIPrange"), ip), inIPRanges(statusField(subnet, "v4usingIPrange"), ip), nil
+}
+
 // editExcludedIPs changes the addresses kube-ovn does not hand out in a Subnet, starting over when someone else
 // writes the Subnet in between. edit only adds or only removes.
 func (a *DynamicApplier) editExcludedIPs(ctx context.Context, name string, edit func([]string) []string) error {

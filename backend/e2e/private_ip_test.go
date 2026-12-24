@@ -54,6 +54,10 @@ func TestChosenPrivateIP(t *testing.T) {
 		t.Errorf("the guest does not have %s: %s", ip, out)
 	}
 
+	if code := e.call(t, http.MethodPost, base+"/vms", map[string]any{"name": name + "-dup", "imageId": "platform-cirros",
+		"machineTypeId": "small", "subnetId": networkID + "-a", "privateIp": address(other)}, nil); code != http.StatusConflict {
+		t.Errorf("a VM with the address the network gave another: %d", code)
+	}
 	refused := func(when string) {
 		t.Helper()
 		if code := e.call(t, http.MethodPost, base+"/vms", map[string]any{"name": name + "-dup", "imageId": "platform-cirros",

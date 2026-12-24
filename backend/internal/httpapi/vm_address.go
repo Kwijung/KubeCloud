@@ -13,9 +13,9 @@ import (
 
 var errPrivateIPInUse = &apiError{http.StatusConflict, "PRIVATE_IP_IN_USE", "the private ip is already in use"}
 
-// checkPrivateIP says what keeps a new VM from having the address the user chose. The caller holds the lock of
-// the subnet's VPC.
-func checkPrivateIP(ctx context.Context, deps Dependencies, store Store, subnet domain.Subnet, ip string) *apiError {
+// reservePrivateIP reserves the address the user chose for a new VM, or says why the VM cannot have it. The caller
+// holds the lock of the subnet's VPC.
+func reservePrivateIP(ctx context.Context, deps Dependencies, store Store, provisioner NetworkProvisioner, subnet domain.Subnet, ip string) *apiError {
 	addr, err := netip.ParseAddr(ip)
 	// String, as the address is compared and stored as text.
 	if err != nil || addr.String() != ip || !kubevirt.CanBeVMAddress(subnet, addr) {
@@ -33,12 +33,29 @@ func checkPrivateIP(ctx context.Context, deps Dependencies, store Store, subnet 
 	if used[ip] {
 		return errPrivateIPInUse
 	}
+	if err := provisioner.ReserveAddress(ctx, subnet, ip); err != nil {
+		releasePrivateIP(ctx, provisioner, subnet, ip)
+		if errors.Is(err, kubevirt.ErrAddressInUse) {
+			return errPrivateIPInUse
+		}
+		log.Printf("reserve %s in subnet %s: %v", ip, subnet.ID, err)
+		return &apiError{http.StatusBadGateway, "VM_PROVISION_FAILED", "failed to reserve the private ip"}
+	}
 	return nil
 }
 
+// releasePrivateIP gives an address back, also when the client has gone. A failure is only logged: the subnet's
+// next VMs then do not get the address by themselves, but it can still be chosen.
+func releasePrivateIP(ctx context.Context, provisioner NetworkProvisioner, subnet domain.Subnet, ip string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeTimeout)
+	defer cancel()
+	if err := provisioner.ReleaseAddress(ctx, subnet, ip); err != nil {
+		log.Printf("give back %s in subnet %s: %v", ip, subnet.ID, err)
+	}
+}
+
 // chosenAddressRelease looks up the address the user chose for a VM and returns what gives it back once the VM's
-// record, which has it, is deleted. A failure is only logged: it costs the subnet one address until something
-// else writes the subnet's reserved ones.
+// record, which has it, is deleted.
 func chosenAddressRelease(ctx context.Context, store Store, provisioner NetworkProvisioner, vm domain.VirtualMachine) func() {
 	if vm.SubnetID == "" {
 		return func() {}
@@ -51,12 +68,9 @@ func chosenAddressRelease(ctx context.Context, store Store, provisioner NetworkP
 	if err == nil {
 		subnet, err = store.GetSubnet(ctx, vm.ProjectID, vm.SubnetID)
 	}
-	return func() {
-		if err == nil {
-			err = provisioner.ReleaseAddress(ctx, subnet, ip)
-		}
-		if err != nil {
-			log.Printf("give back the private ip of vm %s: %v", vm.ID, err)
-		}
+	if err != nil {
+		log.Printf("read the private ip of vm %s: %v", vm.ID, err)
+		return func() {}
 	}
+	return func() { releasePrivateIP(ctx, provisioner, subnet, ip) }
 }
