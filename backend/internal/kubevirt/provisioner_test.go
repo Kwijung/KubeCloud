@@ -154,14 +154,17 @@ func TestProvisionerDeletesVirtualMachineThenDataVolume(t *testing.T) {
 		t.Fatalf("delete virtual machine: %v", err)
 	}
 
-	if len(applier.deletedResources) != 2 {
-		t.Fatalf("expected two deleted resources, got %d", len(applier.deletedResources))
+	if len(applier.deletedResources) != 3 {
+		t.Fatalf("expected the VM and its root disk's DataVolume and PVC, got %d", len(applier.deletedResources))
 	}
 	if applier.deletedResources[0]["kind"] != "VirtualMachine" {
 		t.Fatalf("expected VirtualMachine deleted first, got %#v", applier.deletedResources[0]["kind"])
 	}
 	if applier.deletedResources[1]["kind"] != "DataVolume" {
 		t.Fatalf("expected DataVolume deleted second, got %#v", applier.deletedResources[1]["kind"])
+	}
+	if applier.deletedResources[2]["kind"] != "PersistentVolumeClaim" {
+		t.Fatalf("expected the root disk's PVC deleted last, got %#v", applier.deletedResources[2]["kind"])
 	}
 }
 
