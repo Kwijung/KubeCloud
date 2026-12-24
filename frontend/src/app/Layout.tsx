@@ -26,7 +26,7 @@ import { api } from "../api";
 import { languageOptions, useI18n } from "../i18n";
 import type { Language } from "../i18n";
 import { Badge, Select, Switch } from "../ui";
-import { keys, useProjects } from "./queries";
+import { keys, useProjects, useSnapshotsOn } from "./queries";
 
 const LAST_PROJECT_KEY = "kloudia-project";
 const ADMIN_MODE_KEY = "kloudia-admin-mode";
@@ -65,6 +65,7 @@ export function projectPath(projectId: string, path = "") {
 
 export function Layout() {
   const { t, language, setLanguage } = useI18n();
+  const snapshotsOn = useSnapshotsOn();
   const params = useParams();
   const location = useLocation();
   const navigate = useNavigate();
@@ -189,7 +190,13 @@ export function Layout() {
                 <NavItem to={projectPath(projectId, "volumes")} icon={HardDrive}>
                   {t.navVolumes}
                 </NavItem>
-                <PlannedItem icon={Camera}>{t.navSnapshots}</PlannedItem>
+                {snapshotsOn ? (
+                  <NavItem to={projectPath(projectId, "snapshots")} icon={Camera}>
+                    {t.navSnapshots}
+                  </NavItem>
+                ) : (
+                  <PlannedItem icon={Camera}>{t.navSnapshots}</PlannedItem>
+                )}
                 <PlannedItem icon={Archive}>{t.navBackups}</PlannedItem>
               </>
             )}

@@ -1,6 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
-import type { MachineType, Image, Network, Subnet, VirtualMachine, Volume } from "../api";
+import type { MachineType, Image, Network, Subnet, Snapshot, VirtualMachine, Volume } from "../api";
 
 // How often lists that reflect cluster state are refreshed.
 export const LIST_REFRESH_MS = 15000;
@@ -23,6 +23,7 @@ export const keys = {
   securityGroup: (projectId: string, id: string) => ["security-groups", projectId, id] as const,
   floatingIps: (projectId: string) => ["floating-ips", projectId] as const,
   volumes: (projectId: string) => ["volumes", projectId] as const,
+  snapshots: (projectId: string) => ["snapshots", projectId] as const,
   adminMachineTypes: ["admin", "machine-types"] as const,
   adminImages: ["admin", "images"] as const,
 };
@@ -170,6 +171,22 @@ export function useFloatingIPs(projectId: string) {
     queryFn: () => api.floatingIps(projectId),
     enabled: projectId !== "",
     refetchInterval: (query) => ((query.state.data ?? []).some((ip) => ip.status === "Provisioning") ? BUSY_REFRESH_MS : LIST_REFRESH_MS),
+  });
+}
+
+// useSnapshotsOn says whether this cluster serves snapshots. Unlike the others it stays off until the API says
+// so: a cluster without them cannot take any.
+export function useSnapshotsOn() {
+  return useHealth().data?.snapshots === true;
+}
+
+export function useSnapshots(projectId: string, enabled = true) {
+  return useQuery({
+    queryKey: keys.snapshots(projectId),
+    queryFn: () => api.snapshots(projectId),
+    enabled: projectId !== "" && enabled,
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some((s: Snapshot) => s.status === "Creating") ? BUSY_REFRESH_MS : LIST_REFRESH_MS,
   });
 }
 
