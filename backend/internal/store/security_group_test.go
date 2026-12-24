@@ -180,21 +180,52 @@ func TestPostgresSecurityGroupLifecycle(t *testing.T) {
 	}
 
 	in := domain.SecurityGroupRuleInput{Direction: "inbound", Protocol: "tcp", PortMin: ptr(22), PortMax: ptr(22), RemoteCIDR: ptr("10.42.1.9/24"), Description: "ssh"}
-	rule, err := db.AddSecurityGroupRule(ctx, "platform", web.ID, in)
+	rule, err := addTestRule(db, ctx, "platform", web.ID, in)
 	if err != nil || *rule.RemoteCIDR != "10.42.1.0/24" || rule.Description != "ssh" {
 		t.Fatalf("add rule: %+v %v", rule, err)
 	}
 	in.RemoteCIDR = ptr("10.42.1.0/24")
-	if _, err := db.AddSecurityGroupRule(ctx, "platform", web.ID, in); !errors.Is(err, ErrSecurityGroupRuleExists) {
+	if _, err := addTestRule(db, ctx, "platform", web.ID, in); !errors.Is(err, ErrSecurityGroupRuleExists) {
 		t.Errorf("same rule again: %v", err)
 	}
-	if _, err := db.AddSecurityGroupRule(ctx, "data", web.ID, in); !errors.Is(err, ErrNotFound) {
+	if _, err := addTestRule(db, ctx, "data", web.ID, in); !errors.Is(err, ErrNotFound) {
 		t.Errorf("group of another project: %v", err)
 	}
 	foreign := defaultGroup(t, db, other.ID)
 	for _, id := range []string{foreign.ID, "sg-missing"} {
-		if _, err := db.AddSecurityGroupRule(ctx, "platform", web.ID, domain.SecurityGroupRuleInput{Direction: "inbound", Protocol: "all", RemoteGroupID: &id}); !errors.Is(err, ErrSecurityGroupRuleInvalid) {
+		if _, err := addTestRule(db, ctx, "platform", web.ID, domain.SecurityGroupRuleInput{Direction: "inbound", Protocol: "all", RemoteGroupID: &id}); !errors.Is(err, ErrSecurityGroupRuleInvalid) {
 			t.Errorf("peer %s: %v", id, err)
+		}
+	}
+
+	// Rules added together keep their order, and one refused rule keeps all of them out.
+	icmp := domain.SecurityGroupRuleInput{Direction: "inbound", Protocol: "icmp", RemoteCIDR: ptr("0.0.0.0/0")}
+	udp := domain.SecurityGroupRuleInput{Direction: "inbound", Protocol: "udp", PortMin: ptr(53), PortMax: ptr(53), RemoteCIDR: ptr("0.0.0.0/0")}
+	bad := domain.SecurityGroupRuleInput{Direction: "inbound", Protocol: "tcp", RemoteCIDR: ptr("0.0.0.0/0")}
+	for _, tc := range []struct {
+		inputs []domain.SecurityGroupRuleInput
+		want   error
+	}{
+		{[]domain.SecurityGroupRuleInput{icmp, bad}, ErrSecurityGroupRuleInvalid},
+		{[]domain.SecurityGroupRuleInput{icmp, in}, ErrSecurityGroupRuleExists},
+		{[]domain.SecurityGroupRuleInput{icmp, icmp}, ErrSecurityGroupRuleExists},
+		{nil, ErrSecurityGroupRuleInvalid},
+		{make([]domain.SecurityGroupRuleInput, maxSecurityGroupRulesAdded+1), ErrSecurityGroupRuleInvalid},
+	} {
+		if _, err := db.AddSecurityGroupRules(ctx, "platform", web.ID, tc.inputs); !errors.Is(err, tc.want) {
+			t.Errorf("add %d rules: %v, want %v", len(tc.inputs), err, tc.want)
+		}
+	}
+	if got, _ := db.GetSecurityGroup(ctx, "platform", web.ID); got.InboundRuleCount != 1 {
+		t.Errorf("a refused list left rules behind: %+v", got.Rules)
+	}
+	both, err := db.AddSecurityGroupRules(ctx, "platform", web.ID, []domain.SecurityGroupRuleInput{udp, icmp})
+	if err != nil || len(both) != 2 || both[0].Protocol != "udp" || !both[0].CreatedAt.Before(both[1].CreatedAt) {
+		t.Fatalf("add two rules: %+v %v", both, err)
+	}
+	for _, r := range both {
+		if _, err := db.DeleteSecurityGroupRule(ctx, "platform", web.ID, r.ID); err != nil {
+			t.Fatal(err)
 		}
 	}
 
@@ -220,7 +251,7 @@ func TestPostgresSecurityGroupLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	for from, to := range map[string]string{web.ID: dbGroup.ID, dbGroup.ID: web.ID} {
-		if _, err := db.AddSecurityGroupRule(ctx, "platform", from, domain.SecurityGroupRuleInput{Direction: "inbound", Protocol: "all", RemoteGroupID: &to}); err != nil {
+		if _, err := addTestRule(db, ctx, "platform", from, domain.SecurityGroupRuleInput{Direction: "inbound", Protocol: "all", RemoteGroupID: &to}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -228,7 +259,7 @@ func TestPostgresSecurityGroupLifecycle(t *testing.T) {
 		t.Errorf("delete referenced: %v", err)
 	}
 	solo, _ := db.CreateSecurityGroup(ctx, "platform", network.ID, "solo", "")
-	if _, err := db.AddSecurityGroupRule(ctx, "platform", solo.ID, domain.SecurityGroupRuleInput{Direction: "inbound", Protocol: "all", RemoteGroupID: &solo.ID}); err != nil {
+	if _, err := addTestRule(db, ctx, "platform", solo.ID, domain.SecurityGroupRuleInput{Direction: "inbound", Protocol: "all", RemoteGroupID: &solo.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.DeleteSecurityGroup(ctx, "platform", solo.ID); err != nil {
@@ -343,4 +374,12 @@ func TestPostgresVirtualMachineSecurityGroups(t *testing.T) {
 	if err := db.DeleteSecurityGroup(ctx, "platform", web.ID); err != nil {
 		t.Errorf("delete after its VM is gone: %v", err)
 	}
+}
+
+func addTestRule(db *Postgres, ctx context.Context, projectID, groupID string, in domain.SecurityGroupRuleInput) (domain.SecurityGroupRule, error) {
+	rules, err := db.AddSecurityGroupRules(ctx, projectID, groupID, []domain.SecurityGroupRuleInput{in})
+	if err != nil {
+		return domain.SecurityGroupRule{}, err
+	}
+	return rules[0], nil
 }

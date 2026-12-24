@@ -64,17 +64,21 @@ func (s *fakeCatalogStore) DeleteSecurityGroup(_ context.Context, projectID, id 
 	return nil
 }
 
-func (s *fakeCatalogStore) AddSecurityGroupRule(_ context.Context, projectID, id string, in domain.SecurityGroupRuleInput) (domain.SecurityGroupRule, error) {
+func (s *fakeCatalogStore) AddSecurityGroupRules(_ context.Context, projectID, id string, inputs []domain.SecurityGroupRuleInput) ([]domain.SecurityGroupRule, error) {
 	if s.groupErr != nil {
-		return domain.SecurityGroupRule{}, s.groupErr
+		return nil, s.groupErr
 	}
 	g := &s.groups[s.groupIndex(projectID, id)]
-	rule := domain.SecurityGroupRule{ID: fmt.Sprintf("rule-%d", len(g.Rules)+1), Direction: in.Direction, Protocol: in.Protocol, PortMin: in.PortMin, PortMax: in.PortMax, RemoteCIDR: in.RemoteCIDR}
-	g.Rules = append(g.Rules, rule)
+	added := []domain.SecurityGroupRule{}
+	for _, in := range inputs {
+		rule := domain.SecurityGroupRule{ID: fmt.Sprintf("rule-%d", len(g.Rules)+1), Direction: in.Direction, Protocol: in.Protocol, PortMin: in.PortMin, PortMax: in.PortMax, RemoteCIDR: in.RemoteCIDR}
+		g.Rules = append(g.Rules, rule)
+		added = append(added, rule)
+	}
 	if s.onAddRule != nil {
 		s.onAddRule()
 	}
-	return rule, nil
+	return added, nil
 }
 
 func (s *fakeCatalogStore) DeleteSecurityGroupRule(_ context.Context, projectID, id, ruleID string) (domain.SecurityGroupRule, error) {
@@ -223,7 +227,8 @@ func (f sgFixture) expect(method, path, body string, status int, code string) an
 	return data
 }
 
-const sshRule = `{"direction":"inbound","protocol":"tcp","portMin":22,"portMax":22,"remoteCidr":"0.0.0.0/0"}`
+// newRules adds two rules, so that undoing and applying cover more than one.
+const newRules = `{"rules":[{"direction":"inbound","protocol":"tcp","portMin":22,"portMax":22,"remoteCidr":"0.0.0.0/0"},{"direction":"inbound","protocol":"icmp","remoteCidr":"0.0.0.0/0"}]}`
 
 func TestSecurityGroupRoutes(t *testing.T) {
 	f := newSGFixture(t, nil)
@@ -248,14 +253,14 @@ func TestSecurityGroupRoutes(t *testing.T) {
 	f.expect("POST", "/security-groups", `{"name":"db"}`, 400, "INVALID_SECURITY_GROUP_REQUEST")
 	f.expect("POST", "/security-groups", `{`, 400, "INVALID_JSON")
 
-	f.expect("POST", "/security-groups/sg-web/rules", sshRule, 201, "")
-	if last := f.provisioner.appliedGroups[1]; last.ID != "sg-web" || len(last.Rules) != 2 {
+	f.expect("POST", "/security-groups/sg-web/rules", newRules, 201, "")
+	if last := f.provisioner.appliedGroups[1]; last.ID != "sg-web" || len(last.Rules) != 3 {
 		t.Errorf("the whole group must be applied, got %+v", last)
 	}
-	f.expect("POST", "/security-groups/missing/rules", sshRule, 404, "SECURITY_GROUP_NOT_FOUND")
+	f.expect("POST", "/security-groups/missing/rules", newRules, 404, "SECURITY_GROUP_NOT_FOUND")
 	f.expect("DELETE", "/security-groups/sg-web/rules/missing", "", 404, "SECURITY_GROUP_RULE_NOT_FOUND")
 	f.expect("DELETE", "/security-groups/sg-web/rules/rule-1", "", 204, "")
-	if last := f.provisioner.appliedGroups[2]; len(last.Rules) != 1 || last.Rules[0].ID != "rule-2" {
+	if last := f.provisioner.appliedGroups[2]; len(last.Rules) != 2 || last.Rules[0].ID != "rule-2" {
 		t.Errorf("after deleting a rule %+v", last)
 	}
 
@@ -278,9 +283,9 @@ func TestSecurityGroupStoreErrors(t *testing.T) {
 		{storepkg.ErrSecurityGroupIsDefault, "DELETE", "/security-groups/sg-default", "", 409, "SECURITY_GROUP_IS_DEFAULT"},
 		{storepkg.ErrSecurityGroupInUse, "DELETE", "/security-groups/sg-web", "", 409, "SECURITY_GROUP_IN_USE"},
 		{storepkg.ErrSecurityGroupReferenced, "DELETE", "/security-groups/sg-web", "", 409, "SECURITY_GROUP_REFERENCED"},
-		{fmt.Errorf("%w: ports", storepkg.ErrSecurityGroupRuleInvalid), "POST", "/security-groups/sg-web/rules", sshRule, 400, "INVALID_SECURITY_GROUP_RULE"},
-		{storepkg.ErrSecurityGroupRuleExists, "POST", "/security-groups/sg-web/rules", sshRule, 409, "SECURITY_GROUP_RULE_EXISTS"},
-		{errors.New("db down"), "POST", "/security-groups/sg-web/rules", sshRule, 500, "SECURITY_GROUP_FAILED"},
+		{fmt.Errorf("%w: ports", storepkg.ErrSecurityGroupRuleInvalid), "POST", "/security-groups/sg-web/rules", newRules, 400, "INVALID_SECURITY_GROUP_RULE"},
+		{storepkg.ErrSecurityGroupRuleExists, "POST", "/security-groups/sg-web/rules", newRules, 409, "SECURITY_GROUP_RULE_EXISTS"},
+		{errors.New("db down"), "POST", "/security-groups/sg-web/rules", newRules, 500, "SECURITY_GROUP_FAILED"},
 	} {
 		f := newSGFixture(t, nil)
 		f.store.groupErr = tc.err
@@ -326,7 +331,7 @@ func TestSecurityGroupChangesRollBack(t *testing.T) {
 		t.Errorf("create: stored %v, deleted %v", f.store.groups, f.provisioner.deletedGroups)
 	}
 
-	for _, change := range [][3]string{{"POST", "/security-groups/sg-web/rules", sshRule}, {"DELETE", "/security-groups/sg-web/rules/rule-1", ""}} {
+	for _, change := range [][3]string{{"POST", "/security-groups/sg-web/rules", newRules}, {"DELETE", "/security-groups/sg-web/rules/rule-1", ""}} {
 		f = newSGFixture(t, fail)
 		f.expect(change[0], change[1], change[2], 502, "SECURITY_GROUP_PROVISION_FAILED")
 		applied := f.provisioner.appliedGroups
@@ -348,9 +353,9 @@ func TestSecurityGroupChangeOutlivesItsClient(t *testing.T) {
 	f := newSGFixture(t, nil)
 	ctx, hangUp := context.WithCancel(context.Background())
 	f.store.onAddRule = hangUp
-	req := httptest.NewRequest("POST", "/api/v1/projects/platform/security-groups/sg-web/rules", strings.NewReader(sshRule)).WithContext(ctx)
+	req := httptest.NewRequest("POST", "/api/v1/projects/platform/security-groups/sg-web/rules", strings.NewReader(newRules)).WithContext(ctx)
 	f.router.ServeHTTP(httptest.NewRecorder(), req)
-	if len(f.store.groups[1].Rules) != 2 || len(f.provisioner.appliedGroups) != 1 || f.provisioner.applyCtxErr != nil {
+	if len(f.store.groups[1].Rules) != 3 || len(f.provisioner.appliedGroups) != 1 || f.provisioner.applyCtxErr != nil {
 		t.Errorf("stored %v, applied %v, with a context that is %v", f.store.groups[1].Rules, f.provisioner.appliedGroups, f.provisioner.applyCtxErr)
 	}
 }
@@ -408,6 +413,6 @@ func TestSecurityGroupsNeedVPCNetworking(t *testing.T) {
 	f := newSGFixture(t, func(d *Dependencies) { d.VPCNetworkingUnavailable = true })
 	f.expect("GET", "/security-groups", "", 200, "")
 	f.expect("POST", "/security-groups", `{"name":"x","networkId":"platform-app"}`, 409, "VPC_NETWORKING_UNAVAILABLE")
-	f.expect("POST", "/security-groups/sg-web/rules", sshRule, 409, "VPC_NETWORKING_UNAVAILABLE")
+	f.expect("POST", "/security-groups/sg-web/rules", newRules, 409, "VPC_NETWORKING_UNAVAILABLE")
 	f.expect("PUT", "/vms/platform-vm/security-groups", `{"securityGroupIds":["sg-web"]}`, 409, "VPC_NETWORKING_UNAVAILABLE")
 }

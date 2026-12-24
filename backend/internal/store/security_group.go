@@ -39,6 +39,7 @@ var (
 const (
 	maxSecurityGroupName        = 63
 	maxSecurityGroupDescription = 255
+	maxSecurityGroupRulesAdded  = 50
 )
 
 const securityGroupSchema = `
@@ -328,21 +329,37 @@ func normalizeSecurityGroupRule(in domain.SecurityGroupRuleInput) (domain.Securi
 	return in, nil
 }
 
-func (p *Postgres) AddSecurityGroupRule(ctx context.Context, projectID, groupID string, input domain.SecurityGroupRuleInput) (domain.SecurityGroupRule, error) {
-	in, err := normalizeSecurityGroupRule(input)
-	if err != nil {
-		return domain.SecurityGroupRule{}, err
+// AddSecurityGroupRules adds rules to a group: all of them, or none when one is refused.
+func (p *Postgres) AddSecurityGroupRules(ctx context.Context, projectID, groupID string, inputs []domain.SecurityGroupRuleInput) ([]domain.SecurityGroupRule, error) {
+	if len(inputs) == 0 || len(inputs) > maxSecurityGroupRulesAdded {
+		return nil, fmt.Errorf("%w: add 1 to %d rules at a time", ErrSecurityGroupRuleInvalid, maxSecurityGroupRulesAdded)
 	}
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
-		return domain.SecurityGroupRule{}, err
+		return nil, err
 	}
 	defer tx.Rollback(ctx)
 	var networkID string
 	err = tx.QueryRow(ctx, `SELECT network_id FROM security_groups WHERE project_id = $1 AND id = $2`, projectID, groupID).Scan(&networkID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.SecurityGroupRule{}, ErrNotFound
+		return nil, ErrNotFound
 	}
+	if err != nil {
+		return nil, err
+	}
+	rules := make([]domain.SecurityGroupRule, 0, len(inputs))
+	for i, input := range inputs {
+		rule, err := addSecurityGroupRule(ctx, tx, networkID, groupID, input)
+		if err != nil {
+			return nil, fmt.Errorf("rule %d: %w", i+1, err)
+		}
+		rules = append(rules, rule)
+	}
+	return rules, tx.Commit(ctx)
+}
+
+func addSecurityGroupRule(ctx context.Context, tx pgx.Tx, networkID, groupID string, input domain.SecurityGroupRuleInput) (domain.SecurityGroupRule, error) {
+	in, err := normalizeSecurityGroupRule(input)
 	if err != nil {
 		return domain.SecurityGroupRule{}, err
 	}
@@ -357,9 +374,10 @@ func (p *Postgres) AddSecurityGroupRule(ctx context.Context, projectID, groupID 
 		}
 	}
 	var ruleID string
+	// clock_timestamp, unlike now, moves on within a transaction, so rules added together keep their order.
 	err = tx.QueryRow(ctx, `
-INSERT INTO security_group_rules (security_group_id, direction, protocol, port_min, port_max, remote_cidr, remote_group_id, description)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO security_group_rules (security_group_id, direction, protocol, port_min, port_max, remote_cidr, remote_group_id, description, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp())
 RETURNING id`, groupID, in.Direction, in.Protocol, in.PortMin, in.PortMax, in.RemoteCIDR, in.RemoteGroupID, in.Description).Scan(&ruleID)
 	switch {
 	case isUniqueViolation(err):
@@ -369,11 +387,7 @@ RETURNING id`, groupID, in.Direction, in.Protocol, in.PortMin, in.PortMax, in.Re
 	case err != nil:
 		return domain.SecurityGroupRule{}, err
 	}
-	rule, err := getSecurityGroupRule(ctx, tx, groupID, ruleID)
-	if err != nil {
-		return domain.SecurityGroupRule{}, err
-	}
-	return rule, tx.Commit(ctx)
+	return getSecurityGroupRule(ctx, tx, groupID, ruleID)
 }
 
 func getSecurityGroupRule(ctx context.Context, q querier, groupID, ruleID string) (domain.SecurityGroupRule, error) {

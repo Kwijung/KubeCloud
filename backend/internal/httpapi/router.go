@@ -56,7 +56,7 @@ type Store interface {
 	GetSecurityGroup(ctx context.Context, projectID, groupID string) (domain.SecurityGroupDetail, error)
 	CreateSecurityGroup(ctx context.Context, projectID, networkID, name, description string) (domain.SecurityGroupDetail, error)
 	DeleteSecurityGroup(ctx context.Context, projectID, groupID string) error
-	AddSecurityGroupRule(ctx context.Context, projectID, groupID string, input domain.SecurityGroupRuleInput) (domain.SecurityGroupRule, error)
+	AddSecurityGroupRules(ctx context.Context, projectID, groupID string, inputs []domain.SecurityGroupRuleInput) ([]domain.SecurityGroupRule, error)
 	DeleteSecurityGroupRule(ctx context.Context, projectID, groupID, ruleID string) (domain.SecurityGroupRule, error)
 	RestoreSecurityGroupRule(ctx context.Context, groupID string, rule domain.SecurityGroupRule) error
 	ListSecurityGroupVMs(ctx context.Context, projectID, groupID string) ([]domain.SecurityGroupVM, error)
