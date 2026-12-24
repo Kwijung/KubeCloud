@@ -8,6 +8,7 @@ const base = `/api/v1/projects/${project}`;
 const suffix = String(Date.now() % 100000);
 const vpcName = `e2e-lbvpc-${suffix}`;
 const lbName = `e2e-lb-${suffix}`;
+const net = `10.${112 + (Number(suffix) % 38)}`; // clear of the ranges the cluster uses itself
 let networkId = "";
 
 const shot = async (page: Page, name: string) => {
@@ -49,10 +50,10 @@ test("make a load balancer, change its listeners and delete it", async ({ page, 
   const created = await request.post(`${base}/networks`, {
     data: {
       name: vpcName,
-      cidr: "10.97.0.0/16",
+      cidr: `${net}.0.0/16`,
       subnets: [
-        { name: "pub", cidr: "10.97.1.0/24", type: "public" },
-        { name: "priv", cidr: "10.97.2.0/24", type: "private" },
+        { name: "pub", cidr: `${net}.1.0/24`, type: "public" },
+        { name: "priv", cidr: `${net}.2.0/24`, type: "private" },
       ],
     },
   });
@@ -70,10 +71,10 @@ test("make a load balancer, change its listeners and delete it", async ({ page, 
   const field = (name: string) => page.getByLabel(name, { exact: true });
   await field("이름").fill(lbName);
   await field("VPC").selectOption(networkId);
-  await field("서브넷").selectOption({ label: "priv · 프라이빗 (10.97.2.0/24)" });
+  await field("서브넷").selectOption({ label: `priv · 프라이빗 (${net}.2.0/24)` });
   await expect(field("플로팅 IP")).toBeDisabled();
   await expect(page.getByText("퍼블릭 서브넷에서만 연결할 수 있습니다")).toBeVisible();
-  await field("서브넷").selectOption({ label: "pub · 퍼블릭 (10.97.1.0/24)" });
+  await field("서브넷").selectOption({ label: `pub · 퍼블릭 (${net}.1.0/24)` });
 
   await field("리스너 1 포트").fill("70000");
   await expect(page.getByText("1~65535")).toBeVisible();
