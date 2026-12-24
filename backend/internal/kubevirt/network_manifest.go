@@ -31,8 +31,9 @@ func BuildVPCResource(network domain.Network) map[string]any {
 
 // BuildSubnetResource builds a subnet's kube-ovn Subnet. A public subnet keeps the LAN addresses of the egress
 // and floating IP gateways out of dynamic allocation, so no VM takes one while its gateway is down or not made
-// yet; the gateways still get them as static addresses.
-func BuildSubnetResource(namespace string, ovnVPCName string, subnet domain.Subnet) map[string]any {
+// yet; the gateways still get them as static addresses. reserved are more addresses to keep the same way, those
+// of the subnet's load balancers.
+func BuildSubnetResource(namespace string, ovnVPCName string, subnet domain.Subnet, reserved ...string) map[string]any {
 	spec := map[string]any{
 		"vpc":       ovnVPCName,
 		"cidrBlock": subnet.CIDR,
@@ -40,14 +41,12 @@ func BuildSubnetResource(namespace string, ovnVPCName string, subnet domain.Subn
 		"protocol":  "IPv4",
 		"provider":  nadProvider(namespace, subnet),
 	}
-	if subnet.Type == "public" {
-		if lanIP, err := natGatewayLanIP(subnet); err == nil {
-			excluded := []any{lanIP}
-			if floating, err := floatingIPGatewayLanIP(subnet); err == nil {
-				excluded = append(excluded, floating)
-			}
-			spec["excludeIps"] = excluded
-		}
+	var excluded []any
+	for _, ip := range append(reservedGatewayIPs(subnet), reserved...) {
+		excluded = append(excluded, ip)
+	}
+	if len(excluded) > 0 {
+		spec["excludeIps"] = excluded
 	}
 	return map[string]any{
 		"apiVersion": "kubeovn.io/v1",
@@ -62,6 +61,23 @@ func BuildSubnetResource(namespace string, ovnVPCName string, subnet domain.Subn
 		},
 		"spec": spec,
 	}
+}
+
+// reservedGatewayIPs are the addresses a public subnet keeps for the egress and floating IP gateways, as far as
+// it has room for them. On a private subnet VMs may get these.
+func reservedGatewayIPs(subnet domain.Subnet) []string {
+	if subnet.Type != "public" {
+		return nil
+	}
+	egress, err := natGatewayLanIP(subnet)
+	if err != nil {
+		return nil
+	}
+	floating, err := floatingIPGatewayLanIP(subnet)
+	if err != nil {
+		return []string{egress}
+	}
+	return []string{egress, floating}
 }
 
 func BuildNADResource(namespace string, subnet domain.Subnet) map[string]any {

@@ -36,6 +36,10 @@ type fakeCatalogStore struct {
 	vmGroups        map[string][]domain.SecurityGroupRef
 	onAddRule       func()
 	floatingIPs     []domain.FloatingIP
+	loadBalancers   []domain.LoadBalancer
+	onListAll       func() // runs after ListAllLoadBalancers has read
+	vmGroupsErr     error
+	removeTargetErr error // returned after the targets are removed
 	groupErr        error // creating or deleting a group, or adding a rule
 	snapshots       []domain.Snapshot
 }

@@ -10,6 +10,8 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
@@ -83,6 +85,20 @@ type Store interface {
 	ReleaseFloatingIP(ctx context.Context, projectID, id string) error
 	AttachFloatingIP(ctx context.Context, projectID, id string, target domain.FloatingIPTarget) (domain.FloatingIP, error)
 	DetachFloatingIP(ctx context.Context, projectID, id string) error
+	ListLoadBalancers(ctx context.Context, projectID, networkID string) ([]domain.LoadBalancer, error)
+	GetLoadBalancer(ctx context.Context, projectID, id string) (domain.LoadBalancer, error)
+	ListLoadBalancersOfVM(ctx context.Context, projectID, vmID string) ([]domain.LoadBalancer, error)
+	ListAllLoadBalancers(ctx context.Context) ([]domain.LoadBalancer, error)
+	ListSubnetLoadBalancerIPs(ctx context.Context, subnetID string) ([]string, error)
+	CreateLoadBalancer(ctx context.Context, projectID, subnetID, name, privateIP string, listeners []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error)
+	ReplaceLoadBalancerListeners(ctx context.Context, projectID, id string, listeners []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error)
+	// MarkLoadBalancerDeleting comes before DeleteLoadBalancer, which only removes the record.
+	MarkLoadBalancerDeleting(ctx context.Context, projectID, id string) error
+	DeleteLoadBalancer(ctx context.Context, projectID, id string) error
+	// RemoveLoadBalancerTarget takes a VM out of every load balancer.
+	RemoveLoadBalancerTarget(ctx context.Context, projectID, vmID string) error
+	// ListTargetSecurityGroups returns the security groups of VMs, as far as domain.InboundAllowed needs them.
+	ListTargetSecurityGroups(ctx context.Context, projectID string, vmIDs []string) (map[string][]domain.SecurityGroupDetail, error)
 }
 
 // ImageProber reads an image's virtual disk size from its URL.
@@ -131,13 +147,18 @@ type NetworkStatusReader interface {
 	GetSubnetStatus(ctx context.Context, subnet domain.Subnet) (status string, message string, err error)
 	// HasExternalNetwork says whether the kube-ovn external network that public subnets' NAT gateway uses exists.
 	HasExternalNetwork(ctx context.Context, name string) (bool, error)
-	// VirtualMachineIPs returns the address of each running VM of a project by VM ID.
+	// VirtualMachineIPs returns the address of each running VM of a project by VM ID, empty when it is not
+	// reported. A VM that is off is left out.
 	VirtualMachineIPs(ctx context.Context, projectID string) (map[string]string, error)
 	// SecurityGroupsInUse says whether a VM instance of a project, one that is shutting down included, still has
 	// any of the groups.
 	SecurityGroupsInUse(ctx context.Context, projectID string, groups []domain.SecurityGroup) (bool, error)
 	// ReadyFloatingIPs returns the cluster names of the floating IP attachments that work.
 	ReadyFloatingIPs(ctx context.Context) (map[string]bool, error)
+	// SubnetAddresses returns the addresses in use in a subnet.
+	SubnetAddresses(ctx context.Context, subnet domain.Subnet) (map[string]bool, error)
+	// LoadBalancerState says whether a load balancer runs, and gives each target's state by "<port>/<VM ID>".
+	LoadBalancerState(ctx context.Context, lb domain.LoadBalancer) (ready bool, targets map[string]string, err error)
 }
 
 type ConsoleStreamer interface {
@@ -224,6 +245,10 @@ type NetworkProvisioner interface {
 	// publicSubnets are the VPC's public subnets. DetachFloatingIP returns once the address leads nowhere.
 	AttachFloatingIP(ctx context.Context, ovnVPCName string, ip domain.FloatingIP, publicSubnets []domain.Subnet) error
 	DetachFloatingIP(ctx context.Context, ovnVPCName string, ip domain.FloatingIP, publicSubnets []domain.Subnet) error
+	// ApplyLoadBalancer writes a load balancer as it is; targets without a private IP get no traffic.
+	ApplyLoadBalancer(ctx context.Context, lb domain.LoadBalancer, subnet domain.Subnet, ovnVPCName string) error
+	// DeleteLoadBalancer returns once the load balancer is gone. It can be repeated after a failure.
+	DeleteLoadBalancer(ctx context.Context, lb domain.LoadBalancer, subnet domain.Subnet, ovnVPCName string) error
 }
 
 type noopNetworkProvisioner struct{}
@@ -243,6 +268,12 @@ func (noopNetworkProvisioner) AttachFloatingIP(context.Context, string, domain.F
 	return nil
 }
 func (noopNetworkProvisioner) DetachFloatingIP(context.Context, string, domain.FloatingIP, []domain.Subnet) error {
+	return nil
+}
+func (noopNetworkProvisioner) ApplyLoadBalancer(context.Context, domain.LoadBalancer, domain.Subnet, string) error {
+	return nil
+}
+func (noopNetworkProvisioner) DeleteLoadBalancer(context.Context, domain.LoadBalancer, domain.Subnet, string) error {
 	return nil
 }
 func (noopNetworkProvisioner) CreateSubnet(context.Context, string, domain.Subnet, []domain.Subnet) error {
@@ -349,6 +380,13 @@ func NewRouterWithProvisionerStatusReaderAndConsoleStreamer(version string, stor
 }
 
 func NewRouterWithDependencies(deps Dependencies) http.Handler {
+	router, _ := NewRouterWithLoadBalancerSync(deps)
+	return router
+}
+
+// NewRouterWithLoadBalancerSync also returns the loop that keeps load balancers up to date. It shares the VPC
+// locks of the router's handlers, so the two never change a VPC at the same time.
+func NewRouterWithLoadBalancerSync(deps Dependencies) (http.Handler, *LoadBalancerSync) {
 	version := deps.Version
 	store := deps.Store
 	provisioner := deps.Provisioner
@@ -370,6 +408,7 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 	locks := &vpcLocks{}
 	vmLocks := &vpcLocks{}
 	floatingIPs := floatingIPRoutes{deps, store, networkProvisioner, locks}
+	loadBalancers := loadBalancerRoutes{deps, store, networkProvisioner, locks, &sync.Map{}}
 	router := chi.NewRouter()
 	router.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"http://localhost:5173", "http://localhost:5174", "http://127.0.0.1:5173", "http://127.0.0.1:5174"},
@@ -672,19 +711,23 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 			writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
 			return
 		}
-		unlock, apiErr := floatingIPs.lockForDelete(r.Context(), vm)
+		// The load balancers go first, as taking the VM out of them can be undone when a later step fails.
+		unlock, keepVM, apiErr := floatingIPs.lockForDelete(r.Context(), vm, loadBalancers)
 		if apiErr != nil {
 			apiErr.write(w)
 			return
 		}
 		defer unlock()
+		ctx, cancel := changeContext(r)
+		defer cancel()
 		if provisioner != nil {
-			if err := provisioner.DeleteVirtualMachine(r.Context(), vm); err != nil {
+			if err := provisioner.DeleteVirtualMachine(ctx, vm); err != nil {
+				keepVM()
 				writeError(w, http.StatusBadGateway, "VM_DELETE_FAILED", "failed to delete virtual machine resources")
 				return
 			}
 		}
-		if err := store.DeleteVirtualMachine(r.Context(), projectID, vmID); err != nil {
+		if err := store.DeleteVirtualMachine(ctx, projectID, vmID); err != nil {
 			writeError(w, http.StatusInternalServerError, "VM_RECORD_DELETE_FAILED", "failed to delete virtual machine record")
 			return
 		}
@@ -1087,6 +1130,8 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 				writeError(w, http.StatusNotFound, "SUBNET_NOT_FOUND", "subnet was not found")
 			case errors.Is(err, storepkg.ErrSubnetInUse):
 				writeError(w, http.StatusConflict, "SUBNET_IN_USE", "subnet is still in use")
+			case errors.Is(err, storepkg.ErrSubnetHasLoadBalancers):
+				writeError(w, http.StatusConflict, "SUBNET_HAS_LOAD_BALANCERS", "subnet still has load balancers")
 			case errors.Is(err, storepkg.ErrSubnetHostsNATGateway):
 				writeError(w, http.StatusConflict, "SUBNET_HOSTS_NAT_GATEWAY", "subnet hosts the vpc nat gateway; delete the other public subnets first")
 			default:
@@ -1103,8 +1148,9 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 
 	securityGroupRoutes{deps, store, networkProvisioner, locks}.register(router)
 	floatingIPs.register(router)
+	loadBalancers.register(router)
 
-	return router
+	return router, &LoadBalancerSync{routes: loadBalancers, logged: map[string]time.Time{}, waited: map[string]int{}}
 }
 
 var linuxUsername = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)

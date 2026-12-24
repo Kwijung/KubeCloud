@@ -371,7 +371,11 @@ FOR UPDATE`, projectID, subnetID).
 		}
 	}
 
+	// The foreign keys decide, so what is made in the subnet at the same moment cannot lose it.
 	_, err = tx.Exec(ctx, `DELETE FROM subnets WHERE id = $1`, subnetID)
+	if violatesForeignKey(err, "load_balancers_subnet") {
+		return domain.Subnet{}, ErrSubnetHasLoadBalancers
+	}
 	// Something else refers to it: a VM added at this moment, or what a newer version that was rolled back keeps
 	// in subnets.
 	var pgErr *pgconn.PgError

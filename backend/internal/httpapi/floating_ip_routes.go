@@ -153,20 +153,20 @@ func (s floatingIPRoutes) attach(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must be valid JSON")
 		return
 	}
-	if request.Type != domain.FloatingIPTargetVM || request.ID == "" {
-		writeError(w, http.StatusBadRequest, "INVALID_FLOATING_IP_TARGET", "type must be vm and id is required")
+	if (request.Type != domain.FloatingIPTargetVM && request.Type != domain.FloatingIPTargetLoadBalancer) || request.ID == "" {
+		writeError(w, http.StatusBadRequest, "INVALID_FLOATING_IP_TARGET", "type must be vm or load_balancer and id is required")
 		return
 	}
 	if _, err := s.store.GetFloatingIP(r.Context(), projectID, id); err != nil {
 		floatingIPError("read floating ip", err).write(w)
 		return
 	}
-	vm, subnet, apiErr := s.publicVM(r.Context(), projectID, request.ID)
+	target, apiErr := s.publicTarget(r.Context(), projectID, request.Type, request.ID)
 	if apiErr != nil {
 		apiErr.write(w)
 		return
 	}
-	unlock, err := s.locks.lock(r.Context(), subnet.NetworkID)
+	unlock, err := s.locks.lock(r.Context(), target.Subnet.NetworkID)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again")
 		return
@@ -174,14 +174,15 @@ func (s floatingIPRoutes) attach(w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 	ctx, cancel := changeContext(r)
 	defer cancel()
-	// Read again under the lock: the VM may have been deleted and made again elsewhere with the same ID.
-	lockedNetwork := subnet.NetworkID
-	if vm, subnet, apiErr = s.publicVM(ctx, projectID, request.ID); apiErr != nil {
+	// Read again under the lock: the target may be gone, or a VM made again elsewhere with the same ID.
+	lockedNetwork := target.Subnet.NetworkID
+	if target, apiErr = s.publicTarget(ctx, projectID, request.Type, request.ID); apiErr != nil {
 		apiErr.write(w)
 		return
 	}
+	subnet := target.Subnet
 	if subnet.NetworkID != lockedNetwork {
-		writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the virtual machine was just replaced; try again")
+		writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the target was just replaced; try again")
 		return
 	}
 	network, err := s.store.GetNetwork(ctx, projectID, subnet.NetworkID)
@@ -189,16 +190,16 @@ func (s floatingIPRoutes) attach(w http.ResponseWriter, r *http.Request) {
 		floatingIPError("read network "+subnet.NetworkID, errors.New(err.Error())).write(w)
 		return
 	}
-	privateIP := ""
-	if s.deps.NetworkStatusReader != nil {
+	privateIP := target.PrivateIP
+	if request.Type == domain.FloatingIPTargetVM && s.deps.NetworkStatusReader != nil {
 		addresses, err := s.deps.NetworkStatusReader.VirtualMachineIPs(ctx, projectID)
 		if err != nil {
 			log.Printf("read VM addresses of %s: %v", projectID, err)
 		}
-		privateIP = addresses[vm.ID]
+		privateIP = addresses[target.ID]
 	}
 	if !inSubnet(privateIP, subnet) {
-		writeError(w, http.StatusConflict, "TARGET_ADDRESS_UNKNOWN", "the virtual machine has no address yet; start it and try again")
+		writeError(w, http.StatusConflict, "TARGET_ADDRESS_UNKNOWN", "the target has no known address in its subnet; if it is a virtual machine, start it and try again")
 		return
 	}
 	publicSubnets, err := publicSubnetsOf(ctx, s.store, subnet, "")
@@ -206,13 +207,13 @@ func (s floatingIPRoutes) attach(w http.ResponseWriter, r *http.Request) {
 		floatingIPError("list public subnets of "+network.ID, err).write(w)
 		return
 	}
-	f, err := s.store.AttachFloatingIP(ctx, projectID, id, domain.FloatingIPTarget{Type: request.Type, ID: vm.ID, NetworkID: network.ID, PrivateIP: privateIP})
+	f, err := s.store.AttachFloatingIP(ctx, projectID, id, domain.FloatingIPTarget{Type: request.Type, ID: target.ID, NetworkID: network.ID, PrivateIP: privateIP})
 	if err != nil {
 		floatingIPError("attach floating ip", err).write(w)
 		return
 	}
 	if err := s.provisioner.AttachFloatingIP(ctx, network.OVNVPCName, f, publicSubnets); err != nil {
-		log.Printf("attach floating ip %s to %s: %v", f.Address, vm.ID, err)
+		log.Printf("attach floating ip %s to %s: %v", f.Address, target.ID, err)
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeTimeout)
 		defer cancel()
 		// If this fails too, the record stays attached: what is left in the cluster has an owner to detach it.
@@ -262,24 +263,46 @@ func (s floatingIPRoutes) detach(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": f})
 }
 
-// publicVM returns a VM and its subnet, which must be public.
-func (s floatingIPRoutes) publicVM(ctx context.Context, projectID, vmID string) (domain.VirtualMachine, domain.Subnet, *apiError) {
-	vm, err := s.store.GetVirtualMachine(ctx, projectID, vmID)
-	if err != nil {
-		return vm, domain.Subnet{}, &apiError{http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found"}
+// floatingTarget is what a floating IP can be attached to. A VM's PrivateIP is empty: only the cluster knows it.
+type floatingTarget struct {
+	ID        string
+	Subnet    domain.Subnet
+	PrivateIP string
+}
+
+// publicTarget returns a VM or load balancer, whose subnet must be public.
+func (s floatingIPRoutes) publicTarget(ctx context.Context, projectID, kind, id string) (floatingTarget, *apiError) {
+	target := floatingTarget{ID: id}
+	var subnetID string
+	if kind == domain.FloatingIPTargetLoadBalancer {
+		lb, err := s.store.GetLoadBalancer(ctx, projectID, id)
+		if err != nil {
+			return target, loadBalancerError("read load balancer "+id, err)
+		}
+		if lb.Status == domain.LoadBalancerDeleting {
+			return target, loadBalancerError("attach to "+id, storepkg.ErrLoadBalancerDeleting)
+		}
+		subnetID, target.PrivateIP = lb.SubnetID, lb.PrivateIP
+	} else {
+		vm, err := s.store.GetVirtualMachine(ctx, projectID, id)
+		if err != nil {
+			return target, &apiError{http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found"}
+		}
+		subnetID = vm.SubnetID
 	}
 	notPublic := &apiError{http.StatusConflict, "TARGET_NOT_PUBLIC", "a floating ip needs a target on a public subnet"}
-	if vm.SubnetID == "" {
-		return vm, domain.Subnet{}, notPublic
+	if subnetID == "" {
+		return target, notPublic
 	}
-	subnet, err := s.store.GetSubnet(ctx, projectID, vm.SubnetID)
+	subnet, err := s.store.GetSubnet(ctx, projectID, subnetID)
 	if err != nil {
-		return vm, subnet, floatingIPError("read subnet "+vm.SubnetID, errors.New(err.Error()))
+		return target, floatingIPError("read subnet "+subnetID, errors.New(err.Error()))
 	}
 	if subnet.Type != "public" {
-		return vm, subnet, notPublic
+		return target, notPublic
 	}
-	return vm, subnet, nil
+	target.Subnet = subnet
+	return target, nil
 }
 
 func inSubnet(address string, subnet domain.Subnet) bool {
@@ -313,34 +336,45 @@ func detachFloatingIP(ctx context.Context, store Store, provisioner NetworkProvi
 	return nil
 }
 
-// lockForDelete takes the lock of the VPC a VM is in and detaches its floating IP, which must happen before
-// the VM goes: its address may be given to another VM, which the floating IP would then lead to. The caller
-// releases the lock once the VM is deleted.
-func (s floatingIPRoutes) lockForDelete(ctx context.Context, vm domain.VirtualMachine) (func(), *apiError) {
+// detachFloatingIPOf detaches the floating IP of a target, if it has one. The caller holds the lock of its VPC.
+func detachFloatingIPOf(ctx context.Context, store Store, provisioner NetworkProvisioner, projectID, kind, id string) *apiError {
+	f, err := store.GetFloatingIPOfTarget(ctx, projectID, kind, id)
+	if errors.Is(err, storepkg.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return floatingIPError("read the floating ip of "+id, err)
+	}
+	return detachFloatingIP(ctx, store, provisioner, f)
+}
+
+// lockForDelete takes the lock of the VPC a VM is in, takes the VM out of its load balancers and detaches its
+// floating IP. Both must happen before the VM goes: its address may be given to another VM, which they would
+// then lead to. The caller releases the lock once the VM is deleted; if deleting it fails, it first calls
+// keepVM, which puts the VM back into its load balancers.
+func (s floatingIPRoutes) lockForDelete(ctx context.Context, vm domain.VirtualMachine, loadBalancers loadBalancerRoutes) (unlock, keepVM func(), apiErr *apiError) {
 	if vm.SubnetID == "" {
-		return func() {}, nil
+		return func() {}, func() {}, nil
 	}
 	subnet, err := s.store.GetSubnet(ctx, vm.ProjectID, vm.SubnetID)
 	if err != nil {
-		return nil, floatingIPError("read subnet "+vm.SubnetID, errors.New(err.Error()))
+		return nil, nil, floatingIPError("read subnet "+vm.SubnetID, errors.New(err.Error()))
 	}
-	unlock, err := s.locks.lock(ctx, subnet.NetworkID)
+	unlock, err = s.locks.lock(ctx, subnet.NetworkID)
 	if err != nil {
-		return nil, &apiError{http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again"}
+		return nil, nil, &apiError{http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again"}
 	}
-	f, err := s.store.GetFloatingIPOfTarget(ctx, vm.ProjectID, domain.FloatingIPTargetVM, vm.ID)
-	if errors.Is(err, storepkg.ErrNotFound) {
-		return unlock, nil
-	}
-	if err != nil {
+	keepVM, apiErr = loadBalancers.removeVM(ctx, vm)
+	if apiErr != nil {
 		unlock()
-		return nil, floatingIPError("read the floating ip of "+vm.ID, err)
+		return nil, nil, apiErr
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeTimeout)
 	defer cancel()
-	if apiErr := detachFloatingIP(ctx, s.store, s.provisioner, f); apiErr != nil {
+	if apiErr := detachFloatingIPOf(ctx, s.store, s.provisioner, vm.ProjectID, domain.FloatingIPTargetVM, vm.ID); apiErr != nil {
+		keepVM()
 		unlock()
-		return nil, apiErr
+		return nil, nil, apiErr
 	}
-	return unlock, nil
+	return unlock, keepVM, nil
 }

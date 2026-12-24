@@ -15,6 +15,17 @@ func TestLoadDisablesNetworkProvisioningByDefault(t *testing.T) {
 	}
 }
 
+func TestLoadBalancerImage(t *testing.T) {
+	t.Setenv("KLOUDIA_LOAD_BALANCER_IMAGE", "")
+	if got := Load().LoadBalancerImage; got != "docker.io/library/haproxy:3.4.10-alpine" {
+		t.Errorf("default image %q", got)
+	}
+	t.Setenv("KLOUDIA_LOAD_BALANCER_IMAGE", "registry.local/haproxy:1")
+	if got := Load().LoadBalancerImage; got != "registry.local/haproxy:1" {
+		t.Errorf("image from env %q", got)
+	}
+}
+
 func TestLoadEnablesNetworkProvisioningFromEnv(t *testing.T) {
 	t.Setenv("KLOUDIA_NETWORK_PROVISIONING_ENABLED", "true")
 

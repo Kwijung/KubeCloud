@@ -42,6 +42,8 @@
 | 외부에서 들어오는 공인 주소 | 플로팅 IP | Floating IP | 공인 IP, EIP |
 | 로그인용 SSH 키 (예정) | 키 페어 | Key pair | 키페어 |
 | 부하 분산 (예정) | 로드 밸런서 | Load balancer | 로드밸런서 |
+| 로드 밸런서가 연결을 받는 포트와 그 설정 | 리스너 | Listener | 수신기, 프런트엔드 |
+| 리스너가 연결을 보내는 가상 머신 | 대상 | Target | 타깃, 멤버, 백엔드 |
 | 시작·중지·다시 시작 | 시작, 중지, 다시 시작 | Start, Stop, Restart | 재시작, 재부팅 |
 | 시리얼 콘솔 접속 | 콘솔 연결 | Connect console | 콘솔 열기 |
 | 첫 부팅 때 만드는 로그인 계정 | 접속 계정 (cloud-init) | Login account (cloud-init) | 유저 데이터, 초기 설정 |

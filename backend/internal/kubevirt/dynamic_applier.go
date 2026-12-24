@@ -87,6 +87,10 @@ func (a *DynamicApplier) Apply(ctx context.Context, resource map[string]any) err
 		if err != nil {
 			return err
 		}
+		// One being deleted takes the update and then goes, and its pods with it.
+		if gvr == deployments && current.GetDeletionTimestamp() != nil {
+			return fmt.Errorf("%s %s is still being deleted", gvr.Resource, name)
+		}
 		obj.SetResourceVersion(current.GetResourceVersion())
 		_, err = resourceClient.Update(ctx, obj, v1.UpdateOptions{})
 		return err
@@ -173,7 +177,13 @@ func (a *DynamicApplier) DeleteAndWait(ctx context.Context, resource map[string]
 			return err
 		}
 	}
-	if err := resourceClient.Delete(ctx, name, v1.DeleteOptions{}); apierrors.IsNotFound(err) {
+	options := v1.DeleteOptions{}
+	if gvr == deployments {
+		// By default a Deployment goes at once and its pods later.
+		foreground := v1.DeletePropagationForeground
+		options.PropagationPolicy = &foreground
+	}
+	if err := resourceClient.Delete(ctx, name, options); apierrors.IsNotFound(err) {
 		return nil
 	} else if err != nil {
 		return err
@@ -340,7 +350,7 @@ func (a *DynamicApplier) ListSecurityGroups(ctx context.Context) ([]string, erro
 	if a == nil || a.client == nil {
 		return nil, fmt.Errorf("dynamic client is not configured")
 	}
-	list, err := a.client.Resource(ovnSecurityGroups).List(ctx, v1.ListOptions{LabelSelector: "app.kubernetes.io/managed-by=kloudia"})
+	list, err := a.client.Resource(ovnSecurityGroups).List(ctx, v1.ListOptions{LabelSelector: securityGroupSelector})
 	if err != nil {
 		return nil, err
 	}
@@ -425,6 +435,8 @@ func resourceMapping(resource map[string]any) (schema.GroupVersionResource, bool
 		return schema.GroupVersionResource{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshots"}, true, nil
 	case apiVersion == "v1" && kind == "PersistentVolumeClaim":
 		return schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}, true, nil
+	case apiVersion == "v1" && kind == "ConfigMap":
+		return schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}, true, nil
 	case apiVersion == "kubevirt.io/v1" && kind == "VirtualMachine":
 		return schema.GroupVersionResource{Group: "kubevirt.io", Version: "v1", Resource: "virtualmachines"}, true, nil
 	case apiVersion == "kubevirt.io/v1" && kind == "VirtualMachineInstance":

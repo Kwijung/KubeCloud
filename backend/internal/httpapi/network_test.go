@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
 	storepkg "github.com/kloudia/kloudia/backend/internal/store"
@@ -73,6 +74,11 @@ type recordingNetworkProvisioner struct {
 	floatingIPCalls []string
 	floatingIPErr   error // fails the next floating IP call
 	floatingIPErrs  int   // how many calls after that one fail too
+
+	loadBalancerCalls    []string
+	loadBalancerDeadline time.Time               // of the last load balancer call
+	detachDeadline       time.Time               // of the last floating IP detach
+	onLoadBalancer       func(call string) error // decides whether a load balancer call fails
 }
 
 func (p *recordingNetworkProvisioner) CreateNetwork(_ context.Context, n domain.Network) error {

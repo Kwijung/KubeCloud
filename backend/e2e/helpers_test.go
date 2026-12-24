@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -45,6 +46,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatalf("kubeconfig: %v", err)
 	}
+	cfg.Timeout = 30 * time.Second
 	kube, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		t.Fatalf("kubernetes client: %v", err)
@@ -52,34 +54,93 @@ func newEnv(t *testing.T) *env {
 	return &env{api: strings.TrimRight(api, "/"), kube: kube}
 }
 
-// call sends a JSON request and decodes a JSON response into out (when non-nil). It returns the status code.
-func (e *env) call(t *testing.T, method, path string, body any, out any) int {
-	t.Helper()
+// apiClient gives up on an API that does not answer, so that no test waits for ever. The slowest requests change
+// a VPC in the cluster and take up to about a minute.
+var apiClient = &http.Client{Timeout: 3 * time.Minute}
+
+// request sends a JSON request and decodes a JSON response into out (when non-nil). It returns the status code,
+// which is 0 when no answer came. Cleanups use it, as they have to go on after an error.
+func (e *env) request(method, path string, body any, out any) (int, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			t.Fatalf("encode %s %s: %v", method, path, err)
+			return 0, fmt.Errorf("encode %s %s: %w", method, path, err)
 		}
 		reader = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequest(method, e.api+path, reader)
 	if err != nil {
-		t.Fatalf("request %s %s: %v", method, path, err)
+		return 0, fmt.Errorf("request %s %s: %w", method, path, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := apiClient.Do(req)
 	if err != nil {
-		t.Fatalf("%s %s: %v", method, path, err)
+		return 0, fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return resp.StatusCode, fmt.Errorf("read %s %s (%d): %w", method, path, resp.StatusCode, err)
+	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
-			t.Fatalf("decode %s %s (%d): %v: %s", method, path, resp.StatusCode, err, raw)
+			return resp.StatusCode, fmt.Errorf("decode %s %s (%d): %w: %s", method, path, resp.StatusCode, err, raw)
 		}
 	}
-	return resp.StatusCode
+	return resp.StatusCode, nil
+}
+
+// call is request that fails the test when no proper answer comes. It returns the status code.
+func (e *env) call(t *testing.T, method, path string, body any, out any) int {
+	t.Helper()
+	status, err := e.request(method, path, body, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status
+}
+
+// cleanUpTimeout is how long a cleanup keeps trying one thing.
+const cleanUpTimeout = 3 * time.Minute
+
+// retry runs step every 3 seconds until it is done. After cleanUpTimeout it marks the test as failed but lets it
+// go on, so that a cleanup still does the rest.
+func retry(t *testing.T, what string, step func() (done bool, state string)) bool {
+	t.Helper()
+	for deadline := time.Now().Add(cleanUpTimeout); ; time.Sleep(3 * time.Second) {
+		done, state := step()
+		if done {
+			return true
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("gave up on %s (last state: %s)", what, state)
+			return false
+		}
+	}
+}
+
+// tryDelete sends one DELETE and says whether the object is gone, also when it was never there.
+func (e *env) tryDelete(path string) (gone bool, state string) {
+	status, err := e.request(http.MethodDelete, path, nil, nil)
+	return status == http.StatusNoContent || status == http.StatusNotFound, fmt.Sprintf("%d %v", status, err)
+}
+
+// deleteUntilGone repeats a DELETE until the object is gone.
+func (e *env) deleteUntilGone(t *testing.T, path string) bool {
+	t.Helper()
+	return retry(t, "deleting "+path, func() (bool, string) { return e.tryDelete(path) })
+}
+
+// releaseFloatingIP detaches a floating IP and gives it back.
+func (e *env) releaseFloatingIP(t *testing.T, base, id string) {
+	t.Helper()
+	path := base + "/floating-ips/" + id
+	retry(t, "releasing "+path, func() (bool, string) {
+		status, err := e.request(http.MethodDelete, path+"/target", nil, nil)
+		gone, state := e.tryDelete(path) // refused while it is attached
+		return gone, fmt.Sprintf("detach: %d %v, release: %s", status, err, state)
+	})
 }
 
 // mustCall is call that fails the test unless the status is want.
@@ -147,6 +208,7 @@ type vmView struct {
 }
 
 // createVM creates a CirrOS VM (public image, cirros/gocubsgo) and registers its deletion as cleanup.
+// The name must be lower case letters, digits and dashes, which makes the ID known beforehand.
 func (e *env) createVM(t *testing.T, project, name, subnetID string) string {
 	t.Helper()
 	body := map[string]any{
@@ -159,18 +221,35 @@ func (e *env) createVM(t *testing.T, project, name, subnetID string) string {
 	var resp struct {
 		Data vmView `json:"data"`
 	}
-	e.mustCall(t, http.MethodPost, "/projects/"+project+"/vms", body, http.StatusCreated, &resp)
-	id := resp.Data.ID
-	t.Cleanup(func() { e.deleteVM(t, project, id) })
+	// Before the request, as the VM can be left behind when that fails. A 409 leaves none, and the name may then
+	// be someone else's VM.
+	id, refused := project+"-"+name, false
+	t.Cleanup(func() {
+		if !refused {
+			e.deleteVM(t, project, id)
+		}
+	})
+	var raw json.RawMessage
+	status := e.call(t, http.MethodPost, "/projects/"+project+"/vms", body, &raw)
+	refused = status == http.StatusConflict
+	if status != http.StatusCreated {
+		t.Fatalf("create vm %s: %d: %s", id, status, raw)
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil || resp.Data.ID != id {
+		t.Fatalf("created vm %q (%v), want %s", resp.Data.ID, err, id)
+	}
 	return id
 }
 
+// deleteVM deletes a VM, which may not exist, and waits until it is off.
 func (e *env) deleteVM(t *testing.T, project, id string) {
 	t.Helper()
-	e.call(t, http.MethodDelete, "/projects/"+project+"/vms/"+id, nil, nil)
-	eventually(t, 3*time.Minute, "VM "+id+" to be gone", func() (bool, string) {
-		_, err := e.get(t, gvrVMI, vmNamespace, id)
-		return err != nil, "vmi still present"
+	e.deleteUntilGone(t, "/projects/"+project+"/vms/"+id)
+	retry(t, "waiting for VM "+id+" to be off", func() (bool, string) {
+		if _, err := e.get(t, gvrVMI, vmNamespace, id); !apierrors.IsNotFound(err) {
+			return false, fmt.Sprintf("vmi still present (%v)", err)
+		}
+		return true, ""
 	})
 }
 

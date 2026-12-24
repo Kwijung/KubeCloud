@@ -76,7 +76,8 @@ func (p *recordingNetworkProvisioner) AttachFloatingIP(_ context.Context, vpc st
 	return p.failOnce()
 }
 
-func (p *recordingNetworkProvisioner) DetachFloatingIP(_ context.Context, _ string, f domain.FloatingIP, _ []domain.Subnet) error {
+func (p *recordingNetworkProvisioner) DetachFloatingIP(ctx context.Context, _ string, f domain.FloatingIP, _ []domain.Subnet) error {
+	p.detachDeadline, _ = ctx.Deadline()
 	p.floatingIPCalls = append(p.floatingIPCalls, "detach "+f.Target.OVNName)
 	return p.failOnce()
 }

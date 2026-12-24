@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -174,7 +175,9 @@ func TestDynamicApplierPatchesPodsAndListsSecurityGroups(t *testing.T) {
 	applier := &DynamicApplier{client: client}
 	ctx := context.Background()
 	// Created through the client: given as objects, the fake would file them under the wrong plural.
-	for name, labels := range map[string]map[string]any{"ours": {"app.kubernetes.io/managed-by": "kloudia"}, "theirs": nil} {
+	for name, labels := range map[string]map[string]any{
+		"ours": {"app.kubernetes.io/managed-by": "kloudia"}, "lb": {"app.kubernetes.io/managed-by": "kloudia-load-balancer"}, "theirs": nil,
+	} {
 		if _, err := client.Resource(ovnSecurityGroups).Create(ctx, clusterObject("kubeovn.io/v1", "SecurityGroup", "", name, labels, nil), metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -191,7 +194,8 @@ func TestDynamicApplierPatchesPodsAndListsSecurityGroups(t *testing.T) {
 	if !reflect.DeepEqual(patched, map[string]bool{"running": true, "pending": true}) {
 		t.Errorf("patched %v", patched)
 	}
-	if got, err := applier.ListSecurityGroups(ctx); err != nil || !reflect.DeepEqual(got, []string{"ours"}) {
+	got, err := applier.ListSecurityGroups(ctx)
+	if slices.Sort(got); err != nil || !reflect.DeepEqual(got, []string{"lb", "ours"}) {
 		t.Errorf("security groups %v %v", got, err)
 	}
 }
@@ -200,11 +204,12 @@ func TestVirtualMachineIPs(t *testing.T) {
 	vmi := func(name, project string, status map[string]any) *unstructured.Unstructured {
 		return clusterObject("kubevirt.io/v1", "VirtualMachineInstance", "kloudia-vms", name, map[string]any{"kloudia.io/project": project}, status)
 	}
+	running := map[string]any{"phase": "Running"}
 	withIP := map[string]any{"interfaces": []any{map[string]any{"ipAddress": "10.0.1.5"}}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{vmInstances: "VirtualMachineInstanceList"},
-		vmi("data-a", "data", withIP), vmi("data-starting", "data", nil), vmi("other-a", "other", withIP))
+		vmi("data-a", "data", withIP), vmi("data-starting", "data", nil), vmi("data-silent", "data", running), vmi("other-a", "other", withIP))
 	got, err := NewStatusReader("kloudia-vms", "", client).VirtualMachineIPs(context.Background(), "data")
-	if err != nil || !reflect.DeepEqual(got, map[string]string{"data-a": "10.0.1.5"}) {
+	if err != nil || !reflect.DeepEqual(got, map[string]string{"data-a": "10.0.1.5", "data-silent": ""}) {
 		t.Errorf("%v %v", got, err)
 	}
 }

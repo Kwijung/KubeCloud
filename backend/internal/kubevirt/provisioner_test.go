@@ -22,6 +22,7 @@ type recordingApplier struct {
 	securityGroups   []string // what ListSecurityGroups returns
 	runStrategies    []string
 	restarted        []string
+	calls            []string // every Apply, Patch, PatchPods, Delete and DeleteAndWait, in order
 	// vm is the VirtualMachine MutateVirtualMachine edits; nil means the VM does not exist.
 	vm map[string]any
 }
@@ -34,7 +35,12 @@ func (a *recordingApplier) MutateVirtualMachine(_ context.Context, _ string, _ s
 	return nil
 }
 
+func (a *recordingApplier) called(verb string, resource map[string]any) {
+	a.calls = append(a.calls, verb+" "+names([]map[string]any{resource})[0])
+}
+
 func (a *recordingApplier) Apply(_ context.Context, resource map[string]any) error {
+	a.called("apply", resource)
 	a.resources = append(a.resources, resource)
 	return nil
 }
@@ -44,11 +50,13 @@ func (a *recordingApplier) Ensure(_ context.Context, resource map[string]any) er
 	return nil
 }
 
-func (a *recordingApplier) DeleteAndWait(ctx context.Context, resource map[string]any, _ time.Duration) error {
+func (a *recordingApplier) DeleteAndWait(_ context.Context, resource map[string]any, _ time.Duration) error {
 	if a.deleteErr != nil {
 		return a.deleteErr
 	}
-	return a.Delete(ctx, resource)
+	a.called("delete and wait", resource)
+	a.deletedResources = append(a.deletedResources, resource)
+	return nil
 }
 
 func (a *recordingApplier) ListFloatingIPs(context.Context) ([]string, error) {
@@ -56,11 +64,13 @@ func (a *recordingApplier) ListFloatingIPs(context.Context) ([]string, error) {
 }
 
 func (a *recordingApplier) Delete(_ context.Context, resource map[string]any) error {
+	a.called("delete", resource)
 	a.deletedResources = append(a.deletedResources, resource)
 	return nil
 }
 
 func (a *recordingApplier) Patch(_ context.Context, resource map[string]any) error {
+	a.called("patch", resource)
 	a.patchedResources = append(a.patchedResources, resource)
 	if err := a.patchErrs[resource["kind"].(string)]; err != nil {
 		return err
@@ -81,6 +91,7 @@ type podPatch struct {
 }
 
 func (a *recordingApplier) PatchPods(_ context.Context, _ string, selector string, patch map[string]any) error {
+	a.calls = append(a.calls, "patch pods "+selector)
 	a.patchedPods = append(a.patchedPods, podPatch{selector, patch})
 	return nil
 }

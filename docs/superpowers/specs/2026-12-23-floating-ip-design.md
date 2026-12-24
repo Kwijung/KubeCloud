@@ -1,14 +1,14 @@
 # 플로팅 IP 백엔드 설계
 
-VM에 외부망 주소를 1:1로 붙인다. 화면은 이 문서의 4절을 쓴다.
+VM이나 로드 밸런서에 외부망 주소를 1:1로 붙인다. 화면은 이 문서의 4절을 쓴다.
 
 사용자가 정한 것: 대역은 설치할 때 운영자가 입력하고, 기본은 호스트 IP 대역이다(2026-12-23). 나머지는 이 문서를 쓰며 정했고, 사용자가 자동 진행을 지시해 검토 없이 구현했다.
 
 ## 1. 범위
 
-- 한다: 할당, 해제, VM에 연결, 연결 끊기, 설치 시 대역 입력.
+- 한다: 할당, 해제, VM·로드 밸런서에 연결, 연결 끊기, 설치 시 대역 입력.
 - 하지 않는다: 특정 주소를 골라 할당, 프로젝트별 한도, 대역폭 제한, IPv6, 여러 외부망.
-- 연결 대상은 `종류 + ID`로 저장한다. 지금은 `vm`만 받고, 로드 밸런서는 나중에 종류를 더한다.
+- 연결 대상은 `종류 + ID`로 저장한다. 종류는 `vm`과 `load_balancer`다. 로드 밸런서의 사설 IP는 고정이라 클러스터에 묻지 않고 DB에서 읽는다.
 
 ## 2. 방식
 
@@ -40,7 +40,7 @@ kube-ovn의 `VpcNatGateway` + `IptablesEIP` + `IptablesFIPRule`(1:1 DNAT·SNAT)�
 - 있는 객체는 고치지 않는다. kube-ovn이 붙인 finalizer를 지우지 않기 위해서다. 삭제 중이거나 다른 곳을 가리키는 객체가 있으면 연결은 실패한다.
 - 변경은 VPC 잠금 안에서 한다. 연결은 DB를 먼저 쓰고, 끊기는 클러스터를 먼저 정리한다. 그래서 클러스터에 남아 있는 연결은 항상 DB에도 있다.
 - 끊기는 kube-ovn이 NAT 규칙을 실제로 지운 것을 확인한 뒤 끝난다. 확인하지 못하면 502를 주고 연결 기록을 남긴다. 다시 요청하면 이어서 끝낸다. kube-ovn 컨트롤러가 꺼진 동안 삭제한 규칙은 컨트롤러가 다시 떠도 정리되지 않으므로(`kube-ovn@1f127ff:pkg/controller/vpc_nat_gw_nat.go`, `handleAddIptablesFip`), 기다리는 동안 객체를 건드려 다시 처리하게 한다.
-- VM을 지우면 먼저 연결을 끊는다. 순서가 반대면 그 사설 IP를 받은 다음 VM이 외부에 열린다. 플로팅 IP는 프로젝트에 남는다.
+- VM이나 로드 밸런서를 지우면 먼저 연결을 끊는다. 순서가 반대면 그 사설 IP를 받은 다음 VM이 외부에 열린다. 플로팅 IP는 프로젝트에 남는다.
 - API가 시작할 때 DB의 연결 중 클러스터에 없는 것을 만든다. DB에 없는 EIP와 규칙은 시작할 때와 1분마다 지운다.
 
 ## 4. API
@@ -52,7 +52,7 @@ kube-ovn의 `VpcNatGateway` + `IptablesEIP` + `IptablesFIPRule`(1:1 DNAT·SNAT)�
 | `GET /floating-ips` | 목록 |
 | `POST /floating-ips` | 할당. 본문 없음. 201 |
 | `DELETE /floating-ips/{id}` | 해제. 연결돼 있으면 거절. 204 |
-| `PUT /floating-ips/{id}/target` | 연결. `{"type":"vm","id":"..."}` |
+| `PUT /floating-ips/{id}/target` | 연결. `{"type":"vm","id":"..."}`. `type`은 `vm` 또는 `load_balancer` |
 | `DELETE /floating-ips/{id}/target` | 연결 끊기. 200 |
 
 ```json
@@ -61,7 +61,7 @@ kube-ovn의 `VpcNatGateway` + `IptablesEIP` + `IptablesFIPRule`(1:1 DNAT·SNAT)�
 ```
 
 - `status`: `Available`(연결 안 됨, `target`은 `null`), `Provisioning`, `Ready`.
-- VM 상세에 `floatingIp`(`{"id","address"}` 또는 없음).
+- VM 상세에 `floatingIp`(`{"id","address"}` 또는 없음). 로드 밸런서에도 `floatingIp`가 있고, 없으면 `null`이다.
 - 헬스 응답의 `floatingIps`가 `false`면 이 클러스터에서 쓸 수 없다.
 
 | 코드 | 상태 | 뜻 |
@@ -71,12 +71,13 @@ kube-ovn의 `VpcNatGateway` + `IptablesEIP` + `IptablesFIPRule`(1:1 DNAT·SNAT)�
 | `FLOATING_IP_NOT_FOUND` | 404 | |
 | `FLOATING_IP_ATTACHED` | 409 | 이미 연결돼 있다. 먼저 끊어야 한다 |
 | `INVALID_FLOATING_IP_TARGET` | 400 | 대상 종류나 ID가 잘못됐다 |
-| `VM_NOT_FOUND` | 404 | |
+| `VM_NOT_FOUND`, `LOAD_BALANCER_NOT_FOUND` | 404 | |
+| `LOAD_BALANCER_DELETING` | 409 | 대상 로드 밸런서를 삭제하는 중이다 |
 | `TARGET_HAS_FLOATING_IP` | 409 | 대상에 이미 플로팅 IP가 있다 |
 | `TARGET_NOT_PUBLIC` | 409 | 대상이 퍼블릭 서브넷에 있지 않다 |
 | `TARGET_ADDRESS_UNKNOWN` | 409 | 대상의 사설 IP를 모른다. VM을 켜고 다시 한다 |
 | `FLOATING_IP_PROVISION_FAILED` | 502 | 연결 실패. 정리까지 실패하면 연결된 상태로 남으니, 목록을 다시 읽고 끊으면 된다 |
-| `FLOATING_IP_DETACH_FAILED` | 502 | 끊기가 끝나지 않았다. 다시 요청한다. VM 삭제에서도 나오며, 이때 VM은 지워지지 않는다 |
+| `FLOATING_IP_DETACH_FAILED` | 502 | 끊기가 끝나지 않았다. 다시 요청한다. VM·로드 밸런서 삭제에서도 나오며, 이때 대상은 지워지지 않는다 |
 
 ## 5. 설치 입력
 
