@@ -143,6 +143,14 @@ type VirtualMachine struct {
 	RootDiskBytes int64 `json:"rootDiskBytes"`
 	// PrivateIP is filled in by the VM list only, for VMs that run.
 	PrivateIP string `json:"privateIp,omitempty"`
+	// RootDiskGeneration is the root disk in use: 0 is the disk the VM was created with, and each revert to a
+	// snapshot moves the VM onto a new one.
+	RootDiskGeneration int `json:"-"`
+	// RevertDisk is the newest root disk number any revert used; every attempt gets a new one.
+	RevertDisk int `json:"-"`
+	// RevertingTo is the snapshot the root disk is being reverted to; RevertError is why the last revert failed.
+	RevertingTo string `json:"revertingTo,omitempty"`
+	RevertError string `json:"revertError,omitempty"`
 }
 
 type CreateVirtualMachineInput struct {
@@ -182,6 +190,8 @@ type VirtualMachineProvisioningPlan struct {
 	VirtualMachine VirtualMachine
 	Image          Image
 	Subnet         *Subnet
+	// VPCDNS is set when the VPC has a DNS server for the VM to ask.
+	VPCDNS         bool
 	SecurityGroups []SecurityGroupRef
 	CloudInit      *CloudInitConfig
 	// Volumes are attached from the start.
@@ -205,6 +215,8 @@ type VirtualMachineDetail struct {
 	// Subnet and Network describe where the VM is attached; both are nil for a VM on the pod network.
 	Subnet  *Subnet  `json:"subnet,omitempty"`
 	Network *Network `json:"network,omitempty"`
+	// InternalName is the VM's name inside its VPC; empty when the VPC has no DNS server yet.
+	InternalName string `json:"internalName,omitempty"`
 	// SecurityGroups is empty for a VM on the pod network and for one created before security groups existed.
 	SecurityGroups []SecurityGroupRef `json:"securityGroups"`
 	FloatingIP     *FloatingIPRef     `json:"floatingIp,omitempty"`

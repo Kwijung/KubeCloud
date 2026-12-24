@@ -94,6 +94,12 @@ KLOUDIA_RESERVED_CIDRS=10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16
 # DNS servers for VMs on a VPC subnet. A VPC cannot reach the cluster DNS service, so set a resolver the
 # VPC can reach (through the NAT gateway for public subnets). Empty keeps the cluster DNS.
 KLOUDIA_VM_DNS_SERVERS=10.0.0.2
+# CoreDNS image of the DNS server each VPC gets, so its VMs find each other as <name>.vpc.internal. It passes other
+# names on to KLOUDIA_VM_DNS_SERVERS, or to the nodes' servers when that is empty. "none" removes the servers; VMs
+# then ask KLOUDIA_VM_DNS_SERVERS themselves from their next start on.
+KLOUDIA_VPC_DNS_IMAGE=registry.k8s.io/coredns/coredns:v1.12.1
+# The address VMs ask, in every VPC. Not a private one, and nothing VMs need may use it.
+KLOUDIA_VPC_DNS_ADDRESS=198.18.0.53
 # Access mode of VM root disks. ReadWriteMany (needs a storage class that supports it, such as NFS) lets
 # KubeVirt live-migrate VMs; the default is ReadWriteOnce. Draining a node migrates VMs only if KubeVirt's
 # eviction strategy is LiveMigrate.

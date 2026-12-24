@@ -76,7 +76,7 @@ Kloudia 포털에서 사용자가 **VPC와 서브넷을 직접 생성(생성 시
 - Subnet → kube-ovn `Subnet` CR. `vpc`(소속 VPC), `cidrBlock`, `gateway`, `protocol: IPv4`, `provider`(NAD 연결자) 지정. cluster-scoped.
 - 각 Subnet마다 VM 네임스페이스(`KLOUDIA_KUBEVIRT_NAMESPACE`, 기본 `kloudia-vms`)에 `NetworkAttachmentDefinition`을 생성하고, kube-ovn Subnet의 `provider`가 이 NAD를 가리키게 한다.
 - 서브넷에 붙는 VM은 해당 NAD(=VPC 서브넷)를 virt-launcher 파드의 **기본 네트워크**로 쓰고, 게스트 NIC 1개로 바인딩한다(`bridge`). 파드에는 Cilium 인터페이스가 붙지 않는다. KubeVirt의 DHCP는 기본 네트워크에 대해서만 게이트웨이를 알려주므로, 보조 네트워크로 붙이면 게스트에 기본 경로가 생기지 않는다. 게스트 OS는 서브넷 CIDR의 IP와 서브넷 게이트웨이를 기본 경로로 받는다.
-- VPC 안에서는 클러스터 DNS 서비스(10.96.0.10)에 닿지 않는다. 서브넷 VM에는 `KLOUDIA_VM_DNS_SERVERS`의 DNS 서버를 준다(VM 파드의 `dnsPolicy: None` + `dnsConfig`, KubeVirt가 DHCP로 게스트에 전달). 비어 있으면 클러스터 DNS를 그대로 쓴다. public 서브넷은 NAT 게이트웨이를 거쳐 그 서버에 닿고, private 서브넷은 외부 DNS를 쓸 수 없다.
+- VPC 안에서는 클러스터 DNS 서비스(10.96.0.10)에 닿지 않는다. VPC마다 DNS 서버를 두고 VM에는 그 주소를 준다(VM 파드의 `dnsPolicy: None` + `dnsConfig`, KubeVirt가 DHCP로 게스트에 전달). 내부 이름과 외부 이름을 모두 답하므로 private 서브넷도 외부 이름을 조회할 수 있다. 자세한 것은 `2026-12-24-vpc-dns-design.md`. 이 DNS를 끄면 `KLOUDIA_VM_DNS_SERVERS`의 서버를 VM에 그대로 준다. 그때 public 서브넷은 NAT 게이트웨이를 거쳐 그 서버에 닿고, private 서브넷은 외부 DNS를 쓸 수 없다. 둘 다 없으면 클러스터 DNS 주소가 그대로 남는다.
 - IP는 kube-ovn IPAM이 서브넷 CIDR에서 자동 할당한다.
 - **서브넷 타입에 따른 외부 통신**:
   - private 서브넷: 외부 egress 경로 없음. 같은 VPC 내 통신만 가능.

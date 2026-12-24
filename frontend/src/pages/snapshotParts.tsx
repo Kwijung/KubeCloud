@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../api";
 import type { Snapshot, VirtualMachine, Volume } from "../api";
+import { projectPath } from "../app/Layout";
 import { keys } from "../app/queries";
 import { fill, formatBytes, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
@@ -39,6 +41,22 @@ export function SnapshotStatus({ snapshot }: { snapshot: Snapshot }) {
   );
 }
 
+// sourceName is what a snapshot was taken of: a volume, or a VM's root disk.
+export function sourceName(t: Messages, snapshot: Snapshot): string {
+  return snapshot.source === "rootdisk" ? fill(t.snapRootOf, { name: snapshot.vmName ?? "" }) : snapshot.volumeName;
+}
+
+// SnapshotSource links to what a snapshot was taken of, or says it was deleted.
+export function SnapshotSource({ projectId, snapshot, volumes, vms }: { projectId: string; snapshot: Snapshot; volumes: Volume[]; vms: VirtualMachine[] }) {
+  const { t } = useI18n();
+  const name = sourceName(t, snapshot);
+  const to =
+    snapshot.source === "rootdisk"
+      ? snapshot.vmId && vms.some((vm) => vm.id === snapshot.vmId) && `vms/${snapshot.vmId}/snapshots`
+      : volumes.some((v) => v.id === snapshot.volumeId) && `volumes/${snapshot.volumeId}`;
+  return to ? <Link to={projectPath(projectId, to)}>{name}</Link> : <span className="muted">{fill(t.snapVolumeGone, { name })}</span>;
+}
+
 export function storedText(snapshot: Snapshot): string {
   return snapshot.storedBytes ? formatBytes(snapshot.storedBytes) : "—";
 }
@@ -69,16 +87,27 @@ export function useSnapshotRefresh(projectId: string) {
     void queryClient.invalidateQueries({ queryKey: keys.snapshots(projectId) });
     void queryClient.invalidateQueries({ queryKey: keys.volumes(projectId) });
     void queryClient.invalidateQueries({ queryKey: ["vm", projectId] });
+    void queryClient.invalidateQueries({ queryKey: keys.vms(projectId) });
   };
 }
 
-// TakeSnapshotDialog takes a snapshot of one volume.
-export function TakeSnapshotDialog({ projectId, volume, onClose }: { projectId: string; volume: Volume; onClose: () => void }) {
+// rootSnapshotBlockReason says why the VM's root disk cannot be snapshotted or reverted now, or nothing when
+// it can: the VM must be stopped.
+export function rootSnapshotBlockReason(t: Messages, statusText: (status: string) => string, status: string): string | undefined {
+  if (status === "Stopped") {
+    return undefined;
+  }
+  return status === "Running" || status === "Starting" ? t.vmRootSnapBlockedRunning : fill(t.vmRootSnapBlockedBusy, { status: statusText(status) });
+}
+
+// TakeSnapshotDialog takes a snapshot of one volume, or of one VM's root disk.
+export function TakeSnapshotDialog({ projectId, volume, vm, onClose }: { projectId: string; volume?: Volume; vm?: VirtualMachine; onClose: () => void }) {
   const { t, errorText } = useI18n();
   const refresh = useSnapshotRefresh(projectId);
-  const [name, setName] = useState(() => defaultSnapshotName(volume.name));
+  const [name, setName] = useState(() => defaultSnapshotName(vm?.name ?? volume?.name ?? ""));
   const take = useMutation({
-    mutationFn: () => api.createSnapshot(projectId, { name: name.trim(), volumeId: volume.id }),
+    mutationFn: () =>
+      vm ? api.createRootDiskSnapshot(projectId, { name: name.trim(), vmId: vm.id }) : api.createSnapshot(projectId, { name: name.trim(), volumeId: volume?.id ?? "" }),
     onSuccess: () => {
       refresh();
       onClose();
@@ -88,7 +117,7 @@ export function TakeSnapshotDialog({ projectId, volume, onClose }: { projectId: 
   const valid = name.trim() !== "" && !volumeNameError(t, name);
   return (
     <Modal
-      title={fill(t.snapTakeTitle, { name: volume.name })}
+      title={vm ? fill(t.vmRootSnapTakeTitle, { name: vm.name }) : fill(t.snapTakeTitle, { name: volume?.name ?? "" })}
       onClose={() => !take.isPending && onClose()}
       footer={
         <>
@@ -158,7 +187,7 @@ export function RestoreSnapshotDialog({
     >
       <div className="stack">
         <Field label={t.name} hint={t.volNameHint} error={volumeNameError(t, name)}>
-          {(id) => <Input id={id} value={name} onChange={(event) => setName(event.target.value)} placeholder={`${snapshot.volumeName}-restore`} autoComplete="off" />}
+          {(id) => <Input id={id} value={name} onChange={(event) => setName(event.target.value)} placeholder={`${snapshot.vmName || snapshot.volumeName}-restore`} autoComplete="off" />}
         </Field>
         <Field label={t.volSize}>
           {(id) => (
@@ -194,19 +223,21 @@ export function revertBlockReason(t: Messages, volume: Volume, snapshots: Snapsh
   if (volume.status !== "Available") {
     return fill(t.revertBlockedBusy, { status: volumeStatusText(t, volume.status) });
   }
-  return snapshots.some((s) => s.volumeId === volume.id && s.status === "Ready") ? undefined : t.revertNoSnapshot;
+  return snapshots.some((s) => s.source !== "rootdisk" && s.volumeId === volume.id && s.status === "Ready") ? undefined : t.revertNoSnapshot;
 }
 
-// RevertDialog reverts a volume to one of its ready snapshots, the newest picked first.
+// RevertDialog reverts a volume, or a VM's root disk, to one of its ready snapshots, the newest picked first.
 export function RevertDialog({
   projectId,
   volume,
+  vm,
   snapshots,
   initial,
   onClose,
 }: {
   projectId: string;
-  volume: Volume;
+  volume?: Volume;
+  vm?: VirtualMachine;
   snapshots: Snapshot[];
   initial?: string;
   onClose: () => void;
@@ -214,12 +245,12 @@ export function RevertDialog({
   const { t, language, errorText } = useI18n();
   const refresh = useSnapshotRefresh(projectId);
   const ready = snapshots
-    .filter((s) => s.volumeId === volume.id && s.status === "Ready")
+    .filter((s) => (vm ? s.source === "rootdisk" && s.vmId === vm.id : s.source !== "rootdisk" && s.volumeId === volume?.id) && s.status === "Ready")
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const [snapshotId, setSnapshotId] = useState(initial ?? ready[0]?.id ?? "");
   const picked = ready.find((s) => s.id === snapshotId);
   const revert = useMutation({
-    mutationFn: () => api.revertVolume(projectId, volume.id, snapshotId),
+    mutationFn: async (): Promise<unknown> => (vm ? api.revertVM(projectId, vm.id, snapshotId) : api.revertVolume(projectId, volume?.id ?? "", snapshotId)),
     onSuccess: () => {
       refresh();
       onClose();
@@ -228,7 +259,7 @@ export function RevertDialog({
   });
   return (
     <Modal
-      title={fill(t.revertTitle, { name: volume.name })}
+      title={vm ? fill(t.vmRevertTitle, { name: vm.name }) : fill(t.revertTitle, { name: volume?.name ?? "" })}
       onClose={() => !revert.isPending && onClose()}
       footer={
         <>
@@ -253,7 +284,7 @@ export function RevertDialog({
             </Select>
           )}
         </Field>
-        {picked && <Alert tone="warning" title={fill(t.revertLoss, { time: formatDateTime(picked.createdAt, language) })} />}
+        {picked && <Alert tone="warning" title={fill(vm ? t.vmRevertLoss : t.revertLoss, { time: formatDateTime(picked.createdAt, language) })} />}
         {revert.isError && <Alert tone="error">{errorText(revert.error)}</Alert>}
       </div>
     </Modal>

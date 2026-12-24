@@ -141,7 +141,9 @@ func (p *recordingProvisioner) DeleteSnapshot(_ context.Context, s domain.Snapsh
 type fakeSnapshotReader struct {
 	states   map[string]kubevirt.SnapshotState
 	halted   map[string]bool
-	err      error // SnapshotStates fails with it
+	roots    map[string]kubevirt.RootDiskState // missing VMs read as a ready root disk
+	missing  map[string]bool                   // VMs gone from the cluster
+	err      error                             // SnapshotStates fails with it
 	reads    int
 	unserved bool
 }

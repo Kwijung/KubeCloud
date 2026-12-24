@@ -5,16 +5,17 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import type { VirtualMachineDetail } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { BUSY_REFRESH_MS, isVMBusy, keys, LIST_REFRESH_MS, machineTypeMap, machineTypeName, useAllMachineTypes, useFloatingIPs, useFloatingIPsOn, useImages, useSecurityGroups, useVPCNetworking } from "../app/queries";
+import { BUSY_REFRESH_MS, isVMBusy, keys, LIST_REFRESH_MS, machineTypeMap, machineTypeName, useAllMachineTypes, useFloatingIPs, useFloatingIPsOn, useImages, useSecurityGroups, useSnapshotsOn, useVPCNetworking } from "../app/queries";
 import { fill, formatBytes, formatDateTime, formatRelative } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, DescriptionList, Empty, PageHeader, Spinner, Tabs, useConfirm } from "../ui";
 import { AttachToThisDialog, FloatingIPStatus, useDetachFloatingIP } from "./floatingIPParts";
 import { VMSecurityGroupsDialog } from "./securityGroupParts";
 import { BootLog, SerialConsole } from "./VMConsole";
+import { SnapshotsTab } from "./vmSnapshotsTab";
 import { VolumesTab } from "./vmVolumesTab";
 
-const tabValues = ["overview", "network", "volumes", "console", "events"] as const;
+const tabValues = ["overview", "network", "volumes", "snapshots", "console", "events"] as const;
 type Tab = (typeof tabValues)[number];
 
 export function VMDetail() {
@@ -30,6 +31,7 @@ export function VMDetail() {
   const confirm = useConfirm();
   const machineTypes = useAllMachineTypes();
   const images = useImages(projectId);
+  const snapshotsOn = useSnapshotsOn();
   const detail = useQuery({
     queryKey: keys.vm(projectId, vmId),
     queryFn: () => api.vm(projectId, vmId),
@@ -75,6 +77,7 @@ export function VMDetail() {
   const status = data.runtimeStatus || vm.status;
   const running = status === "Running";
   const stopped = status === "Stopped";
+  const reverting = status === "Reverting";
   const machineTypeLabel = machineTypeName(vm, machineTypeMap(machineTypes.data), t.vmCustomSize);
   const image = images.data?.find((item) => item.id === vm.imageId);
   const setTab = (next: Tab) => navigate(projectPath(projectId, `vms/${vmId}${next === "overview" ? "" : `/${next}`}`), { replace: true });
@@ -127,8 +130,14 @@ export function VMDetail() {
             <Button variant="primary" icon={Terminal} disabled={!running} onClick={() => setTab("console")}>
               {t.vmConsole}
             </Button>
-            {stopped ? (
-              <Button icon={Play} loading={action.isPending && action.variables === "start"} onClick={() => run("start")}>
+            {stopped || reverting ? (
+              <Button
+                icon={Play}
+                disabled={reverting}
+                title={reverting ? t.errorVM_REVERTING : undefined}
+                loading={action.isPending && action.variables === "start"}
+                onClick={() => run("start")}
+              >
                 {t.vmStart}
               </Button>
             ) : (
@@ -139,13 +148,25 @@ export function VMDetail() {
             <Button icon={RotateCw} disabled={!running} loading={action.isPending && action.variables === "restart"} onClick={() => run("restart")}>
               {t.vmRestart}
             </Button>
-            <Button variant="danger" icon={Trash2} loading={action.isPending && action.variables === "delete"} onClick={() => run("delete")}>
+            <Button
+              variant="danger"
+              icon={Trash2}
+              disabled={reverting}
+              title={reverting ? t.errorVM_REVERTING : undefined}
+              loading={action.isPending && action.variables === "delete"}
+              onClick={() => run("delete")}
+            >
               {t.vmDelete}
             </Button>
           </>
         }
       />
       {action.isError && <Alert tone="error">{errorText(action.error)}</Alert>}
+      {vm.revertError && !reverting && (
+        <Alert tone="warning" title={t.revertFailedTitle}>
+          {vm.revertError}
+        </Alert>
+      )}
       {(data.failureReason || data.failureMessage) && (
         <Alert tone="error" title={t.detailFailure}>
           {data.failureReason && <strong className="mono">{data.failureReason}</strong>} {data.failureMessage}
@@ -159,6 +180,7 @@ export function VMDetail() {
           { value: "overview", label: t.detailTabOverview },
           { value: "network", label: t.detailTabNetwork },
           { value: "volumes", label: t.detailTabVolumes },
+          ...(snapshotsOn ? [{ value: "snapshots" as const, label: t.detailTabSnapshots }] : []),
           { value: "console", label: t.detailTabConsole },
           { value: "events", label: `${t.detailTabEvents}${events.length ? ` (${events.length})` : ""}` },
         ]}
@@ -209,6 +231,8 @@ export function VMDetail() {
           rootImport={data.dataVolumePhase && data.dataVolumePhase !== "Succeeded" ? [data.dataVolumePhase, data.dataVolumeStatus].filter(Boolean).join(" · ") : ""}
         />
       )}
+
+      {tab === "snapshots" && snapshotsOn && <SnapshotsTab projectId={projectId} vm={vm} status={status} />}
 
       {tab === "console" && (
         <div className="stack">
@@ -306,6 +330,7 @@ function NetworkTab({ projectId, data, subnetLabel }: { projectId: string; data:
             { label: t.detailSubnet, value: subnetLabel },
             { label: t.detailGateway, value: subnet?.gateway ?? "" },
             { label: t.detailIp, value: data.vmiIp },
+            { label: t.detailInternalName, value: data.internalName && <span className="mono">{data.internalName}</span> },
             {
               label: t.navFloatingIps,
               value: floatingIp && (

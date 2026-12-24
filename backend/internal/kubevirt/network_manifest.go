@@ -181,7 +181,7 @@ func natGatewayRef(ovnVPCName string) map[string]any {
 const egressPolicyPriority = 20000
 
 // policyRoutePriorities are the priorities of the policy routes Kloudia writes to a Vpc.
-var policyRoutePriorities = []int64{egressPolicyPriority, floatingIPPolicyPriority}
+var policyRoutePriorities = []int64{egressPolicyPriority, floatingIPPolicyPriority, vpcDNSPolicyPriority}
 
 // BuildVPCEgressRoutePatch builds a merge patch for the Vpc's policy routes: one "ip4.src == <cidr>" reroute
 // to the NAT gateway at lanIP per public subnet CIDR, or no policy routes when there are no public CIDRs.

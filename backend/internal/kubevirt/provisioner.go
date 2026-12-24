@@ -45,6 +45,7 @@ type Provisioner struct {
 	storageClassName string
 	applier          Applier
 	subnetDNSServers []string
+	vpcDNSAddress    string
 	diskAccessMode   string
 	snapshotClass    string
 }
@@ -74,8 +75,8 @@ func (p *Provisioner) CreateVirtualMachine(ctx context.Context, plan domain.Virt
 		return errors.New("kubevirt applier is not configured")
 	}
 	resources := BuildResources(p.namespace, p.storageClassName, plan)
-	if plan.Subnet != nil && len(p.subnetDNSServers) > 0 {
-		applyDNSServers(resources.VirtualMachine, p.subnetDNSServers)
+	if plan.Subnet != nil {
+		p.applySubnetDNS(resources.VirtualMachine, plan.VPCDNS)
 	}
 	if p.diskAccessMode != "" {
 		resources.DataVolume["spec"].(map[string]any)["pvc"].(map[string]any)["accessModes"] = []any{p.diskAccessMode}
@@ -94,7 +95,12 @@ func (p *Provisioner) DeleteVirtualMachine(ctx context.Context, vm domain.Virtua
 	if err := p.applier.Delete(ctx, resources.VirtualMachine); err != nil {
 		return err
 	}
-	return p.applier.Delete(ctx, resources.DataVolume)
+	// Every root disk the VM has had, so none outlives it: older ones whose removal failed, and any a revert made.
+	var errs []error
+	for generation := 0; generation <= max(vm.RootDiskGeneration, vm.RevertDisk); generation++ {
+		errs = append(errs, p.DeleteRootDisk(ctx, vm, generation))
+	}
+	return errors.Join(errs...)
 }
 
 func (p *Provisioner) StartVirtualMachine(ctx context.Context, vm domain.VirtualMachine) error {

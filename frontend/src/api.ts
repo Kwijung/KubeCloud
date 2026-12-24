@@ -93,6 +93,8 @@ export type VirtualMachine = {
   memoryBytes: number;
   rootDiskBytes: number;
   privateIp?: string; // in the VM list only, while the VM runs
+  revertingTo?: string; // the snapshot its root disk is being reverted to
+  revertError?: string; // why the last revert of its root disk failed
 };
 
 export type MachineSize = {
@@ -132,6 +134,7 @@ export type VirtualMachineDetail = {
   network?: Network;
   securityGroups?: SecurityGroupRef[] | null;
   floatingIp?: { id: string; address: string };
+  internalName?: string; // the VM's name inside its VPC
   events: RuntimeEvent[] | null; // null when the cluster reported none
 };
 
@@ -289,8 +292,13 @@ export type Snapshot = {
   id: string;
   projectId: string;
   name: string;
+  source: "volume" | "rootdisk";
+  // Of a volume snapshot.
   volumeId: string;
   volumeName: string; // kept after the volume is deleted
+  // Of a root disk snapshot; vmId is gone once the VM is deleted.
+  vmId?: string;
+  vmName?: string;
   sizeBytes: number; // the volume's size, which a volume made from it gets
   storedBytes?: number; // compressed size it takes, once ready
   // Creating | Ready | Failed | Missing
@@ -442,6 +450,11 @@ export const api = {
   revertVolume: (projectId: string, volumeId: string, snapshotId: string) =>
     request<Volume>("POST", `/projects/${projectId}/volumes/${volumeId}/revert`, { snapshotId }),
   cancelRevert: (projectId: string, volumeId: string) => request<void>("DELETE", `/projects/${projectId}/volumes/${volumeId}/revert`),
+  createRootDiskSnapshot: (projectId: string, input: { name: string; vmId: string }) =>
+    data<Snapshot>("POST", `/projects/${projectId}/snapshots`, input),
+  revertVM: (projectId: string, vmId: string, snapshotId: string) =>
+    request<VirtualMachine>("POST", `${vmPath(projectId, vmId)}/revert`, { snapshotId }),
+  cancelVMRevert: (projectId: string, vmId: string) => request<void>("DELETE", `${vmPath(projectId, vmId)}/revert`),
 
   admin: {
     machineTypes: () => data<MachineType[]>("GET", "/admin/machine-types"),

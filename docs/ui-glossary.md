@@ -22,13 +22,16 @@
 | 볼륨을 가상 머신에 연결 / 해제 | 붙이기 / 떼기 | Attach / Detach | 연결, 해제, 마운트 |
 | 볼륨 상태 | 만드는 중, 사용 가능, 붙이는 중, 사용 중, 떼는 중, 오류, 클러스터에 없음 | Creating, Available, Attaching, In use, Detaching, Error, Not in cluster | |
 | 게스트 안에서 볼륨이 보이는 경로 | 장치 경로 | Device path | 디바이스명 |
-| 볼륨을 한 시점 그대로 복사해 둔 것 | 스냅샷 | Snapshot | 백업, 사본, 이미지 |
+| 볼륨이나 가상 머신 루트 디스크를 한 시점 그대로 복사해 둔 것 | 스냅샷 | Snapshot | 백업, 사본, 이미지 |
 | 스냅샷을 만드는 동작 | 스냅샷 뜨기 | Take snapshot | 스냅샷 생성, 찍기 |
 | 스냅샷 상태 | 만드는 중, 사용 가능, 오류, 클러스터에 없음 | Creating, Ready, Error, Not in cluster | |
 | 스냅샷이 실제로 차지하는 공간(압축) | 저장 크기 | Stored size | 사용량, 실제 크기 |
 | 스냅샷으로 새 볼륨을 만듦 | 이 스냅샷으로 볼륨 만들기 | Create volume from snapshot | 복원, 롤백 |
 | 볼륨을 스냅샷 시점으로 되돌림 | 스냅샷으로 되돌리기 | Revert to snapshot | 복원, 롤백, 원복 |
 | 되돌리는 동안의 볼륨 상태 | 되돌리는 중 | Reverting | |
+| 가상 머신 루트 디스크의 스냅샷 | 루트 디스크 스냅샷 | Root disk snapshot | VM 스냅샷, 시스템 스냅샷 |
+| 스냅샷 목록에서 스냅샷을 뜬 대상 | 원본 | Source | 원래 볼륨 |
+| 되돌리는 동안의 가상 머신 상태 | 되돌리는 중 | Reverting | |
 | 디스크 이미지 | 이미지 | Image | 템플릿 |
 | 모든 프로젝트가 쓰는 이미지 | 공용 이미지 | Public image | 퍼블릭 이미지 |
 | 한 프로젝트만 쓰는 이미지 | 프로젝트 이미지 | Project image | 개인 이미지 |
@@ -36,6 +39,7 @@
 | VPC 안의 주소 범위 | 서브넷 | Subnet | |
 | NAT 로 외부에 나갈 수 있는 서브넷 | 퍼블릭 서브넷 | Public subnet | 공개 서브넷 |
 | VPC 안에서만 통신하는 서브넷 | 프라이빗 서브넷 | Private subnet | 비공개 서브넷 |
+| VPC 안에서 가상 머신을 찾는 이름(`web-01.vpc.internal`) | 내부 도메인 이름 | Internal domain name | 호스트명, 프라이빗 DNS |
 | 퍼블릭 서브넷의 외부 출구 | NAT 게이트웨이 | NAT gateway | |
 | VPC 를 고르지 않았을 때 붙는 네트워크 | 기본 파드 네트워크 | Default pod network | Pod 네트워크 |
 | 방화벽 규칙 묶음 | 보안 그룹 | Security group | 보안그룹 |

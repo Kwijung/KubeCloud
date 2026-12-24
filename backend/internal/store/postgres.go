@@ -216,6 +216,21 @@ CREATE TABLE IF NOT EXISTS snapshots (
 );
 CREATE INDEX IF NOT EXISTS snapshots_volume_id ON snapshots (volume_id);
 
+-- Root disk snapshots name their VM instead of a volume. vm_id is cleared when the VM is deleted, since a VM
+-- created again under the same name gets the same ID.
+ALTER TABLE snapshots
+  ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'volume',
+  ADD COLUMN IF NOT EXISTS vm_id text,
+  ADD COLUMN IF NOT EXISTS vm_name text NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS snapshots_vm_id ON snapshots (vm_id);
+
+-- A VM's root disk in use, and the revert of it to a snapshot under way (as for volumes).
+ALTER TABLE virtual_machines
+  ADD COLUMN IF NOT EXISTS root_disk_generation integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS revert_disk integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS reverting_to text,
+  ADD COLUMN IF NOT EXISTS revert_error text;
+
 -- The snapshot a volume was made from; no foreign key, since the snapshot may be deleted later.
 ALTER TABLE volumes
   ADD COLUMN IF NOT EXISTS source_snapshot_id text;
@@ -250,7 +265,7 @@ VALUES
   ('platform-cirros', NULL, 'CirrOS 0.6.2', 'linux', 'https://download.cirros-cloud.net/0.6.2/cirros-0.6.2-x86_64-disk.img', 'Ready', 'public'),
   ('data-ubuntu-22', 'data', 'Ubuntu 22.04', 'linux', 'https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img', 'Ready', 'project')
 ON CONFLICT (id) DO NOTHING;
-`+securityGroupSchema+seedDefaultSecurityGroups+floatingIPSchema+loadBalancerSchema)
+`+securityGroupSchema+seedDefaultSecurityGroups+floatingIPSchema+loadBalancerSchema+vpcDNSSchema)
 	return err
 }
 
@@ -341,14 +356,15 @@ ORDER BY created_at DESC, name`, projectID)
 	return vms, rows.Err()
 }
 
-const vmSelectColumns = "id, project_id, name, image_id, machine_type_id, subnet_id, status, created_at, cpu, memory_bytes, root_disk_bytes"
+const vmSelectColumns = "id, project_id, name, image_id, machine_type_id, subnet_id, status, created_at, cpu, memory_bytes, root_disk_bytes, " +
+	"root_disk_generation, revert_disk, COALESCE(reverting_to, ''), COALESCE(revert_error, '')"
 
 // scanVirtualMachine reads a row selected with vmSelectColumns.
 func scanVirtualMachine(row pgx.Row) (domain.VirtualMachine, error) {
 	var vm domain.VirtualMachine
 	var machineTypeID, subnetID *string
 	if err := row.Scan(&vm.ID, &vm.ProjectID, &vm.Name, &vm.ImageID, &machineTypeID, &subnetID, &vm.Status, &vm.CreatedAt,
-		&vm.CPU, &vm.MemoryBytes, &vm.RootDiskBytes); err != nil {
+		&vm.CPU, &vm.MemoryBytes, &vm.RootDiskBytes, &vm.RootDiskGeneration, &vm.RevertDisk, &vm.RevertingTo, &vm.RevertError); err != nil {
 		return domain.VirtualMachine{}, err
 	}
 	if machineTypeID != nil {
@@ -367,8 +383,14 @@ FROM virtual_machines
 WHERE project_id = $1 AND id = $2`, projectID, vmID))
 }
 
+// DeleteVirtualMachine deletes a VM's record and unlinks its root disk snapshots, which stay.
 func (p *Postgres) DeleteVirtualMachine(ctx context.Context, projectID string, vmID string) error {
-	result, err := p.pool.Exec(ctx, `
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	result, err := tx.Exec(ctx, `
 DELETE FROM virtual_machines
 WHERE project_id = $1 AND id = $2`, projectID, vmID)
 	if err != nil {
@@ -377,7 +399,10 @@ WHERE project_id = $1 AND id = $2`, projectID, vmID)
 	if result.RowsAffected() == 0 {
 		return errors.New("virtual machine not found")
 	}
-	return nil
+	if _, err := tx.Exec(ctx, `UPDATE snapshots SET vm_id = NULL WHERE project_id = $1 AND vm_id = $2`, projectID, vmID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 var (
