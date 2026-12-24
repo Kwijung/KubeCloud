@@ -107,7 +107,10 @@ function RuleForm({ group }: { group: SecurityGroupDetail }) {
   const [nextKey, setNextKey] = useState(2);
 
   const inbound = direction === "inbound";
-  const inputs = rows.map((row) => readRow(row, direction));
+  const peers = (groups.data ?? []).filter((item: SecurityGroup) => item.networkId === group.networkId && item.id !== group.id);
+  // A picked group can be deleted while this page is open.
+  const groupKnown = (id: string) => id === group.id || peers.some((item) => item.id === id);
+  const inputs = rows.map((row) => (row.kind === "group" && !groupKnown(row.groupId) ? undefined : readRow(row, direction)));
   const taken = new Set(group.rules.map(sameKey));
   const duplicate = inputs.map((input) => {
     if (!input) {
@@ -129,14 +132,17 @@ function RuleForm({ group }: { group: SecurityGroupDetail }) {
       ? fill(t.sgOpenLogins, { names: openLogins.map((login) => login.label).join(", ") })
       : "";
 
-  const detailPath = projectPath(projectId, `security-groups/${group.id}`);
-  const back = () => navigate(detailPath, { state: { tab: direction } });
+  const detailPath = projectPath(projectId, `security-groups/${group.id}${inbound ? "" : "?tab=outbound"}`);
+  const back = () => navigate(detailPath);
   const add = useMutation({
     mutationFn: (rules: SecurityGroupRuleInput[]) => api.addSecurityGroupRules(projectId, group.id, rules),
-    onSuccess: back,
     // Also after a refusal: the group may have changed since the page opened.
     onSettled: () => void queryClient.invalidateQueries({ queryKey: keys.securityGroups(projectId) }),
   });
+
+  // The server names the rule it refused by its place in the list.
+  const refused = add.error instanceof Error ? /^rule (\d+):/.exec(add.error.message)?.[1] : undefined;
+  const failure = refused ? fill(t.sgRowError, { n: refused, reason: errorText(add.error) }) : errorText(add.error);
 
   const update = (key: number, patch: Partial<Row>) => setRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)));
 
@@ -156,11 +162,11 @@ function RuleForm({ group }: { group: SecurityGroupDetail }) {
   function submit(event: FormEvent) {
     event.preventDefault();
     if (valid && networking && !add.isPending) {
-      add.mutate(inputs as SecurityGroupRuleInput[]);
+      // Passed here, not above, so that it does not run when the user has already left the page.
+      add.mutate(inputs as SecurityGroupRuleInput[], { onSuccess: back });
     }
   }
 
-  const peers = (groups.data ?? []).filter((item: SecurityGroup) => item.networkId === group.networkId && item.id !== group.id);
   const peerTitle = inbound ? t.sgSource : t.sgDestination;
 
   return (
@@ -258,7 +264,16 @@ function RuleForm({ group }: { group: SecurityGroupDetail }) {
                       </Select>
                       <div className="subnet-cell">
                         {row.kind === "group" ? (
-                          <Select aria-label={label(peerTitle)} value={row.groupId} onChange={(event) => update(row.key, { groupId: event.target.value })}>
+                          <Select
+                            aria-label={label(peerTitle)}
+                            value={groupKnown(row.groupId) ? row.groupId : ""}
+                            onChange={(event) => update(row.key, { groupId: event.target.value })}
+                          >
+                            {!groupKnown(row.groupId) && (
+                              <option value="" disabled>
+                                {t.sgGroupPick}
+                              </option>
+                            )}
                             <option value={group.id}>{fill(t.sgThisGroup, { name: group.name })}</option>
                             {peers.map((item) => (
                               <option key={item.id} value={item.id}>
@@ -288,7 +303,10 @@ function RuleForm({ group }: { group: SecurityGroupDetail }) {
                         icon={X}
                         label={fill(t.sgRowRemove, { n: index + 1 })}
                         disabled={rows.length === 1}
-                        onClick={() => setRows((current) => current.filter((item) => item.key !== row.key))}
+                        onClick={() => {
+                          setRows((current) => current.filter((item) => item.key !== row.key));
+                          add.reset(); // its row number no longer fits
+                        }}
                       />
                     </div>
                   );
@@ -309,7 +327,7 @@ function RuleForm({ group }: { group: SecurityGroupDetail }) {
               </Button>
             </div>
             {warning && <Alert tone="warning">{warning}</Alert>}
-            {add.isError && <Alert tone="error">{errorText(add.error)}</Alert>}
+            {add.isError && <Alert tone="error">{failure}</Alert>}
             <div className="form-actions">
               <Button variant="ghost" onClick={back}>
                 {t.cancel}

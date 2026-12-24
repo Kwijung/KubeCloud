@@ -119,6 +119,37 @@ test("security groups and floating IPs", async ({ page, request }) => {
   await page.getByRole("button", { name: "4번째 규칙 빼기" }).click();
   await shot(page, "sg-rule");
   await expect(submit).toHaveText("규칙 3개 추가");
+  // On a phone each control stays under its heading.
+  await page.setViewportSize({ width: 390, height: 800 });
+  const left = async (target: ReturnType<typeof page.getByText>) => (await target.boundingBox())?.x;
+  expect(await left(page.getByText("포트", { exact: true }))).toBe(await left(field(1, "포트")));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  // The server refuses a group that was deleted meanwhile, naming the row, and nothing is added.
+  const other = (await (await request.post(`${base}/security-groups`, { data: { name: `gone-${suffix}`, networkId } })).json()).data;
+  await page.reload();
+  await field(1, "서비스").selectOption({ label: "HTTP" });
+  await field(1, "출발지").fill("203.0.113.7");
+  await addRow.click();
+  await field(2, "포트").fill("9000");
+  await field(2, "상대 종류").selectOption({ label: "보안 그룹" });
+  await field(2, "출발지").selectOption({ label: `gone-${suffix}` });
+  expect((await request.delete(`${base}/security-groups/${other.id}`)).ok()).toBeTruthy();
+  await submit.click();
+  await expect(page.getByText(/^2번째 규칙: /)).toBeVisible();
+  await expect(field(2, "출발지").locator("option:checked")).toHaveText("보안 그룹 선택");
+  await expect(submit).toBeDisabled();
+  await page.getByRole("button", { name: "2번째 규칙 빼기" }).click();
+
+  // Fill the rows again.
+  await field(1, "상대 종류").selectOption({ label: "모든 주소" });
+  await addRow.click();
+  await field(2, "서비스").selectOption({ label: "PostgreSQL" });
+  await field(2, "출발지").fill("203.0.113.7");
+  await field(2, "설명").fill("사무실");
+  await addRow.click();
+  await field(3, "포트").fill("8000-8100");
+  await field(3, "상대 종류").selectOption({ label: "보안 그룹" });
   await submit.click();
   await expect(page.getByRole("tab", { name: "인바운드 (3)" })).toBeVisible();
   await expect(page.getByRole("row", { name: /PostgreSQL/ })).toContainText("203.0.113.7/32");

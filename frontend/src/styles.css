@@ -381,7 +381,7 @@
   .subnet-rows {
     grid-template-columns: 1fr 1fr;
   }
-  .subnet-rows-head {
+  .subnet-rows .subnet-rows-head {
     display: none;
   }
 }

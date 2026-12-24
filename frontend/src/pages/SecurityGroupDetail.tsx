@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import type { RuleDirection, SecurityGroupDetail as Group } from "../api";
 import { projectPath, useProject } from "../app/Layout";
@@ -24,7 +24,7 @@ function GroupPage({ groupId }: { groupId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
-  const [tab, setTab] = useState<RuleDirection | "vms">(useLocation().state?.tab === "outbound" ? "outbound" : "inbound");
+  const [tab, setTab] = useState<RuleDirection | "vms">(useSearchParams()[0].get("tab") === "outbound" ? "outbound" : "inbound");
   const detail = useQuery({
     queryKey: keys.securityGroup(projectId, groupId),
     queryFn: () => api.securityGroup(projectId, groupId),

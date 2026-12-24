@@ -1,10 +1,10 @@
-import { Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
 import { useState } from "react";
 import type { CreateImageRequest, Image } from "../api";
 import { fill, formatBytes } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import { Alert, Badge, Button, Empty, Field, IconButton, Input, Modal, Select, Spinner } from "../ui";
+import { Alert, Badge, Button, Empty, Field, Input, Modal, Select, Spinner } from "../ui";
 
 // Public cloud images that boot with cloud-init on KubeVirt.
 export const imagePresets = [
