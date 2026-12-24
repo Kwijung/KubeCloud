@@ -1,0 +1,27 @@
+# Applies the deploy branch, which CI writes, to the kvirt cluster. The repository is public, so Flux needs no
+# credentials. prune is off: Flux never deletes what disappears from the branch.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: kloudia
+  namespace: flux-system
+spec:
+  url: https://github.com/Kwijung/KubeCloud
+  ref:
+    branch: deploy
+  interval: 1m
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kloudia
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: kloudia
+  path: ./kvirt
+  interval: 10m
+  timeout: 5m
+  prune: false
+  wait: true
