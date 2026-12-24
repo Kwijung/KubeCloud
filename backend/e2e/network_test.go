@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -59,8 +60,14 @@ func TestVPCEgressDNSAndLiveMigratableDisks(t *testing.T) {
 		t.Fatalf("vpc: %v", err)
 	}
 	routes, _, _ := unstructured.NestedSlice(vpc.Object, "spec", "policyRoutes")
-	if len(routes) != 2 {
-		t.Fatalf("both concurrently created public subnets need an egress route, got %d: %v", len(routes), routes)
+	egress := 0
+	for _, r := range routes {
+		if match, _ := r.(map[string]any)["match"].(string); strings.HasPrefix(match, "ip4.src ==") { // the other is to the DNS server
+			egress++
+		}
+	}
+	if egress != 2 {
+		t.Fatalf("both concurrently created public subnets need an egress route, got %d: %v", egress, routes)
 	}
 
 	pubVM := e.createVM(t, project, name+"-pub", networkID+"-pub-a")

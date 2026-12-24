@@ -134,6 +134,7 @@ export type VirtualMachineDetail = {
   network?: Network;
   securityGroups?: SecurityGroupRef[] | null;
   floatingIp?: { id: string; address: string };
+  internalName?: string; // the VM's name inside its VPC
   events: RuntimeEvent[] | null; // null when the cluster reported none
 };
 

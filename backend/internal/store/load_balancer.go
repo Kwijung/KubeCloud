@@ -137,7 +137,8 @@ WHERE load_balancer_id = ANY($1) ORDER BY load_balancer_id, port`, ids)
 	}
 	targets, err := queryAll(ctx, q, scanLoadBalancerTarget, `
 SELECT t.load_balancer_id, t.port, t.vm_id, v.name, s.id, s.cidr, s.gateway, s.type,
-  ARRAY(SELECT o.private_ip FROM load_balancers o WHERE o.subnet_id = s.id)
+  ARRAY(SELECT o.private_ip FROM load_balancers o WHERE o.subnet_id = s.id
+    UNION SELECT d.private_ip FROM vpc_dns d WHERE d.subnet_id = s.id)
 FROM load_balancer_targets t
 JOIN virtual_machines v ON v.id = t.vm_id
 JOIN subnets s ON s.id = v.subnet_id
@@ -207,9 +208,12 @@ func (p *Postgres) ListAllLoadBalancers(ctx context.Context) ([]domain.LoadBalan
 	return p.readLoadBalancers(ctx, `ORDER BY lb.id`)
 }
 
-// ListSubnetLoadBalancerIPs lists the private IPs the subnet's load balancers hold.
-func (p *Postgres) ListSubnetLoadBalancerIPs(ctx context.Context, subnetID string) ([]string, error) {
-	return queryAll(ctx, p.pool, pgx.RowTo[string], `SELECT private_ip FROM load_balancers WHERE subnet_id = $1 ORDER BY id`, subnetID)
+// ListSubnetReservedIPs lists the private IPs the subnet's load balancers and the VPC's DNS server hold.
+func (p *Postgres) ListSubnetReservedIPs(ctx context.Context, subnetID string) ([]string, error) {
+	return queryAll(ctx, p.pool, pgx.RowTo[string], `
+SELECT private_ip FROM load_balancers WHERE subnet_id = $1
+UNION SELECT private_ip FROM vpc_dns WHERE subnet_id = $1
+ORDER BY 1`, subnetID)
 }
 
 // CreateLoadBalancer saves a load balancer with the private IP the caller picked.

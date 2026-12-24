@@ -365,7 +365,7 @@ export function VMCreate() {
                       <SecurityGroupPicker groups={vpcGroups} picked={pickedGroups.map((group) => group.id)} onChange={setGroupIds} />
                     </div>
                   )}
-                  <Alert tone="info">{networkId ? t.createDnsNote : t.createPodNetworkNote}</Alert>
+                  {networkId === "" && <Alert tone="info">{t.createPodNetworkNote}</Alert>}
                 </>
               )}
             </div>

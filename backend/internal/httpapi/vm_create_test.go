@@ -22,6 +22,7 @@ type recordingProvisioner struct {
 	volumes      volumeCalls
 	snaps        snapshotCalls
 	reverts      revertCalls
+	dnsCalls     []string
 	roots        rootCalls
 }
 

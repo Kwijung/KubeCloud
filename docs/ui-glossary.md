@@ -39,6 +39,7 @@
 | VPC 안의 주소 범위 | 서브넷 | Subnet | |
 | NAT 로 외부에 나갈 수 있는 서브넷 | 퍼블릭 서브넷 | Public subnet | 공개 서브넷 |
 | VPC 안에서만 통신하는 서브넷 | 프라이빗 서브넷 | Private subnet | 비공개 서브넷 |
+| VPC 안에서 가상 머신을 찾는 이름(`web-01.vpc.internal`) | 내부 도메인 이름 | Internal domain name | 호스트명, 프라이빗 DNS |
 | 퍼블릭 서브넷의 외부 출구 | NAT 게이트웨이 | NAT gateway | |
 | VPC 를 고르지 않았을 때 붙는 네트워크 | 기본 파드 네트워크 | Default pod network | Pod 네트워크 |
 | 방화벽 규칙 묶음 | 보안 그룹 | Security group | 보안그룹 |

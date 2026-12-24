@@ -88,7 +88,17 @@ func main() {
 			deps.NetworkProvisioner = networkProvisioner
 			deps.NetworkStatusReader = statusReader
 			// Before anything writes a subnet's reserved addresses, which would otherwise lose the load balancers'.
-			networkProvisioner.UseLoadBalancers(cfg.LoadBalancerImage, db.ListSubnetLoadBalancerIPs)
+			networkProvisioner.UseLoadBalancers(cfg.LoadBalancerImage, db.ListSubnetReservedIPs)
+			dnsImage, dnsAddress, err := cfg.VPCDNS()
+			if err != nil {
+				log.Fatalf("config: %v", err)
+			}
+			// Before anything writes a VPC's routes, which would otherwise lose the DNS server's.
+			networkProvisioner.UseVPCDNS(dnsImage, cfg.EgressGatewayImage, dnsAddress, vmDNSServers)
+			networkProvisioner.UseVPCDNSLookup(db.VPCDNSAddress)
+			provisioner.SetVPCDNSAddress(dnsAddress)
+			deps.VPCDNS = dnsImage != ""
+			log.Printf("vpc dns: image=%q address=%s", dnsImage, dnsAddress)
 			// Before serving, so VPCs from before security groups have their default group in the cluster when a
 			// VM is attached to it. A failure leaves the groups as they were; the API is still useful.
 			syncCtx, cancelSync := context.WithTimeout(context.Background(), time.Minute)
@@ -129,9 +139,11 @@ func main() {
 			log.Printf("network provisioning disabled: VPCs and subnets cannot be created, and VMs use the default pod network")
 		}
 		var loadBalancers *httpapi.LoadBalancerSync
-		handler, loadBalancers = httpapi.NewRouterWithLoadBalancerSync(deps)
+		var dns *httpapi.VPCDNSSync
+		handler, loadBalancers, dns = httpapi.NewRouterWithSyncs(deps)
 		if cfg.NetworkProvisioningEnabled {
 			go loadBalancers.Run(context.Background(), 15*time.Second)
+			go dns.Run(context.Background(), 5*time.Second)
 		}
 		log.Printf("kubevirt provisioning enabled: namespace=%s storageClass=%s", cfg.KubeVirtNamespace, cfg.KubeVirtStorageClassName)
 	}

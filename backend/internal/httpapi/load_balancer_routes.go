@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/netip"
@@ -417,31 +418,42 @@ func (s loadBalancerRoutes) createLocked(r *http.Request, request createLoadBala
 	return lb, nil
 }
 
-// pickAddress picks a free private IP. A load balancer whose pod is not up is known only to the database.
 func (s loadBalancerRoutes) pickAddress(ctx context.Context, subnet domain.Subnet) (string, *apiError) {
+	ip, err := pickSubnetAddress(ctx, s.deps, s.store, subnet)
+	if errors.Is(err, errSubnetAddresses) {
+		log.Print(err)
+		return "", errLoadBalancerProvision
+	}
+	if err != nil {
+		return "", loadBalancerError("pick an address in "+subnet.ID, err)
+	}
+	return ip, nil
+}
+
+// errSubnetAddresses is returned when the cluster does not say which addresses are in use.
+var errSubnetAddresses = errors.New("read addresses in use")
+
+// pickSubnetAddress picks a free private IP. A load balancer or DNS server whose pod is not up is known only to
+// the database.
+func pickSubnetAddress(ctx context.Context, deps Dependencies, store Store, subnet domain.Subnet) (string, error) {
 	used := map[string]bool{}
-	if s.deps.NetworkStatusReader != nil {
-		inCluster, err := s.deps.NetworkStatusReader.SubnetAddresses(ctx, subnet)
+	if deps.NetworkStatusReader != nil {
+		inCluster, err := deps.NetworkStatusReader.SubnetAddresses(ctx, subnet)
 		if err != nil {
-			log.Printf("read addresses in use in subnet %s: %v", subnet.ID, err)
-			return "", errLoadBalancerProvision
+			return "", fmt.Errorf("%w in subnet %s: %v", errSubnetAddresses, subnet.ID, err)
 		}
 		for ip := range inCluster {
 			used[ip] = true
 		}
 	}
-	saved, err := s.store.ListSubnetLoadBalancerIPs(ctx, subnet.ID)
+	saved, err := store.ListSubnetReservedIPs(ctx, subnet.ID)
 	if err != nil {
-		return "", loadBalancerError("list load balancer addresses of "+subnet.ID, err)
+		return "", err
 	}
 	for _, ip := range saved {
 		used[ip] = true
 	}
-	ip, err := kubevirt.PickLoadBalancerIP(subnet, used)
-	if err != nil {
-		return "", loadBalancerError("pick an address in "+subnet.ID, err)
-	}
-	return ip, nil
+	return kubevirt.PickLoadBalancerIP(subnet, used)
 }
 
 // lock takes the lock of the VPC of the request's load balancer and returns the load balancer as it is then.

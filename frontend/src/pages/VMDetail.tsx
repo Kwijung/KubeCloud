@@ -330,6 +330,7 @@ function NetworkTab({ projectId, data, subnetLabel }: { projectId: string; data:
             { label: t.detailSubnet, value: subnetLabel },
             { label: t.detailGateway, value: subnet?.gateway ?? "" },
             { label: t.detailIp, value: data.vmiIp },
+            { label: t.detailInternalName, value: data.internalName && <span className="mono">{data.internalName}</span> },
             {
               label: t.navFloatingIps,
               value: floatingIp && (

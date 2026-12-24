@@ -190,6 +190,8 @@ type VirtualMachineProvisioningPlan struct {
 	VirtualMachine VirtualMachine
 	Image          Image
 	Subnet         *Subnet
+	// VPCDNS is set when the VPC has a DNS server for the VM to ask.
+	VPCDNS         bool
 	SecurityGroups []SecurityGroupRef
 	CloudInit      *CloudInitConfig
 	// Volumes are attached from the start.
@@ -213,6 +215,8 @@ type VirtualMachineDetail struct {
 	// Subnet and Network describe where the VM is attached; both are nil for a VM on the pod network.
 	Subnet  *Subnet  `json:"subnet,omitempty"`
 	Network *Network `json:"network,omitempty"`
+	// InternalName is the VM's name inside its VPC; empty when the VPC has no DNS server yet.
+	InternalName string `json:"internalName,omitempty"`
 	// SecurityGroups is empty for a VM on the pod network and for one created before security groups existed.
 	SecurityGroups []SecurityGroupRef `json:"securityGroups"`
 	FloatingIP     *FloatingIPRef     `json:"floatingIp,omitempty"`
