@@ -14,21 +14,21 @@ import (
 // process's target states from the state file: without them every target would start as not checked yet.
 // Connections are not logged: the API reads the target states from the last lines of the pod's log.
 //
-// The numbers belong together with the pod's memory limit of 512Mi. Most of the memory of a connection whose
-// receiver has stopped reading is in kernel socket buffers, which count toward that limit: about 100 KB for a
-// download, 140 KB for an upload. Measured with 512 MB: 2000 stalled downloads 223 MB, uploads 280 MB, both ways
-// at once 362 MB, and 414 MB at most when 2000 new downloads stalled after each of 4 reloads. Downloads are held
-// down by notsent-lowat, which leaves a fast one its window. Uploads have only the receive buffer for that, which
-// limits one connection to about 1.2 MB/s at a round trip of 30 ms. Each thread takes memory too, and HAProxy
-// would start one for every core of the node.
+// The numbers belong together with the pod's memory limit of 512Mi. A connection whose receiver has stopped
+// reading fills kernel socket buffers, which count toward it. Measured with 1000 connections: 106 KB for a
+// download, 141 KB for an upload, 229 KB when both ways stall, and 18 MB for HAProxy itself. That makes an
+// estimated 225, 293 and 465 MB for maxconn of them. Downloads are held down by notsent-lowat, which leaves a fast
+// one its window. Uploads have only the receive buffer for that, which limits one connection to about 1.2 MB/s at a
+// round trip of 30 ms. Each thread takes memory too, and HAProxy would start one for every core of the node.
 //
-// An idle connection may stay for an hour. The kernel's own keepalive starts after two, so it is set lower, to
-// find peers that are gone. A connection one side has closed gets a minute: the other side may be a hung server.
+// An idle connection may stay for an hour, with keepalives to find peers that are gone. On the target's side
+// tcp-ut below ends a connection a minute after its last answer, so several probes have to fit in that. A
+// connection one side has closed gets a minute: the other side may be a hung server.
 const loadBalancerConfigHeader = `global
   maxconn 2000
   nbthread 4
   mworker-max-reloads 4
-  max-spread-checks 1000
+  max-spread-checks 100
   tune.notsent-lowat.client 16384
   tune.notsent-lowat.server 16384
   tune.rcvbuf.client 32768
@@ -47,7 +47,8 @@ defaults
   option clitcpka
   option srvtcpka
   clitcpka-idle 2m
-  srvtcpka-idle 2m
+  srvtcpka-idle 20s
+  srvtcpka-intvl 10s
   load-server-state-from-file global
 `
 
@@ -55,9 +56,10 @@ defaults
 // every 5 seconds as "KLB <port>/<vm id> <state>". A config HAProxy refuses is tried once and the running one
 // kept. A stop comes as USR1, the HAProxy image's stop signal, or as TERM.
 //
-// Old processes keep their connections after a reload, and each may have maxconn of them. With more than 2000 in
-// all (4000 sockets, one to the client and one to the target), only the last old process is kept, so there are
-// never more than 4000, which is what the pod's memory is enough for.
+// Old processes keep their connections after a reload, unless more than 200 MB is in use: then they are closed, as
+// 200 MB, 15 MB for the new process and an estimated 275 MB for 2000 stalled uploads just fit in 512 MB. This does
+// not cover 2000 new connections stalled both ways, nor kept connections that stall later. Not knowing the use
+// counts as too much.
 //
 // The state query prints servers only (type 4): their status is in column 18, and column 37 has INI until the
 // first check.
@@ -74,11 +76,11 @@ while kill -0 $pid 2>/dev/null; do
     if haproxy -c -q -f /tmp/seen.cfg; then
       query "show servers state" > /tmp/server-state.new
       if [ -s /tmp/server-state.new ]; then mv /tmp/server-state.new /tmp/server-state; fi
-      sockets=$(awk '$4 != "0A" && $4 != "06"' /proc/net/tcp | wc -l)
-      if [ $sockets -gt 4000 ]; then
-        sed 's/^  mworker-max-reloads .*/  mworker-max-reloads 1/' /tmp/seen.cfg > /tmp/live.cfg
-      else
-        cp /tmp/seen.cfg /tmp/live.cfg
+      cp /tmp/seen.cfg /tmp/live.cfg
+      used=$(cat /sys/fs/cgroup/memory.current)
+      if [ "${used:-999999999}" -gt 209715200 ]; then
+        sed -i 's/^  mworker-max-reloads .*/  mworker-max-reloads 0/' /tmp/live.cfg
+        echo "memory is short, closing the connections of old processes"
       fi
       kill -USR2 $pid
       echo "reload requested"

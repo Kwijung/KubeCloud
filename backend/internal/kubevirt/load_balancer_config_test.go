@@ -38,7 +38,7 @@ func TestLoadBalancerConfigGlobals(t *testing.T) {
 	for _, line := range []string{
 		"maxconn 2000", "nbthread 4", "mworker-max-reloads 4", "tune.notsent-lowat.client 16384", "tune.notsent-lowat.server 16384",
 		"tune.rcvbuf.client 32768", "tune.rcvbuf.server 16384",
-		"timeout tunnel 1h", "timeout client-fin 1m", "timeout server-fin 1m", "option clitcpka", "option srvtcpka",
+		"timeout tunnel 1h", "timeout client-fin 1m", "timeout server-fin 1m", "option clitcpka", "option srvtcpka", "srvtcpka-idle 20s", "srvtcpka-intvl 10s", "max-spread-checks 100",
 		"stats socket ipv4@127.0.0.1:9999 level user", "server-state-file /tmp/server-state", "load-server-state-from-file global",
 	} {
 		if !strings.Contains(got, "\n  "+line+"\n") {
