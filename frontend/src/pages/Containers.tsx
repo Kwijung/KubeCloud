@@ -154,8 +154,7 @@ export function Containers() {
                       <td className="col-check">
                         <input
                           type="checkbox"
-                          // Another VPC can have a container of the same name.
-                          aria-label={fill(t.vmSelect, { name: `${c.networkName} ${c.name}` })}
+                          aria-label={fill(t.vmSelect, { name: c.name })}
                           checked={selection.isPicked(c)}
                           onChange={() => selection.toggle(c)}
                         />

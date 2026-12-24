@@ -264,7 +264,7 @@ func (c *Container) SetState(pod *ContainerPod) {
 			c.Status = ContainerStopping
 		}
 		return
-	case pod == nil && c.Ended != nil:
+	case c.Ended != nil && !c.Current(pod): // its pod is gone or goes
 		code := *c.Ended
 		c.Status, c.ExitCode = ContainerExited, &code
 		return

@@ -109,6 +109,7 @@ func TestContainerState(t *testing.T) {
 		{"evicted", never, &ContainerPod{Generation: 2, Failed: true, Message: "node was low on memory"}, "Error", ReasonEvicted, -1},
 		{"node disk full", running, &ContainerPod{Generation: 2, Failed: true, Message: "The node was low on resource: ephemeral-storage. "}, "Error", ReasonEvicted, -1},
 		{"ended, pod gone since", with(func(c *Container) { c.RestartPolicy, c.Ended = RestartNever, new(int) }), nil, "Exited", "", 0},
+		{"ended, pod goes", with(func(c *Container) { c.Ended = new(int) }), &ContainerPod{Generation: 2, Terminating: true}, "Exited", "", 0},
 		{"pod gone, runs again", running, nil, "Creating", "", -1},
 		{"pod gone, never", never, nil, "Error", ReasonLost, -1},
 		{"not launched, never", with(func(c *Container) { c.Launched, c.RestartPolicy = false, RestartNever }), nil, "Creating", "", -1},

@@ -23,7 +23,7 @@ const shot = async (page: Page, name: string) => {
 };
 
 async function serve(page: Page, containers: Fields[], health: Record<string, boolean> = {}) {
-  const state = { containers, calls: [] as { call: string; body?: unknown }[], attachFails: false, log: "started\nGET / 200\n" };
+  const state = { containers, calls: [] as { call: string; body?: unknown }[], attachFails: false, logFails: false, log: "started\nGET / 200\n" };
   await page.addInitScript(() => window.localStorage.setItem("kloudia-language", "ko"));
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
@@ -76,6 +76,9 @@ async function serve(page: Page, containers: Fields[], health: Record<string, bo
       return route.fulfill({ status: 404, json: { error: { code: "CONTAINER_NOT_FOUND", message: "" } } });
     }
     if (found && action === "logs") {
+      if (state.logFails) {
+        return route.fulfill({ status: 502, json: { error: { code: "CONTAINER_LOGS_UNAVAILABLE", message: "" } } });
+      }
       return route.fulfill({ contentType: "text/plain", body: state.log });
     }
     if (found && method === "GET") {
@@ -102,7 +105,7 @@ test("the list says why, and acts on the containers an action fits", async ({ pa
   const state = await serve(page, [
     container("web", { floatingIp: { id: "ip-1", address: "203.0.113.9" } }),
     container("api", { status: "Restarting", exitCode: 1, restartCount: 7, image: "ghcr.io/acme/api:2.4.0" }),
-    container("db-migrate", { status: "Exited", exitCode: 0, cpuMillis: 250, memoryBytes: GB / 2, restartPolicy: "never" }),
+    container("db-migrate", { status: "Exited", exitCode: 0, cpuMillis: 250, memoryBytes: 1.25 * GB, restartPolicy: "never" }),
     container("worker", { status: "Error", reason: "IMAGE_PULL_FAILED" }),
     container("old-test", { status: "Stopped" }),
   ]);
@@ -114,14 +117,14 @@ test("the list says why, and acts on the containers an action fits", async ({ pa
   await expect(row("web")).toContainText("203.0.113.9");
   await expect(row("api")).toContainText("종료 코드 1, 7번째");
   await expect(row("db-migrate")).toContainText("종료됨종료 코드 0");
-  await expect(row("db-migrate")).toContainText("0.25 vCPU · 512 MB");
+  await expect(row("db-migrate")).toContainText("0.25 vCPU · 1.25 GB");
   await expect(row("worker")).toContainText("이미지를 받지 못함");
 
   await field(page, "상태 필터").selectOption({ label: "오류" });
   await expect(page.getByRole("checkbox", { name: /선택$/ })).toHaveCount(2);
   await field(page, "상태 필터").selectOption({ label: "모든 상태" });
   for (const name of ["web", "db-migrate", "old-test"]) {
-    await page.getByRole("checkbox", { name: `app ${name} 선택` }).check();
+    await page.getByRole("checkbox", { name: `${name} 선택` }).check();
   }
   await expect(page.getByText("3개 선택됨")).toBeVisible();
   await shot(page, "ctr-list");
@@ -275,6 +278,13 @@ test("the log is read again while the container runs, and the console sends its 
   await page.goto("/projects/p/containers/id-web/logs");
   const log = page.getByLabel("로그", { exact: true }).and(page.locator("pre"));
   await expect(log).toHaveText("started\nGET / 200\n");
+  // A failure goes away with the next answer, also when the new run has printed nothing yet.
+  state.logFails = true;
+  await expect(page.getByText("로그를 읽지 못했습니다")).toBeVisible();
+  state.logFails = false;
+  state.log = "";
+  await expect(page.getByText("아직 출력이 없습니다")).toBeVisible();
+  await expect(page.getByText("로그를 읽지 못했습니다")).toBeHidden();
   state.log = "started\n\u001b[32mGET /new 200\u001b[0m\n";
   await expect(log).toHaveText("started\nGET /new 200\n");
   await shot(page, "ctr-logs");

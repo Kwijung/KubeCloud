@@ -347,7 +347,7 @@ function ImageDialog({ projectId, c, onClose }: { projectId: string; c: Containe
             />
           )}
         </Field>
-        <p style={{ margin: 0 }}>{t.ctrImageChangeNote}</p>
+        {c.status !== "Stopped" && <p style={{ margin: 0 }}>{t.ctrImageChangeNote}</p>}
         {save.isError && <Alert tone="error">{errorText(save.error)}</Alert>}
       </form>
     </Modal>
