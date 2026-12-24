@@ -289,7 +289,7 @@ spec:
           value: "true"
         - name: KLOUDIA_OVN_EXTERNAL_NETWORK
           value: ovn-vpc-external-network
-        image: ghcr.io/kwijung/kloudia-api:4b9c3fd10ff3072c7b177b143fd014cdaf4d6d1c
+        image: ghcr.io/kwijung/kloudia-api:574776331daec6b974c40250d6654dd4178151fa
         imagePullPolicy: IfNotPresent
         name: api
         ports:
@@ -353,7 +353,7 @@ spec:
         app.kubernetes.io/name: kloudia-web
     spec:
       containers:
-      - image: ghcr.io/kwijung/kloudia-web:4b9c3fd10ff3072c7b177b143fd014cdaf4d6d1c
+      - image: ghcr.io/kwijung/kloudia-web:574776331daec6b974c40250d6654dd4178151fa
         imagePullPolicy: IfNotPresent
         name: web
         ports:
