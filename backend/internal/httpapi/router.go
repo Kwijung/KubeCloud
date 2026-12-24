@@ -89,7 +89,7 @@ type Store interface {
 	GetLoadBalancer(ctx context.Context, projectID, id string) (domain.LoadBalancer, error)
 	ListLoadBalancersOfVM(ctx context.Context, projectID, vmID string) ([]domain.LoadBalancer, error)
 	ListAllLoadBalancers(ctx context.Context) ([]domain.LoadBalancer, error)
-	ListSubnetLoadBalancerIPs(ctx context.Context, subnetID string) ([]string, error)
+	ListSubnetReservedIPs(ctx context.Context, subnetID string) ([]string, error)
 	CreateLoadBalancer(ctx context.Context, projectID, subnetID, name, privateIP string, listeners []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error)
 	ReplaceLoadBalancerListeners(ctx context.Context, projectID, id string, listeners []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error)
 	// MarkLoadBalancerDeleting comes before DeleteLoadBalancer, which only removes the record.
@@ -97,6 +97,13 @@ type Store interface {
 	DeleteLoadBalancer(ctx context.Context, projectID, id string) error
 	// RemoveLoadBalancerTarget takes a VM out of every load balancer.
 	RemoveLoadBalancerTarget(ctx context.Context, projectID, vmID string) error
+	ListVPCDNS(ctx context.Context) ([]domain.VPCDNS, error)
+	// GetVPCDNS returns a VPC's DNS server, or ErrNotFound when it has none.
+	GetVPCDNS(ctx context.Context, networkID string) (domain.VPCDNS, error)
+	// ListNetworksWithoutDNS lists the VPCs that have a subnet but no DNS server.
+	ListNetworksWithoutDNS(ctx context.Context) ([]domain.Network, error)
+	SaveVPCDNS(ctx context.Context, networkID, subnetID, privateIP string) error
+	DeleteVPCDNS(ctx context.Context, networkID string) error
 	// ListTargetSecurityGroups returns the security groups of VMs, as far as domain.InboundAllowed needs them.
 	ListTargetSecurityGroups(ctx context.Context, projectID string, vmIDs []string) (map[string][]domain.SecurityGroupDetail, error)
 }
@@ -112,6 +119,8 @@ type Provisioner interface {
 	StartVirtualMachine(ctx context.Context, vm domain.VirtualMachine) error
 	StopVirtualMachine(ctx context.Context, vm domain.VirtualMachine) error
 	RestartVirtualMachine(ctx context.Context, vm domain.VirtualMachine) error
+	// SetVirtualMachineDNS makes a VM ask its VPC's DNS server from its next start on, or no longer.
+	SetVirtualMachineDNS(ctx context.Context, vm domain.VirtualMachine, vpcDNS bool) error
 	CreateVolume(ctx context.Context, v domain.Volume) error
 	DeleteVolume(ctx context.Context, v domain.Volume) error
 	AttachVolume(ctx context.Context, vmID string, v domain.Volume) error
@@ -189,6 +198,9 @@ func (noopProvisioner) RestartVirtualMachine(context.Context, domain.VirtualMach
 	return nil
 }
 
+func (noopProvisioner) SetVirtualMachineDNS(context.Context, domain.VirtualMachine, bool) error {
+	return nil
+}
 func (noopProvisioner) CreateVolume(context.Context, domain.Volume) error          { return nil }
 func (noopProvisioner) DeleteVolume(context.Context, domain.Volume) error          { return nil }
 func (noopProvisioner) AttachVolume(context.Context, string, domain.Volume) error  { return nil }
@@ -249,6 +261,11 @@ type NetworkProvisioner interface {
 	ApplyLoadBalancer(ctx context.Context, lb domain.LoadBalancer, subnet domain.Subnet, ovnVPCName string) error
 	// DeleteLoadBalancer returns once the load balancer is gone. It can be repeated after a failure.
 	DeleteLoadBalancer(ctx context.Context, lb domain.LoadBalancer, subnet domain.Subnet, ovnVPCName string) error
+	// ApplyVPCDNS writes a VPC's DNS server, which the store must have already, with these records.
+	ApplyVPCDNS(ctx context.Context, d domain.VPCDNS, records []domain.DNSRecord) error
+	// DeleteVPCDNS returns once the server is gone. ReleaseVPCDNS frees its address after the store forgot it.
+	DeleteVPCDNS(ctx context.Context, d domain.VPCDNS) error
+	ReleaseVPCDNS(ctx context.Context, d domain.VPCDNS) error
 }
 
 type noopNetworkProvisioner struct{}
@@ -276,6 +293,11 @@ func (noopNetworkProvisioner) ApplyLoadBalancer(context.Context, domain.LoadBala
 func (noopNetworkProvisioner) DeleteLoadBalancer(context.Context, domain.LoadBalancer, domain.Subnet, string) error {
 	return nil
 }
+func (noopNetworkProvisioner) ApplyVPCDNS(context.Context, domain.VPCDNS, []domain.DNSRecord) error {
+	return nil
+}
+func (noopNetworkProvisioner) DeleteVPCDNS(context.Context, domain.VPCDNS) error  { return nil }
+func (noopNetworkProvisioner) ReleaseVPCDNS(context.Context, domain.VPCDNS) error { return nil }
 func (noopNetworkProvisioner) CreateSubnet(context.Context, string, domain.Subnet, []domain.Subnet) error {
 	return nil
 }
@@ -347,6 +369,8 @@ type Dependencies struct {
 	// VPCNetworkingUnavailable is set when VMs are provisioned but VPC networking (kube-ovn) is not: a VM
 	// attached to a subnet would never start, so VM creation with a subnet is refused.
 	VPCNetworkingUnavailable bool
+	// VPCDNS gives every VPC a DNS server that knows its VMs by name.
+	VPCDNS bool
 	// BootLogReader serves the VM boot log; nil answers 501.
 	BootLogReader BootLogReader
 	// ImageCache imports newly registered images into the cluster; nil keeps images download-only.
@@ -380,13 +404,13 @@ func NewRouterWithProvisionerStatusReaderAndConsoleStreamer(version string, stor
 }
 
 func NewRouterWithDependencies(deps Dependencies) http.Handler {
-	router, _ := NewRouterWithLoadBalancerSync(deps)
+	router, _, _ := NewRouterWithSyncs(deps)
 	return router
 }
 
-// NewRouterWithLoadBalancerSync also returns the loop that keeps load balancers up to date. It shares the VPC
-// locks of the router's handlers, so the two never change a VPC at the same time.
-func NewRouterWithLoadBalancerSync(deps Dependencies) (http.Handler, *LoadBalancerSync) {
+// NewRouterWithSyncs also returns the loops that keep load balancers and DNS servers up to date. They share the
+// VPC locks of the router's handlers, so no two change a VPC at the same time.
+func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VPCDNSSync) {
 	version := deps.Version
 	store := deps.Store
 	provisioner := deps.Provisioner
@@ -409,6 +433,7 @@ func NewRouterWithLoadBalancerSync(deps Dependencies) (http.Handler, *LoadBalanc
 	vmLocks := &vpcLocks{}
 	floatingIPs := floatingIPRoutes{deps, store, networkProvisioner, locks}
 	loadBalancers := loadBalancerRoutes{deps, store, networkProvisioner, locks, &sync.Map{}}
+	dns := vpcDNS{deps, store, networkProvisioner, locks, &sync.Map{}}
 	router := chi.NewRouter()
 	router.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"http://localhost:5173", "http://localhost:5174", "http://127.0.0.1:5173", "http://127.0.0.1:5174"},
@@ -577,7 +602,7 @@ func NewRouterWithLoadBalancerSync(deps Dependencies) (http.Handler, *LoadBalanc
 			writeError(w, http.StatusInternalServerError, "VM_DETAIL_UNAVAILABLE", "failed to read virtual machine detail")
 			return
 		}
-		attachVirtualMachineNetwork(r.Context(), store, vm, &detail)
+		attachVirtualMachineNetwork(r.Context(), store, dns, vm, &detail)
 		detail.SecurityGroups, err = store.ListVirtualMachineSecurityGroups(r.Context(), vm.ProjectID, vm.ID)
 		if err != nil {
 			// An empty list would say the VM is open to everything.
@@ -696,6 +721,11 @@ func NewRouterWithLoadBalancerSync(deps Dependencies) (http.Handler, *LoadBalanc
 			newVolumes[i].VMID = plan.VirtualMachine.ID
 		}
 		plan.Volumes = newVolumes
+		if plan.Subnet != nil && deps.VPCDNS {
+			// Without a server yet the VM starts with the outside servers; the sync loop changes it later.
+			_, err := store.GetVPCDNS(r.Context(), plan.Subnet.NetworkID)
+			plan.VPCDNS = err == nil
+		}
 		if provisioner != nil {
 			if err := provisioner.CreateVirtualMachine(r.Context(), plan); err != nil {
 				removeVolumes(r.Context(), store, provisioner, newVolumes)
@@ -984,6 +1014,9 @@ func NewRouterWithLoadBalancerSync(deps Dependencies) (http.Handler, *LoadBalanc
 			}
 			subnets = append(subnets, subnet)
 		}
+		if len(subnets) > 0 {
+			dns.ensureLater(r.Context(), network)
+		}
 		writeJSON(w, http.StatusCreated, map[string]any{"data": struct {
 			domain.Network
 			Subnets []domain.Subnet `json:"subnets"`
@@ -1093,6 +1126,7 @@ func NewRouterWithLoadBalancerSync(deps Dependencies) (http.Handler, *LoadBalanc
 			apiErr.write(w)
 			return
 		}
+		dns.ensureLater(r.Context(), network)
 		writeJSON(w, http.StatusCreated, map[string]any{"data": subnet})
 	})
 
@@ -1135,7 +1169,16 @@ func NewRouterWithLoadBalancerSync(deps Dependencies) (http.Handler, *LoadBalanc
 			writeError(w, http.StatusInternalServerError, "SUBNET_DELETE_FAILED", "failed to delete subnet")
 			return
 		}
-		if _, err := store.DeleteSubnet(r.Context(), projectID, subnetID); err != nil {
+		_, err = store.DeleteSubnet(r.Context(), projectID, subnetID)
+		if errors.Is(err, storepkg.ErrSubnetHostsDNS) {
+			if err := dns.leave(r.Context(), network, subnet.ID); err != nil {
+				log.Printf("move dns server out of subnet %s: %v", subnet.ID, err)
+				writeError(w, http.StatusBadGateway, "SUBNET_DEPROVISION_FAILED", "failed to move the vpc's dns server out of the subnet")
+				return
+			}
+			_, err = store.DeleteSubnet(r.Context(), projectID, subnetID)
+		}
+		if err != nil {
 			switch {
 			case errors.Is(err, storepkg.ErrNotFound):
 				writeError(w, http.StatusNotFound, "SUBNET_NOT_FOUND", "subnet was not found")
@@ -1161,7 +1204,9 @@ func NewRouterWithLoadBalancerSync(deps Dependencies) (http.Handler, *LoadBalanc
 	floatingIPs.register(router)
 	loadBalancers.register(router)
 
-	return router, &LoadBalancerSync{routes: loadBalancers, logged: map[string]time.Time{}, waited: map[string]int{}}
+	return router,
+		&LoadBalancerSync{routes: loadBalancers, failures: failureLog{"load balancer sync", map[string]time.Time{}}, waited: map[string]int{}},
+		&VPCDNSSync{dns: dns, vms: provisioner, failures: failureLog{"dns sync", map[string]time.Time{}}}
 }
 
 var linuxUsername = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
@@ -1174,7 +1219,7 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 
 // attachVirtualMachineNetwork fills in the subnet and VPC a VM is attached to. A lookup failure leaves them
 // empty instead of failing the detail view, since the runtime detail is still useful on its own.
-func attachVirtualMachineNetwork(ctx context.Context, store Store, vm domain.VirtualMachine, detail *domain.VirtualMachineDetail) {
+func attachVirtualMachineNetwork(ctx context.Context, store Store, dns vpcDNS, vm domain.VirtualMachine, detail *domain.VirtualMachineDetail) {
 	if vm.SubnetID == "" {
 		return
 	}
@@ -1190,6 +1235,7 @@ func attachVirtualMachineNetwork(ctx context.Context, store Store, vm domain.Vir
 		return
 	}
 	detail.Network = &network
+	detail.InternalName = dns.internalName(ctx, network.ID, vm.ID)
 }
 
 func writeError(w http.ResponseWriter, status int, code string, message string) {

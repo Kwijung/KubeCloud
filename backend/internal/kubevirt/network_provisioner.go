@@ -21,8 +21,11 @@ type NetworkProvisioner struct {
 	floatingIPs FloatingIPLookup
 	// loadBalancerImage runs load balancers; empty when they are not set up.
 	loadBalancerImage string
-	// loadBalancerIPs lists the private IPs of a subnet's load balancers; nil when there are none to keep.
-	loadBalancerIPs func(ctx context.Context, subnetID string) ([]string, error)
+	// reservedIPs lists the private IPs a subnet's load balancers and DNS server hold; nil when there are none.
+	reservedIPs func(ctx context.Context, subnetID string) ([]string, error)
+	// dns is how VPC DNS servers are made, and dnsLookup finds a VPC's; nil when there are none.
+	dns       *vpcDNS
+	dnsLookup func(ctx context.Context, ovnVPCName string) (string, error)
 	// leftovers keeps DeleteLeftoverFloatingIPs from deleting what an attach is just making.
 	leftovers sync.Mutex
 }
@@ -81,7 +84,7 @@ func (p *NetworkProvisioner) CreateSubnet(ctx context.Context, ovnVPCName string
 	if p == nil || p.applier == nil {
 		return errors.New("kubevirt applier is not configured")
 	}
-	reserved, err := p.lookUpLoadBalancerIPs(ctx, subnet)
+	reserved, err := p.lookUpReservedIPs(ctx, subnet)
 	if err != nil {
 		return err
 	}
@@ -194,7 +197,11 @@ func (p *NetworkProvisioner) patchEgressRoutes(ctx context.Context, ovnVPCName s
 func (p *NetworkProvisioner) patchEgressRoutesFor(ctx context.Context, ovnVPCName string, publicSubnets []domain.Subnet, attached []domain.FloatingIP) error {
 	anchor, ok := domain.NATGatewayAnchor(publicSubnets)
 	if !ok {
-		return p.applier.PatchVPCRoutes(ctx, BuildVPCEgressRoutePatch(ovnVPCName, "", nil))
+		patch := BuildVPCEgressRoutePatch(ovnVPCName, "", nil)
+		if err := p.addDNSRoute(ctx, ovnVPCName, patch); err != nil {
+			return err
+		}
+		return p.applier.PatchVPCRoutes(ctx, patch)
 	}
 	lanIP, err := natGatewayLanIP(anchor)
 	if err != nil {
@@ -206,6 +213,9 @@ func (p *NetworkProvisioner) patchEgressRoutesFor(ctx context.Context, ovnVPCNam
 	}
 	patch := BuildVPCEgressRoutePatch(ovnVPCName, lanIP, cidrs)
 	if err := addFloatingIPRoutes(patch, anchor, attached); err != nil {
+		return err
+	}
+	if err := p.addDNSRoute(ctx, ovnVPCName, patch); err != nil {
 		return err
 	}
 	return p.applier.PatchVPCRoutes(ctx, patch)

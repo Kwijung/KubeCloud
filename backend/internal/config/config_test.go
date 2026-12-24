@@ -157,3 +157,19 @@ func TestLoadReadsSnapshotClass(t *testing.T) {
 		t.Fatalf("snapshot class %q", cfg.SnapshotClass)
 	}
 }
+
+func TestVPCDNS(t *testing.T) {
+	if image, address, err := Load().VPCDNS(); err != nil || image != "registry.k8s.io/coredns/coredns:v1.12.1" || address != "198.18.0.53" {
+		t.Errorf("default: %q %q %v", image, address, err)
+	}
+	t.Setenv("KLOUDIA_VPC_DNS_IMAGE", "none")
+	if image, address, err := Load().VPCDNS(); err != nil || image != "" || address != "198.18.0.53" {
+		t.Errorf("off: %q %q %v", image, address, err)
+	}
+	for _, bad := range []string{"dns", "10.0.0.53", "::1", "127.0.0.53"} {
+		t.Setenv("KLOUDIA_VPC_DNS_ADDRESS", bad)
+		if _, address, err := Load().VPCDNS(); err == nil {
+			t.Errorf("%s accepted as %s", bad, address)
+		}
+	}
+}

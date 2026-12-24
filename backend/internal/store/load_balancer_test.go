@@ -100,7 +100,7 @@ func TestLoadBalancerLifecycle(t *testing.T) {
 	if lbs, err := db.ListLoadBalancersOfVM(ctx, "platform", vm2); err != nil || len(lbs) != 1 || lbs[0].ID != lb.ID {
 		t.Errorf("of vm: %v %v", lbs, err)
 	}
-	if ips, err := db.ListSubnetLoadBalancerIPs(ctx, subnet.ID); err != nil || len(ips) != 1 || ips[0] != "10.51.1.10" {
+	if ips, err := db.ListSubnetReservedIPs(ctx, subnet.ID); err != nil || len(ips) != 1 || ips[0] != "10.51.1.10" {
 		t.Errorf("ips %v %v", ips, err)
 	}
 	all, err := db.ListAllLoadBalancers(ctx)
@@ -403,7 +403,7 @@ func TestLoadBalancerMarkedDeleting(t *testing.T) {
 	if _, err := db.ReplaceLoadBalancerListeners(ctx, "platform", lb.ID, []domain.LoadBalancerListenerInput{listener(81, 81)}); !errors.Is(err, ErrLoadBalancerDeleting) {
 		t.Errorf("replace while deleting: %v", err)
 	}
-	if ips, err := db.ListSubnetLoadBalancerIPs(ctx, subnet.ID); err != nil || len(ips) != 1 {
+	if ips, err := db.ListSubnetReservedIPs(ctx, subnet.ID); err != nil || len(ips) != 1 {
 		t.Errorf("reserved while deleting: %v %v", ips, err)
 	}
 	if err := db.ApplySchema(ctx); err != nil {

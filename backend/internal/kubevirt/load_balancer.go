@@ -20,20 +20,20 @@ var ErrNoLoadBalancerAddress = errors.New("the subnet has no free address for a 
 // loadBalancerIDLabel is on a load balancer's objects and pod.
 const loadBalancerIDLabel = "kloudia.io/load-balancer-id"
 
-// UseLoadBalancers sets the HAProxy image and how to look up the private IPs of a subnet's load balancers: a
+// UseLoadBalancers sets the HAProxy image and how to look up the private IPs held in a subnet by load balancers and the VPC's DNS server: a
 // subnet's reserved addresses are written as one list, so every writer has to include them.
 func (p *NetworkProvisioner) UseLoadBalancers(image string, ips func(ctx context.Context, subnetID string) ([]string, error)) {
-	p.loadBalancerImage, p.loadBalancerIPs = image, ips
+	p.loadBalancerImage, p.reservedIPs = image, ips
 }
 
-// lookUpLoadBalancerIPs lists the addresses to reserve in a subnet for its load balancers.
-func (p *NetworkProvisioner) lookUpLoadBalancerIPs(ctx context.Context, subnet domain.Subnet) ([]string, error) {
-	if p.loadBalancerIPs == nil {
+// lookUpReservedIPs lists the addresses to reserve in a subnet for its load balancers and DNS server.
+func (p *NetworkProvisioner) lookUpReservedIPs(ctx context.Context, subnet domain.Subnet) ([]string, error) {
+	if p.reservedIPs == nil {
 		return nil, nil
 	}
-	ips, err := p.loadBalancerIPs(ctx, subnet.ID)
+	ips, err := p.reservedIPs(ctx, subnet.ID)
 	if err != nil {
-		return nil, fmt.Errorf("list load balancer addresses: %w", err)
+		return nil, fmt.Errorf("list reserved addresses: %w", err)
 	}
 	return slices.Clone(ips), nil
 }
@@ -178,7 +178,7 @@ func (p *NetworkProvisioner) ApplyLoadBalancer(ctx context.Context, lb domain.Lo
 	if addr, err := netip.ParseAddr(lb.PrivateIP); err != nil || !addr.Is4() {
 		return fmt.Errorf("load balancer %s has invalid address %q", lb.ID, lb.PrivateIP)
 	}
-	reserved, err := p.lookUpLoadBalancerIPs(ctx, subnet)
+	reserved, err := p.lookUpReservedIPs(ctx, subnet)
 	if err != nil {
 		return err
 	}
@@ -223,7 +223,7 @@ func (p *NetworkProvisioner) DeleteLoadBalancer(ctx context.Context, lb domain.L
 	if err := p.applier.Delete(ctx, securityGroupReference(lb.OVNName)); err != nil {
 		return fmt.Errorf("delete security group: %w", err)
 	}
-	reserved, err := p.lookUpLoadBalancerIPs(ctx, subnet)
+	reserved, err := p.lookUpReservedIPs(ctx, subnet)
 	if err != nil {
 		return err
 	}

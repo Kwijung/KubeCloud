@@ -38,7 +38,7 @@ func (s *fakeCatalogStore) read(lb domain.LoadBalancer) domain.LoadBalancer {
 				for _, subnet := range s.subnets {
 					if vm.ID == t.VMID && subnet.ID == vm.SubnetID {
 						t.Subnet = subnet
-						t.ReservedIPs, _ = s.ListSubnetLoadBalancerIPs(context.Background(), subnet.ID)
+						t.ReservedIPs, _ = s.ListSubnetReservedIPs(context.Background(), subnet.ID)
 					}
 				}
 			}
@@ -93,11 +93,16 @@ func (s *fakeCatalogStore) ListAllLoadBalancers(context.Context) ([]domain.LoadB
 	return all, nil
 }
 
-func (s *fakeCatalogStore) ListSubnetLoadBalancerIPs(_ context.Context, subnetID string) ([]string, error) {
+func (s *fakeCatalogStore) ListSubnetReservedIPs(_ context.Context, subnetID string) ([]string, error) {
 	var ips []string
 	for _, lb := range s.loadBalancers {
 		if lb.SubnetID == subnetID {
 			ips = append(ips, lb.PrivateIP)
+		}
+	}
+	for _, d := range s.dns {
+		if d.Subnet.ID == subnetID {
+			ips = append(ips, d.PrivateIP)
 		}
 	}
 	return ips, nil
@@ -288,7 +293,7 @@ func newLBFixture(t *testing.T, change func(*Dependencies)) lbFixture {
 		deps = d
 	})
 	f.store.subnets[1].CIDR = "10.20.2.0/24"
-	router, sync := NewRouterWithLoadBalancerSync(*deps)
+	router, sync, _ := NewRouterWithSyncs(*deps)
 	f.router = router
 	return lbFixture{f, reader, sync, *deps}
 }
@@ -736,7 +741,7 @@ func TestReconcileKeepsTheAddressOfARunningVM(t *testing.T) {
 func TestReconcileWaitsForAnUnknownAddress(t *testing.T) {
 	f := newLBFixture(t, nil).withWeb()
 	f.reader.ips["platform-vm"] = ""
-	_, f.sync = NewRouterWithLoadBalancerSync(f.deps) // the API restarts
+	_, f.sync, _ = NewRouterWithSyncs(f.deps) // the API restarts
 	for range 3 {
 		f.sync.round(context.Background())
 	}
@@ -779,7 +784,7 @@ func TestTargetAddressFromTheGuestIsChecked(t *testing.T) {
 			f.wantCalls("apply web 80:off=,vm=10.20.1.9")
 
 			f.reader.ips["platform-vm"] = address
-			_, f.sync = NewRouterWithLoadBalancerSync(f.deps) // the API restarts and knows no last address
+			_, f.sync, _ = NewRouterWithSyncs(f.deps) // the API restarts and knows no last address
 			for range 3 {
 				f.sync.round(ctx)
 			}

@@ -31,6 +31,11 @@ type Config struct {
 	EgressBlockedCIDRs string
 	// LoadBalancerImage is the HAProxy image load balancers run; it needs sh, nc and awk.
 	LoadBalancerImage string
+	// VPCDNSImage is the CoreDNS image of the DNS server each VPC gets, with which VMs find each other by name.
+	// "none" turns it off and removes the servers.
+	VPCDNSImage string
+	// VPCDNSAddress is what VMs ask, in every VPC. No VPC and nothing VMs need may use it.
+	VPCDNSAddress string
 	// FloatingIPRange is a comma-separated list of the addresses given out as floating IPs, each one address
 	// or a "first-last" range. They must be on OVNExternalNetwork and in its excludeIps, so kube-ovn does not
 	// hand them out itself. Empty turns floating IPs off.
@@ -61,6 +66,8 @@ func Load() Config {
 		EgressMode:                 env("KLOUDIA_EGRESS_MODE", "eip"),
 		EgressGatewayImage:         env("KLOUDIA_EGRESS_GATEWAY_IMAGE", "docker.io/kubeovn/kube-ovn:v1.16.14"),
 		LoadBalancerImage:          env("KLOUDIA_LOAD_BALANCER_IMAGE", "docker.io/library/haproxy:3.4.10-alpine"),
+		VPCDNSImage:                env("KLOUDIA_VPC_DNS_IMAGE", "registry.k8s.io/coredns/coredns:v1.12.1"),
+		VPCDNSAddress:              env("KLOUDIA_VPC_DNS_ADDRESS", "198.18.0.53"),
 		EgressBlockedCIDRs:         env("KLOUDIA_EGRESS_BLOCKED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"),
 		FloatingIPRange:            env("KLOUDIA_FLOATING_IP_RANGE", ""),
 		// Defaults: Cilium pod CIDR, Kubernetes service CIDR, kube-ovn default and join subnets.
@@ -69,6 +76,23 @@ func Load() Config {
 		SnapshotClass:          env("KLOUDIA_SNAPSHOT_CLASS", ""),
 		ReservedCIDRs:          env("KLOUDIA_RESERVED_CIDRS", "10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16"),
 	}
+}
+
+// VPCDNS returns the image and address of the VPCs' DNS servers. The image is empty when they are turned off; the
+// address is checked all the same, as routes to it may still have to be removed.
+func (c Config) VPCDNS() (image, address string, err error) {
+	addr, err := netip.ParseAddr(c.VPCDNSAddress)
+	if err != nil || !addr.Is4() {
+		return "", "", fmt.Errorf("KLOUDIA_VPC_DNS_ADDRESS: invalid ipv4 address %q", c.VPCDNSAddress)
+	}
+	if addr.IsPrivate() || addr.IsLoopback() || addr.IsMulticast() || addr.IsUnspecified() {
+		// VPC ranges are private, so a private address could be a VM's.
+		return "", "", fmt.Errorf("KLOUDIA_VPC_DNS_ADDRESS: %s cannot be used", addr)
+	}
+	if c.VPCDNSImage != "none" {
+		image = c.VPCDNSImage
+	}
+	return image, addr.String(), nil
 }
 
 // FloatingIPRanges parses FloatingIPRange.

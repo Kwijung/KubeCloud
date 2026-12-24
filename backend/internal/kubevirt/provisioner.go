@@ -45,6 +45,7 @@ type Provisioner struct {
 	storageClassName string
 	applier          Applier
 	subnetDNSServers []string
+	vpcDNSAddress    string
 	diskAccessMode   string
 	snapshotClass    string
 }
@@ -74,8 +75,8 @@ func (p *Provisioner) CreateVirtualMachine(ctx context.Context, plan domain.Virt
 		return errors.New("kubevirt applier is not configured")
 	}
 	resources := BuildResources(p.namespace, p.storageClassName, plan)
-	if plan.Subnet != nil && len(p.subnetDNSServers) > 0 {
-		applyDNSServers(resources.VirtualMachine, p.subnetDNSServers)
+	if plan.Subnet != nil {
+		p.applySubnetDNS(resources.VirtualMachine, plan.VPCDNS)
 	}
 	if p.diskAccessMode != "" {
 		resources.DataVolume["spec"].(map[string]any)["pvc"].(map[string]any)["accessModes"] = []any{p.diskAccessMode}

@@ -195,14 +195,23 @@ func applyMultusNetwork(vm map[string]any, namespace string, subnet domain.Subne
 }
 
 // applyDNSServers replaces the launcher pod's resolv.conf, which KubeVirt passes to the guest over DHCP.
-func applyDNSServers(vm map[string]any, servers []string) {
+// Names without a dot are also looked up in the search domains.
+func applyDNSServers(vm map[string]any, servers []string, search ...string) {
 	templateSpec := vm["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	nameservers := make([]any, 0, len(servers))
 	for _, server := range servers {
 		nameservers = append(nameservers, server)
 	}
 	templateSpec["dnsPolicy"] = "None"
-	templateSpec["dnsConfig"] = map[string]any{"nameservers": nameservers}
+	config := map[string]any{"nameservers": nameservers}
+	if len(search) > 0 {
+		domains := make([]any, 0, len(search))
+		for _, d := range search {
+			domains = append(domains, d)
+		}
+		config["searches"] = domains
+	}
+	templateSpec["dnsConfig"] = config
 }
 
 // rootDiskSource clones the image's cache when it is ready and downloads the image URL otherwise.
