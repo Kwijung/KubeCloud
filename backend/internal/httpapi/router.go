@@ -104,6 +104,7 @@ type Provisioner interface {
 	DeleteSnapshot(ctx context.Context, s domain.Snapshot) error
 	CreateRevertDisk(ctx context.Context, v domain.Volume) error
 	DeleteRevertDisk(ctx context.Context, v domain.Volume) error
+	DeleteVolumeDisk(ctx context.Context, v domain.Volume, generation int) error
 }
 
 // ImageCache keeps registered images imported in the cluster so VMs clone them instead of downloading.
@@ -167,14 +168,15 @@ func (noopProvisioner) RestartVirtualMachine(context.Context, domain.VirtualMach
 	return nil
 }
 
-func (noopProvisioner) CreateVolume(context.Context, domain.Volume) error         { return nil }
-func (noopProvisioner) DeleteVolume(context.Context, domain.Volume) error         { return nil }
-func (noopProvisioner) AttachVolume(context.Context, string, domain.Volume) error { return nil }
-func (noopProvisioner) DetachVolume(context.Context, string, string) error        { return nil }
-func (noopProvisioner) CreateSnapshot(context.Context, domain.Snapshot) error     { return nil }
-func (noopProvisioner) DeleteSnapshot(context.Context, domain.Snapshot) error     { return nil }
-func (noopProvisioner) CreateRevertDisk(context.Context, domain.Volume) error     { return nil }
-func (noopProvisioner) DeleteRevertDisk(context.Context, domain.Volume) error     { return nil }
+func (noopProvisioner) CreateVolume(context.Context, domain.Volume) error          { return nil }
+func (noopProvisioner) DeleteVolume(context.Context, domain.Volume) error          { return nil }
+func (noopProvisioner) AttachVolume(context.Context, string, domain.Volume) error  { return nil }
+func (noopProvisioner) DetachVolume(context.Context, string, string) error         { return nil }
+func (noopProvisioner) CreateSnapshot(context.Context, domain.Snapshot) error      { return nil }
+func (noopProvisioner) DeleteSnapshot(context.Context, domain.Snapshot) error      { return nil }
+func (noopProvisioner) CreateRevertDisk(context.Context, domain.Volume) error      { return nil }
+func (noopProvisioner) DeleteRevertDisk(context.Context, domain.Volume) error      { return nil }
+func (noopProvisioner) DeleteVolumeDisk(context.Context, domain.Volume, int) error { return nil }
 
 type noopStatusReader struct{}
 

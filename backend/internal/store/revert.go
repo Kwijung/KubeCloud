@@ -2,12 +2,15 @@ package store
 
 import (
 	"context"
+	"errors"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
 
 // StartRevert records that a detached volume is being reverted to one of its snapshots. clusterCreate makes
-// the new disk while the row stays locked; the record is kept only if it succeeds.
+// the new disk while the row stays locked. If it fails, the volume is not left reverting, but the attempt
+// keeps its disk number: the cluster may have made that disk before failing, and the next attempt must not
+// land on it.
 func (p *Postgres) StartRevert(ctx context.Context, projectID string, volumeID string, snapshotID string, clusterCreate func(domain.Volume) error) (domain.Volume, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
@@ -31,6 +34,12 @@ WHERE id = $1 RETURNING revert_disk`, volumeID, snapshotID).Scan(&v.RevertDisk);
 	}
 	v.RevertingTo, v.RevertError = snapshotID, ""
 	if err := clusterCreate(v); err != nil {
+		if _, uerr := tx.Exec(ctx, `UPDATE volumes SET reverting_to = NULL WHERE id = $1`, volumeID); uerr != nil {
+			return domain.Volume{}, errors.Join(err, uerr)
+		}
+		if cerr := tx.Commit(ctx); cerr != nil {
+			return domain.Volume{}, errors.Join(err, cerr)
+		}
 		return domain.Volume{}, err
 	}
 	return v, tx.Commit(ctx)

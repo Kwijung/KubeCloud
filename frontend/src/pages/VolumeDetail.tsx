@@ -142,10 +142,10 @@ export function VolumeDetail() {
       {cancelRevert.isError && <Alert tone="error">{errorText(cancelRevert.error)}</Alert>}
       {volume.revertError && !reverting && (
         <Alert tone="warning" title={t.revertFailedTitle}>
-          {fill(t.revertFailedBody, { reason: volume.revertError })}
+          {volume.revertError}
         </Alert>
       )}
-      {volume.statusMessage && (volume.status === "Failed" || volume.status === "Attaching") && (
+      {volume.statusMessage && (volume.status === "Failed" || volume.status === "Attaching" || volume.status === "Reverting") && (
         <Alert tone={volume.status === "Failed" ? "error" : "info"}>{volume.statusMessage}</Alert>
       )}
       <div className="grid-2">

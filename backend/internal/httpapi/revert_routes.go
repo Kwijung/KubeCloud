@@ -65,7 +65,12 @@ func registerRevertRoutes(router chi.Router, store Store, provisioner Provisione
 			return
 		}
 		if st := withVolumeState(r.Context(), volumes, []domain.Volume{v})[0].Status; st != kubevirt.VolumeAvailable {
-			writeError(w, http.StatusConflict, "VOLUME_BUSY", "the volume is "+st+"; revert it once it is available")
+			writeError(w, http.StatusConflict, "VOLUME_NOT_AVAILABLE", "the volume is "+st+"; revert it once it is available")
+			return
+		}
+		// A snapshot still copying the volume, or failed and maybe still copying, reads the disk the revert
+		// would remove.
+		if !refuseWhileSnapshotting(w, r, store, snapshots, projectID, []string{v.ID}) {
 			return
 		}
 		ready, err := snapshotReady(r.Context(), store, snapshots, s)
@@ -125,34 +130,55 @@ func registerRevertRoutes(router chi.Router, store Store, provisioner Provisione
 	})
 }
 
-// settleReverts finishes the reverts among these volumes whose new disk is ready, and ends the ones whose new
-// disk failed. It reports whether it changed any, so the caller reads the volumes again.
-func settleReverts(ctx context.Context, store Store, provisioner Provisioner, reader VolumeStateReader, locks *vpcLocks, projectID string, volumes []domain.Volume) bool {
-	var reverting []domain.Volume
-	for _, v := range volumes {
-		if v.RevertingTo != "" {
-			reverting = append(reverting, v)
-		}
+// settleReverts reads the volumes' states, finishes the reverts whose new disk is ready, ends the ones whose
+// new disk failed and removes stale disks. It returns the states it read (nil if it could not read them)
+// and whether it changed any volume, in which case the caller reads the volumes again.
+func settleReverts(ctx context.Context, store Store, provisioner Provisioner, reader VolumeStateReader, locks *vpcLocks, projectID string, volumes []domain.Volume) (map[string]kubevirt.VolumeState, bool) {
+	if reader == nil || len(volumes) == 0 {
+		return nil, false
 	}
-	if len(reverting) == 0 || reader == nil {
-		return false
-	}
-	states, err := reader.VolumeStates(ctx, reverting)
+	states, err := reader.VolumeStates(ctx, volumes)
 	if err != nil {
-		log.Printf("read reverting volumes: %v", err)
-		return false
+		log.Printf("read volume states: %v", err)
+		return nil, false
 	}
 	changed := false
-	for _, v := range reverting {
+	for _, v := range volumes {
 		st := states[v.ID]
-		if st.Revert != kubevirt.RevertSucceeded && st.Revert != kubevirt.RevertFailed {
+		if len(st.StaleDisks) > 0 {
+			removeStaleDisks(ctx, store, provisioner, locks, projectID, v.ID, st.StaleDisks)
+		}
+		if v.RevertingTo == "" || (st.Revert != kubevirt.RevertSucceeded && st.Revert != kubevirt.RevertFailed) {
 			continue
 		}
 		if settleRevert(ctx, store, provisioner, locks, projectID, v, st) {
 			changed = true
 		}
 	}
-	return changed
+	return states, changed
+}
+
+// removeStaleDisks removes disks the volume neither uses nor is making. It reads the volume again under its
+// lock, since every disk is made under that lock: a disk a revert made after the states were read is then
+// the volume's reverting disk and is kept.
+func removeStaleDisks(ctx context.Context, store Store, provisioner Provisioner, locks *vpcLocks, projectID string, volumeID string, stale []int) {
+	unlock, err := locks.lock(ctx, "volume/"+volumeID)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	v, err := store.GetVolume(ctx, projectID, volumeID)
+	if err != nil {
+		return
+	}
+	for _, generation := range stale {
+		if generation == v.DiskGeneration || (v.RevertingTo != "" && generation == v.RevertDisk) {
+			continue
+		}
+		if err := provisioner.DeleteVolumeDisk(ctx, v, generation); err != nil {
+			log.Printf("remove volume %s's stale disk %d: %v", volumeID, generation, err)
+		}
+	}
 }
 
 func settleRevert(ctx context.Context, store Store, provisioner Provisioner, locks *vpcLocks, projectID string, v domain.Volume, st kubevirt.VolumeState) bool {
@@ -167,8 +193,8 @@ func settleRevert(ctx context.Context, store Store, provisioner Provisioner, loc
 			log.Printf("finish revert of %s: %v", v.ID, err)
 			return false
 		}
-		// The volume is on its new disk now; a failure here only leaves the old one taking space.
-		if err := provisioner.DeleteVolume(ctx, old); err != nil {
+		// The volume is on its new disk now. If this fails, the old disk is found stale on a later read.
+		if err := provisioner.DeleteVolumeDisk(ctx, old, old.DiskGeneration); err != nil {
 			log.Printf("remove volume %s's old disk %d: %v", v.ID, old.DiskGeneration, err)
 		}
 		return true

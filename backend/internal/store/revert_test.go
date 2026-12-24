@@ -31,7 +31,7 @@ func TestRevertSwapsDiskOnFinish(t *testing.T) {
 	if err := db.DeleteVolume(ctx, "platform", v.ID, noCluster); !errors.Is(err, ErrVolumeReverting) {
 		t.Fatalf("delete while reverting: %v", err)
 	}
-	if list, err := db.ListVolumesRevertingTo(ctx, "platform", "snap-a"); err != nil || len(list) != 1 || list[0].ID != v.ID {
+	if list, err := db.ListVolumesRevertingTo(ctx, "platform", "snap-a"); err != nil || !containsVolume(list, v.ID) {
 		t.Fatalf("reverting to snap-a: %v %+v", err, list)
 	}
 	// Finishing another attempt's disk (a cancel and a new revert raced it) changes nothing.
@@ -61,6 +61,14 @@ func TestRevertKeepsVolumeWhenClusterRefuses(t *testing.T) {
 	after, _ := db.GetVolume(ctx, "platform", v.ID)
 	if after.RevertingTo != "" || after.DiskGeneration != 0 {
 		t.Fatalf("after refused start %+v", after)
+	}
+	// The refused attempt's number stays taken: the cluster may have made that disk before it failed.
+	if after.RevertDisk != 1 {
+		t.Fatalf("a refused attempt should keep its disk number, got %d", after.RevertDisk)
+	}
+	next, err := db.StartRevert(ctx, "platform", v.ID, "snap-a", func(domain.Volume) error { return nil })
+	if err != nil || next.RevertDisk != 2 {
+		t.Fatalf("next attempt: %v %+v", err, next)
 	}
 }
 
@@ -131,4 +139,13 @@ func TestSnapshotCarriesDiskGeneration(t *testing.T) {
 	if err != nil || s.VolumeDiskGeneration != 2 {
 		t.Fatalf("%v %+v", err, s)
 	}
+}
+
+func containsVolume(list []domain.Volume, id string) bool {
+	for _, v := range list {
+		if v.ID == id {
+			return true
+		}
+	}
+	return false
 }

@@ -31,6 +31,12 @@ func withVolumeState(ctx context.Context, reader VolumeStateReader, volumes []do
 			log.Printf("read volume states: %v", err)
 		}
 	}
+	return applyVolumeStates(volumes, states)
+}
+
+// applyVolumeStates fills in volumes' statuses from states already read; volumes missing from states get
+// the status the store alone implies.
+func applyVolumeStates(volumes []domain.Volume, states map[string]kubevirt.VolumeState) []domain.Volume {
 	for i := range volumes {
 		v := &volumes[i]
 		if st, ok := states[v.ID]; ok {
@@ -190,13 +196,16 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 			writeVolumeError(w, 0, err)
 			return
 		}
-		if settleReverts(r.Context(), store, provisioner, reader, vmLocks, projectID, volumes) {
+		states, changed := settleReverts(r.Context(), store, provisioner, reader, vmLocks, projectID, volumes)
+		if changed {
 			if volumes, err = store.ListVolumes(r.Context(), projectID); err != nil {
 				writeVolumeError(w, 0, err)
 				return
 			}
+			writeJSON(w, http.StatusOK, map[string]any{"data": withVolumeState(r.Context(), reader, volumes)})
+			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"data": withVolumeState(r.Context(), reader, volumes)})
+		writeJSON(w, http.StatusOK, map[string]any{"data": applyVolumeStates(volumes, states)})
 	})
 
 	router.Get(base+"/{volumeID}", func(w http.ResponseWriter, r *http.Request) {
@@ -206,13 +215,16 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 			writeVolumeError(w, 0, err)
 			return
 		}
-		if settleReverts(r.Context(), store, provisioner, reader, vmLocks, projectID, []domain.Volume{v}) {
+		states, changed := settleReverts(r.Context(), store, provisioner, reader, vmLocks, projectID, []domain.Volume{v})
+		if changed {
 			if v, err = store.GetVolume(r.Context(), projectID, v.ID); err != nil {
 				writeVolumeError(w, 0, err)
 				return
 			}
+			writeJSON(w, http.StatusOK, map[string]any{"data": withVolumeState(r.Context(), reader, []domain.Volume{v})[0]})
+			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"data": withVolumeState(r.Context(), reader, []domain.Volume{v})[0]})
+		writeJSON(w, http.StatusOK, map[string]any{"data": applyVolumeStates([]domain.Volume{v}, states)[0]})
 	})
 
 	router.Post(base, func(w http.ResponseWriter, r *http.Request) {

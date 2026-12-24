@@ -44,19 +44,23 @@ CSI 표준에는 되돌리기가 없다(`container-storage-interface/spec@ec99a8
 
 ### 4.1 디스크 세대
 
-- 볼륨 표에 `disk_generation int not null default 0`, `reverting_to text`(되돌리는 스냅샷 ID), `revert_error text`를 더한다.
+- 볼륨 표에 `disk_generation`(쓰는 디스크), `revert_disk`(되돌리기가 마지막으로 잡은 디스크 번호), `reverting_to`(되돌리는 스냅샷 ID), `revert_error`를 더한다. 앞의 둘은 `integer not null default 0`.
 - 볼륨의 DataVolume 이름: 세대 0은 지금처럼 `<id>-volume`, 세대 N은 `<id>-volume-r<N>`. 기존 볼륨은 바뀌지 않는다.
+- 되돌리기를 시작할 때마다 `revert_disk`를 하나 올린다. 클러스터가 시작을 거부해도 그 번호는 쓴 것으로 남긴다(클러스터가 디스크를 만든 뒤 실패를 돌려줄 수 있어서). 취소하거나 실패한 시도의 디스크(지워지는 중일 수 있음)를 다음 시도가 다시 쓰지 않는다.
+- 마치기·끝내기는 스냅샷이 아니라 디스크 번호로 시도를 가리킨다. 상태를 읽은 뒤 취소하고 다시 되돌려도, 옛 시도의 결과가 새 시도를 마치지 않는다.
 - 붙이기, 상태 읽기, 스냅샷 원본, 삭제는 모두 현재 세대 이름을 쓴다. 장치 경로와 디스크 이름은 볼륨 ID에서 나오므로 그대로다.
 
 ### 4.2 흐름
 
 1. `POST /volumes/{id}/revert {"snapshotId"}`. VM 잠금 없이 `volume/<id>` 다음 `snapshot/<sid>` 잠금.
-2. 조건: 스냅샷이 이 볼륨의 것(아니면 400 `SNAPSHOT_OF_OTHER_VOLUME`), 클러스터에서 Ready(아니면 409 `SNAPSHOT_NOT_READY`, 못 읽으면 503), 볼륨이 사용 가능(붙어 있으면 409 `VOLUME_ATTACHED`, 다른 상태면 409 `VOLUME_BUSY`).
+2. 조건: 스냅샷이 이 볼륨의 것(아니면 400 `SNAPSHOT_OF_OTHER_VOLUME`), 클러스터에서 Ready(아니면 409 `SNAPSHOT_NOT_READY`, 못 읽으면 503), 볼륨이 사용 가능(붙어 있으면 409 `VOLUME_ATTACHED`, 다른 상태면 409 `VOLUME_NOT_AVAILABLE`), 이 볼륨에 뜨는 중이거나 실패한 스냅샷이 없음(409 `SNAPSHOT_IN_PROGRESS`·`SNAPSHOT_FAILED`; 그 스냅샷이 옛 디스크를 읽고 있을 수 있다).
 3. 표에 `reverting_to`를 적고 `revert_error`를 비운 뒤, 세대 N+1 DataVolume을 스냅샷에서 만든다. 클러스터가 거부하면 표를 되돌리고 502 `REVERT_FAILED`.
 4. 상태를 읽을 때(목록·상세 새로고침) 세대 N+1 DataVolume을 본다.
    - Succeeded: 잠금 안에서 세대를 N+1로 올리고 `reverting_to`를 비운 뒤 세대 N을 지운다. 지우기 실패는 로그만 남긴다(공간만 낭비).
    - Failed: 세대 N+1을 지우고 `reverting_to`를 비우고 `revert_error`에 이유를 적는다. 볼륨은 세대 N 그대로 사용 가능.
-   - 그 밖: 상태 `Reverting`.
+   - 그 밖: 상태 `Reverting`. CDI가 기다리는 이유(조건 메시지)를 상태 메시지로 보여 준다. 스냅샷이 클러스터에서 사라지면 CDI는 실패로 바꾸지 않고 기다리기만 하므로(`cdi@c8129be:pkg/controller/datavolume/snapshot-clone-controller.go:343-354`, 리뷰어가 코드 확인) 사용자가 취소해야 한다.
+   - 쓰지도 만들지도 않는 디스크(옛 디스크 지우기가 실패했거나, 거부된 시작이 남긴 디스크)는 같은 읽기에서 볼륨 잠금 안에서 다시 확인한 뒤 지운다.
+   - 볼륨을 지우면 0번부터 `max(disk_generation, revert_disk)`번까지 모든 디스크를 지운다.
 5. `DELETE /volumes/{id}/revert`(취소): 세대 N+1을 지우고 `reverting_to`를 비운다.
 
 ### 4.3 막는 것
@@ -84,15 +88,19 @@ CSI 표준에는 되돌리기가 없다(`container-storage-interface/spec@ec99a8
 
 되돌리기가 없는 이전 API는 볼륨 디스크를 늘 `<id>-volume`으로 찾는다(origin/main `f146eb4`: `backend/internal/kubevirt/volume.go:16-18`). 그래서 이 기능으로 한 번이라도 되돌린 볼륨(`disk_generation > 0`)이나 되돌리는 중인 볼륨(`reverting_to IS NOT NULL`)이 남은 채 이전 API로 내리면, 아래 일이 생긴다(코드 읽기로 확인, 실측 아님).
 
-- 상태는 `클러스터에 없음`으로 보인다(이름이 맞는 DataVolume이 없다, `volume_status.go`의 `volumeState`가 `nil`이면 Missing).
+- (되돌린 볼륨) 상태는 `클러스터에 없음`으로 보인다(이름이 맞는 DataVolume이 없다, `volume_status.go`의 `volumeState`가 `nil`이면 Missing).
 - 그 볼륨을 붙이면 VM spec이 없는 `<id>-volume`을 가리켜 핫플러그가 실패한다.
 - 그 볼륨을 지우면 `<id>-volume`이 없어 지운 것으로 치고 표의 행만 지운다. 실제 디스크 `<id>-volume-r<N>`은 클러스터에 남는다(데이터는 남지만 콘솔에서 닿을 수 없다).
-- 되돌리지 않은 볼륨(`disk_generation = 0`, `reverting_to IS NULL`)은 영향이 없다. 더한 열은 이전 API가 읽지 않는다.
+- 되돌린 볼륨으로 스냅샷을 뜨면 없는 PVC를 원본으로 가리켜 스냅샷이 끝나지 않는다.
+- 되돌리는 중인 볼륨(`disk_generation = 0`)은 이전 API에서 사용 가능으로 보이고 붙이거나 지울 수 있다. 지우면 만들던 `-r<N>` 디스크가 남는다.
+- 거부된 시작이나 지우기 실패로 남은 디스크(`-r<N>`)는 이전 API가 모른다.
+- 되돌리지 않은 볼륨(`disk_generation = 0`, `reverting_to IS NULL`, `revert_disk = 0`)은 영향이 없다. 더한 열은 이전 API가 읽지 않는다.
 
 그래서 이전 버전으로 내리기 전에 다음을 확인한다.
 
 ```sql
-SELECT id, name, disk_generation, reverting_to FROM volumes WHERE disk_generation > 0 OR reverting_to IS NOT NULL;
+SELECT id, name, disk_generation, revert_disk, reverting_to FROM volumes
+WHERE disk_generation > 0 OR revert_disk > 0 OR reverting_to IS NOT NULL;
 ```
 
 - 결과가 없으면 그대로 내려도 된다.

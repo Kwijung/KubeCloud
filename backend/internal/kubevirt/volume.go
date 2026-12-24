@@ -182,18 +182,30 @@ func (p *Provisioner) CreateVolume(ctx context.Context, v domain.Volume) error {
 	return p.applier.Apply(ctx, BuildVolumeDataVolume(p.namespace, p.storageClassName, p.diskAccessMode, v))
 }
 
-// DeleteVolume deletes a volume's DataVolume and its PVC: CDI may already have removed a finished
-// DataVolume, leaving the PVC without an owner. Ones already gone count as deleted.
+// DeleteVolume deletes every disk the volume has had: the one in use, older ones and any a revert made, so
+// none outlives the volume. Disks already gone count as deleted.
 func (p *Provisioner) DeleteVolume(ctx context.Context, v domain.Volume) error {
+	last := max(v.DiskGeneration, v.RevertDisk)
+	var errs []error
+	for generation := 0; generation <= last; generation++ {
+		errs = append(errs, p.DeleteVolumeDisk(ctx, v, generation))
+	}
+	return errors.Join(errs...)
+}
+
+// DeleteVolumeDisk deletes one disk of a volume: its DataVolume and its PVC, since CDI may already have
+// removed a finished DataVolume and left the PVC without an owner.
+func (p *Provisioner) DeleteVolumeDisk(ctx context.Context, v domain.Volume, generation int) error {
 	if p == nil || p.applier == nil {
 		return errors.New("kubevirt applier is not configured")
 	}
-	name := VolumeClaimName(v.ID, v.DiskGeneration)
+	disk := v
+	disk.DiskGeneration = generation
 	return errors.Join(
-		p.applier.Delete(ctx, BuildVolumeDataVolume(p.namespace, p.storageClassName, p.diskAccessMode, v)),
+		p.applier.Delete(ctx, BuildVolumeDataVolume(p.namespace, p.storageClassName, p.diskAccessMode, disk)),
 		p.applier.Delete(ctx, map[string]any{
 			"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-			"metadata": map[string]any{"name": name, "namespace": p.namespace},
+			"metadata": map[string]any{"name": VolumeClaimName(v.ID, generation), "namespace": p.namespace},
 		}),
 	)
 }
@@ -208,9 +220,7 @@ func (p *Provisioner) CreateRevertDisk(ctx context.Context, v domain.Volume) err
 
 // DeleteRevertDisk removes the disk a revert made, when it failed or was cancelled.
 func (p *Provisioner) DeleteRevertDisk(ctx context.Context, v domain.Volume) error {
-	next := v
-	next.DiskGeneration = v.RevertDisk
-	return p.DeleteVolume(ctx, next)
+	return p.DeleteVolumeDisk(ctx, v, v.RevertDisk)
 }
 
 // AttachVolume adds the volume to the VM's spec. KubeVirt hotplugs it into a running VM, and a stopped VM

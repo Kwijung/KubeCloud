@@ -31,6 +31,7 @@ func (s *fakeCatalogStore) StartRevert(_ context.Context, projectID string, volu
 	}
 	s.lastDisk[v.ID] = max(s.lastDisk[v.ID], v.DiskGeneration) + 1
 	v.RevertDisk = s.lastDisk[v.ID]
+	s.volumes[i].RevertDisk = v.RevertDisk
 	if err := clusterCreate(v); err != nil {
 		return domain.Volume{}, err
 	}
@@ -73,7 +74,13 @@ func (s *fakeCatalogStore) ListVolumesRevertingTo(_ context.Context, projectID s
 
 type revertCalls struct {
 	created, deleted []string // volumeID@generation of the disk
+	disksDeleted     []string // volumeID@generation, by DeleteVolumeDisk
 	createErr        error
+}
+
+func (p *recordingProvisioner) DeleteVolumeDisk(_ context.Context, v domain.Volume, generation int) error {
+	p.reverts.disksDeleted = append(p.reverts.disksDeleted, diskRef(v, generation))
+	return nil
 }
 
 func diskRef(v domain.Volume, generation int) string {
@@ -126,8 +133,59 @@ func TestRevertFinishesWhenTheNewDiskIsReady(t *testing.T) {
 	if got.DiskGeneration != 1 || got.RevertingTo != "" {
 		t.Fatalf("after the new disk is ready %+v", got)
 	}
-	if len(e.prov.volumes.deleted) != 1 || e.prov.volumes.deleted[0] != vol {
-		t.Fatalf("old disk not removed: %+v", e.prov.volumes)
+	if len(e.prov.reverts.disksDeleted) != 1 || e.prov.reverts.disksDeleted[0] != vol+"@0" || len(e.prov.volumes.deleted) != 0 {
+		t.Fatalf("old disk not removed: %+v %+v", e.prov.reverts, e.prov.volumes)
+	}
+	// A second revert moves on to disk 2 and removes disk 1.
+	e.states[vol] = kubevirt.VolumeState{Status: kubevirt.VolumeAvailable}
+	snap2 := e.snapshot(t, "data-01-s2", vol)
+	e.ready(snap2)
+	if code, body := e.revert(t, vol, snap2); code != http.StatusAccepted {
+		t.Fatalf("second revert: %d %v", code, body)
+	}
+	e.states[vol] = kubevirt.VolumeState{Status: kubevirt.VolumeReverting, Revert: kubevirt.RevertSucceeded}
+	e.do(t, http.MethodGet, "/volumes/"+vol, "")
+	if got, _ := e.store.GetVolume(context.Background(), "platform", vol); got.DiskGeneration != 2 || e.prov.reverts.disksDeleted[1] != vol+"@1" {
+		t.Fatalf("second revert: %+v %+v", got, e.prov.reverts)
+	}
+}
+
+// A snapshot still being taken, or failed and maybe still copying, holds the volume: the revert would remove
+// the disk it copies.
+func TestRevertWaitsForSnapshotsOfTheVolume(t *testing.T) {
+	e := newSnapEnv()
+	vol, snap := e.readySnapshot(t, "data-01")
+	busy := e.snapshot(t, "data-01-safety", vol)
+	if code, body := e.revert(t, vol, snap); code != http.StatusConflict || errCode(body) != "SNAPSHOT_IN_PROGRESS" {
+		t.Fatalf("revert while a snapshot is taken: %d %v", code, body)
+	}
+	e.snaps.states[busy] = kubevirt.SnapshotState{Status: kubevirt.SnapshotFailed}
+	if code, body := e.revert(t, vol, snap); code != http.StatusConflict || errCode(body) != "SNAPSHOT_FAILED" {
+		t.Fatalf("revert with a failed snapshot: %d %v", code, body)
+	}
+	if len(e.prov.reverts.created) != 0 {
+		t.Fatalf("nothing should be made: %+v", e.prov.reverts)
+	}
+}
+
+// Disks left behind (an old disk whose removal failed, a refused attempt's disk) are removed when the
+// volume is read.
+func TestStaleDisksAreRemovedOnRead(t *testing.T) {
+	e := newSnapEnv()
+	vol := e.volume(t, "data-01")
+	e.store.volumes[e.store.findVolume("platform", vol)].DiskGeneration = 1
+	e.states[vol] = kubevirt.VolumeState{Status: kubevirt.VolumeAvailable, StaleDisks: []int{0, 3}}
+	e.do(t, http.MethodGet, "/volumes", "")
+	if len(e.prov.reverts.disksDeleted) != 2 || e.prov.reverts.disksDeleted[0] != vol+"@0" || e.prov.reverts.disksDeleted[1] != vol+"@3" {
+		t.Fatalf("stale disks: %+v", e.prov.reverts)
+	}
+	// The disk in use is never removed, whatever the reader says.
+	e.prov.reverts.disksDeleted = nil
+	i := e.store.findVolume("platform", vol)
+	e.store.volumes[i].DiskGeneration = 3
+	e.do(t, http.MethodGet, "/volumes/"+vol, "")
+	if len(e.prov.reverts.disksDeleted) != 1 || e.prov.reverts.disksDeleted[0] != vol+"@0" {
+		t.Fatalf("current disk must stay: %+v", e.prov.reverts)
 	}
 }
 
@@ -193,7 +251,7 @@ func TestRevertRefusals(t *testing.T) {
 	}
 	e.snaps.err = nil
 	e.states[vol] = kubevirt.VolumeState{Status: kubevirt.VolumeDetaching}
-	if code, body := e.revert(t, vol, snap); code != http.StatusConflict || errCode(body) != "VOLUME_BUSY" {
+	if code, body := e.revert(t, vol, snap); code != http.StatusConflict || errCode(body) != "VOLUME_NOT_AVAILABLE" {
 		t.Fatalf("detaching: %d %v", code, body)
 	}
 	e.states[vol] = kubevirt.VolumeState{Status: kubevirt.VolumeAvailable}

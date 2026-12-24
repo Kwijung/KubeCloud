@@ -244,7 +244,7 @@ export function RevertDialog({
       <div className="stack">
         <Field label={t.nounSnapshotTitle}>
           {(id) => (
-            <Select id={id} value={snapshotId} onChange={(event) => setSnapshotId(event.target.value)}>
+            <Select id={id} value={snapshotId} disabled={revert.isPending} onChange={(event) => setSnapshotId(event.target.value)}>
               {ready.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} · {formatDateTime(s.createdAt, language)}

@@ -58,7 +58,7 @@ export function SnapshotDetail() {
   const revertBlocked = !source
     ? undefined
     : snapshot.status !== "Ready"
-      ? t.snapRestoreNotReady
+      ? t.revertSnapshotNotReady
       : revertBlockReason(t, source, [snapshot]);
 
   async function onDelete() {
@@ -114,6 +114,11 @@ export function SnapshotDetail() {
           </>
         }
       />
+      {revertBlocked && (
+        <p className="muted small" style={{ margin: "-8px 0 0", textAlign: "right" }}>
+          {t.revertFromSnapshot}: {revertBlocked}
+        </p>
+      )}
       {remove.isError && <Alert tone="error">{errorText(remove.error)}</Alert>}
       {snapshot.statusMessage && snapshot.status === "Failed" && <Alert tone="error">{snapshot.statusMessage}</Alert>}
       <div className="grid-2">
