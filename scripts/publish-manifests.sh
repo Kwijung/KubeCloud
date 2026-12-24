@@ -6,18 +6,11 @@
 set -euo pipefail
 
 commit=$1
-[[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "not a full commit hash: $commit" >&2; exit 1; }
 root=$(git rev-parse --show-toplevel)
 work=$(mktemp -d)
 trap 'git -C "$root" worktree remove --force "$work/branch" 2>/dev/null || true; rm -rf "$work"' EXIT
 
-# Render the commit itself, whatever is checked out.
-mkdir "$work/source"
-git -C "$root" archive "$commit" deploy | tar -x -C "$work/source"
-sed -i.bak "s/newTag: .*/newTag: $commit/" "$work/source/deploy/kvirt/kustomization.yaml"
-kubectl kustomize "$work/source/deploy/kvirt" > "$work/kloudia.yaml"
-[ "$(grep -c "image: ghcr.io/kwijung/kloudia-.*:$commit\$" "$work/kloudia.yaml")" -eq 2 ] ||
-  { echo "the manifests do not use both images of $commit" >&2; exit 1; }
+"$root/scripts/render-kvirt.sh" "$commit" > "$work/kloudia.yaml"
 
 if [ -n "$(git -C "$root" ls-remote origin refs/heads/deploy)" ]; then
   git -C "$root" fetch -q origin deploy

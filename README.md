@@ -141,12 +141,16 @@ The e2e tests need a real cluster and do not run in CI.
 `deploy` branch. Flux (`deploy/flux/kvirt.yaml`), once installed and connected, applies that branch to the cluster.
 Undo a deploy with `git revert` on `main`.
 
-Flux reverts what is changed by hand, so stop it before trying a branch on this cluster, and start it again after:
+Flux reverts what is changed by hand. To try a branch on this cluster, merge `main` into it, push, wait for CI, and:
 
 ```bash
-flux suspend kustomization kloudia
-flux resume kustomization kloudia
+./scripts/kvirt.sh try      # stops Flux and deploys the branch: images, settings and permissions
+./scripts/kvirt.sh done     # back to main, and Flux runs again if it did before
+./scripts/kvirt.sh status
 ```
+
+Only one branch at a time gets the cluster; `try` refuses while another one holds it. `done` does not remove
+objects or database tables that only the branch adds.
 
 To apply by hand, set `newTag` in `deploy/kvirt/kustomization.yaml` to a commit whose CI passed, then:
 
