@@ -14,6 +14,7 @@ type recordingApplier struct {
 	patchedResources []map[string]any
 	patchErr         error
 	patchErrs        map[string]error // by kind
+	reservedIPs      []string         // of ReserveSubnetIPs, as "subnet address"
 	patchedPods      []podPatch
 	ensured          []map[string]any
 	deleteErr        error    // fails DeleteAndWait
@@ -65,6 +66,13 @@ func (a *recordingApplier) Patch(_ context.Context, resource map[string]any) err
 		return err
 	}
 	return a.patchErr
+}
+
+func (a *recordingApplier) ReserveSubnetIPs(_ context.Context, name string, ips []string) error {
+	for _, ip := range ips {
+		a.reservedIPs = append(a.reservedIPs, name+" "+ip)
+	}
+	return nil
 }
 
 type podPatch struct {
