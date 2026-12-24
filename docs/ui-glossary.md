@@ -41,9 +41,14 @@
 | 방화벽 규칙 묶음 | 보안 그룹 | Security group | 보안그룹 |
 | 외부에서 들어오는 공인 주소 | 플로팅 IP | Floating IP | 공인 IP, EIP |
 | 로그인용 SSH 키 (예정) | 키 페어 | Key pair | 키페어 |
-| 부하 분산 (예정) | 로드 밸런서 | Load balancer | 로드밸런서 |
+| 들어온 연결을 여러 가상 머신에 나누는 것 | 로드 밸런서 | Load balancer | 로드밸런서 |
 | 로드 밸런서가 연결을 받는 포트와 그 설정 | 리스너 | Listener | 수신기, 프런트엔드 |
 | 리스너가 연결을 보내는 가상 머신 | 대상 | Target | 타깃, 멤버, 백엔드 |
+| 대상의 가상 머신이 연결을 받는 포트 | 대상 포트 | Target port | 백엔드 포트 |
+| 연결을 대상에 나누는 방법 | 분산 방식: 라운드 로빈, 최소 연결, 소스 IP | Algorithm: Round robin, Least connections, Source IP | 알고리즘(화면) |
+| 리스너에 접속할 수 있는 주소 범위 | 허용 대역 | Allowed CIDRs | 화이트리스트 |
+| 대상 상태 | 정상, 비정상, 확인 전 | Healthy, Unhealthy, Not checked | |
+| 로드 밸런서 상태 | 만드는 중, 사용 가능, 삭제 중 | Creating, Available, Deleting | |
 | 시작·중지·다시 시작 | 시작, 중지, 다시 시작 | Start, Stop, Restart | 재시작, 재부팅 |
 | 시리얼 콘솔 접속 | 콘솔 연결 | Connect console | 콘솔 열기 |
 | 첫 부팅 때 만드는 로그인 계정 | 접속 계정 (cloud-init) | Login account (cloud-init) | 유저 데이터, 초기 설정 |
