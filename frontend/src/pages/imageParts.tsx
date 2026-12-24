@@ -1,10 +1,10 @@
-import { Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
 import { useState } from "react";
 import type { CreateImageRequest, Image } from "../api";
 import { fill, formatBytes } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import { Alert, Badge, Button, Empty, Field, IconButton, Input, Modal, Select, Spinner, useConfirm } from "../ui";
+import { Alert, Badge, Button, Empty, Field, Input, Modal, Select, Spinner } from "../ui";
 
 // Public cloud images that boot with cloud-init on KubeVirt.
 export const imagePresets = [
@@ -114,8 +114,6 @@ export function ImageTable({
   empty,
   usageLabel,
   usage,
-  onDelete,
-  deleting,
   selection,
 }: {
   images: Image[];
@@ -123,8 +121,6 @@ export function ImageTable({
   empty: string;
   usageLabel?: string;
   usage?: (image: Image) => ReactNode;
-  onDelete?: (image: Image) => void;
-  deleting?: string;
   // Checkboxes for picking rows; locked shows them turned off, for images this mode cannot delete.
   selection?: {
     isPicked: (image: Image) => boolean;
@@ -135,25 +131,11 @@ export function ImageTable({
   };
 }) {
   const { t, statusText } = useI18n();
-  const confirm = useConfirm();
   if (loading) {
     return <Empty title={<Spinner label={t.loading} />} />;
   }
   if (images.length === 0) {
     return <Empty title={empty} />;
-  }
-
-  async function remove(image: Image) {
-    const ok = await confirm({
-      title: t.imgDeleteConfirmTitle,
-      message: fill(t.imgDeleteConfirm, { name: image.name }),
-      confirmLabel: t.delete,
-      cancelLabel: t.cancel,
-      danger: true,
-    });
-    if (ok) {
-      onDelete?.(image);
-    }
   }
 
   return (
@@ -179,11 +161,6 @@ export function ImageTable({
             <th>{t.imgSize}</th>
             <th>{t.imgMinDisk}</th>
             {usageLabel && <th className="num">{usageLabel}</th>}
-            {onDelete && (
-              <th className="col-actions">
-                <span className="muted">{t.actions}</span>
-              </th>
-            )}
           </tr>
         </thead>
         <tbody>
@@ -225,17 +202,6 @@ export function ImageTable({
               <td>{image.virtualSizeBytes ? formatBytes(image.virtualSizeBytes) : <span className="muted">{t.imgSizeUnknown}</span>}</td>
               <td>{image.minRootDiskBytes ? formatBytes(image.minRootDiskBytes) : "—"}</td>
               {usageLabel && <td className="num">{usage?.(image)}</td>}
-              {onDelete && (
-                <td className="col-actions">
-                  <IconButton
-                    variant="danger"
-                    icon={Trash2}
-                    label={fill(t.imgDelete, { name: image.name })}
-                    disabled={deleting === image.id}
-                    onClick={() => remove(image)}
-                  />
-                </td>
-              )}
             </tr>
           ))}
         </tbody>

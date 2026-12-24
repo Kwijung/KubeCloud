@@ -111,12 +111,12 @@ func TestSecurityGroups(t *testing.T) {
 	addRule := func(peer, value string) string {
 		t.Helper()
 		var rule struct {
-			Data struct {
+			Data []struct {
 				ID string `json:"id"`
 			} `json:"data"`
 		}
-		e.mustCall(t, http.MethodPost, group+"/rules", map[string]any{"direction": "inbound", "protocol": "tcp", "portMin": 22, "portMax": 22, peer: value}, http.StatusCreated, &rule)
-		return rule.Data.ID
+		e.mustCall(t, http.MethodPost, group+"/rules", newRule(map[string]any{"direction": "inbound", "protocol": "tcp", "portMin": 22, "portMax": 22, peer: value}), http.StatusCreated, &rule)
+		return rule.Data[0].ID
 	}
 	const soon = 30 * time.Second
 
@@ -136,7 +136,7 @@ func TestSecurityGroups(t *testing.T) {
 	// A guest cannot get past a rule by taking an address the rule allows. Without the check the server answers:
 	// the client also replies to ARP for the address it took.
 	taken := fmt.Sprintf("10.%d.1.200", octet)
-	e.mustCall(t, http.MethodPost, group+"/rules", map[string]any{"direction": "inbound", "protocol": "icmp", "remoteCidr": taken + "/32"}, http.StatusCreated, nil)
+	e.mustCall(t, http.MethodPost, group+"/rules", newRule(map[string]any{"direction": "inbound", "protocol": "icmp", "remoteCidr": taken + "/32"}), http.StatusCreated, nil)
 	time.Sleep(5 * time.Second)
 	if rc, out := guest.run("sudo ip addr add "+taken+"/32 dev eth0", 10*time.Second); rc != 0 {
 		t.Fatalf("add an address in the guest: %s", out)
@@ -190,4 +190,9 @@ func TestSecurityGroups(t *testing.T) {
 			t.Errorf("security group %s is still in the cluster", id)
 		}
 	}
+}
+
+// newRule is the request that adds one rule to a group.
+func newRule(rule map[string]any) map[string]any {
+	return map[string]any{"rules": []any{rule}}
 }
