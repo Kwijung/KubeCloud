@@ -31,6 +31,12 @@ if [ -n "$(git -C "$root" ls-remote origin refs/heads/deploy)" ]; then
       "then push a commit with the line \"Removes-Table: $table\" in its message." >&2
     exit 1
   done
+  checks() { git -C "$root" ls-tree --name-only "$1:deploy/rollback-checks" 2>/dev/null | grep '\.sql$' | sort || true; }
+  for check in $(comm -23 <(checks "$deployed") <(checks "$commit")); do
+    grep -qxF "Removes-Check: $check" <<<"$messages" && continue
+    echo "$commit removes the rollback check $check; see deploy/rollback-checks/README.md" >&2
+    exit 1
+  done
 else
   git -C "$root" worktree add -q --detach "$work/branch" "$commit"
   git -C "$work/branch" checkout -q --orphan "deploy-$(basename "$work")"
