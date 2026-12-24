@@ -3,7 +3,7 @@ name: CI
 # Work is merged into main locally and pushed, without pull requests, so every branch is tested on push.
 on:
   push:
-    branches: ["**"]
+    branches: ["**", "!deploy"]
 
 permissions:
   contents: read
@@ -117,3 +117,23 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,scope=${{ matrix.name }},mode=max
+
+  # Flux applies the deploy branch to the cluster, so only a commit that passed everything above gets there.
+  manifests:
+    if: github.ref == 'refs/heads/main'
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: manifests
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          ./scripts/publish-manifests.sh "$GITHUB_SHA"
