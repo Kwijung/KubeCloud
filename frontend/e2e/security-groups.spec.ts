@@ -79,44 +79,103 @@ test("security groups and floating IPs", async ({ page, request }) => {
   await dialog.getByRole("button", { name: "만들기", exact: true }).click();
   await expect(page.getByRole("heading", { name: groupName, exact: true })).toBeVisible();
 
-  // Add rules: a service, one that opens SSH to everyone (a warning), a port range and a peer group.
+  // Add several rules at once: a service, a single address, and a port range from a peer group.
   const addRule = page.getByRole("button", { name: "규칙 추가" });
-  const submit = dialog.getByRole("button", { name: "추가", exact: true });
+  const field = (n: number, name: string) => page.getByLabel(`${n}번째 규칙 ${name}`, { exact: true });
+  const submit = page.getByRole("button", { name: /^규칙 \d+개 추가$/ });
+  const addRow = page.getByRole("button", { name: "줄 추가" });
   await addRule.click();
+  await expect(page.getByRole("heading", { name: "인바운드 규칙 추가" })).toBeVisible();
   await expect(submit).toBeDisabled();
-  await dialog.getByLabel("CIDR").fill("0.0.0.0/0");
-  await expect(dialog.getByText("모든 주소에 SSH가 열립니다")).toBeVisible();
-  await shot(page, "sg-rule");
-  await dialog.getByLabel("서비스").selectOption({ label: "HTTP" });
-  await expect(dialog.getByText("모든 주소에 SSH가 열립니다")).toBeHidden();
-  await submit.click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByRole("tab", { name: "인바운드 (1)" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "1번째 규칙 빼기" })).toBeDisabled();
+  await field(1, "서비스").selectOption({ label: "SSH" });
+  await field(1, "상대 종류").selectOption({ label: "모든 주소" });
+  await expect(page.getByText("모든 주소에 SSH 접속이 열립니다")).toBeVisible();
+  await field(1, "서비스").selectOption({ label: "HTTP" });
+  await expect(page.getByText("모든 주소에 SSH 접속이 열립니다")).toBeHidden();
 
-  await addRule.click();
-  await dialog.getByLabel("서비스").selectOption({ label: "직접 입력" });
-  await dialog.getByLabel("포트").fill("9000-8000");
-  await expect(dialog.getByText("1~65535 사이의 포트나 범위를 넣으세요")).toBeVisible();
-  await dialog.getByLabel("포트").fill("8000-8100");
-  await dialog.getByText("보안 그룹", { exact: true }).first().click();
+  await addRow.click();
+  await field(2, "서비스").selectOption({ label: "PostgreSQL" });
+  await expect(field(2, "포트")).toHaveValue("5432");
+  await field(2, "출발지").fill("10.0.0");
+  await expect(page.getByText("올바른 IPv4 CIDR이 아닙니다")).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await field(2, "출발지").fill("203.0.113.7");
+  await field(2, "설명").fill("사무실");
+
+  await addRow.click();
+  await field(3, "포트").fill("9000-8000");
+  await expect(page.getByText("1~65535 사이의 포트나 범위를 넣으세요")).toBeVisible();
+  await field(3, "포트").fill("8000-8100");
+  await field(3, "상대 종류").selectOption({ label: "보안 그룹" });
+
+  // A row that repeats another holds everything back until it is taken out.
+  await addRow.click();
+  await field(4, "서비스").selectOption({ label: "HTTP" });
+  await field(4, "상대 종류").selectOption({ label: "모든 주소" });
+  await expect(page.getByText("같은 규칙이 있습니다")).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await shot(page, "sg-rule-duplicate");
+  await page.getByRole("button", { name: "4번째 규칙 빼기" }).click();
+  await shot(page, "sg-rule");
+  await expect(submit).toHaveText("규칙 3개 추가");
+  // On a phone each control stays under its heading.
+  await page.setViewportSize({ width: 390, height: 800 });
+  const left = async (target: ReturnType<typeof page.getByText>) => (await target.boundingBox())?.x;
+  expect(await left(page.getByText("포트", { exact: true }))).toBe(await left(field(1, "포트")));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  // The server refuses a group that was deleted meanwhile, naming the row, and nothing is added.
+  const other = (await (await request.post(`${base}/security-groups`, { data: { name: `gone-${suffix}`, networkId } })).json()).data;
+  await page.reload();
+  await field(1, "서비스").selectOption({ label: "HTTP" });
+  await field(1, "출발지").fill("203.0.113.7");
+  await addRow.click();
+  await field(2, "포트").fill("9000");
+  await field(2, "상대 종류").selectOption({ label: "보안 그룹" });
+  await field(2, "출발지").selectOption({ label: `gone-${suffix}` });
+  expect((await request.delete(`${base}/security-groups/${other.id}`)).ok()).toBeTruthy();
   await submit.click();
-  await expect(dialog).toBeHidden();
+  await expect(page.getByText(/^2번째 규칙: /)).toBeVisible();
+  await expect(field(2, "출발지").locator("option:checked")).toHaveText("보안 그룹 선택");
+  await expect(submit).toBeDisabled();
+  await page.getByRole("button", { name: "2번째 규칙 빼기" }).click();
+
+  // Fill the rows again.
+  await field(1, "상대 종류").selectOption({ label: "모든 주소" });
+  await addRow.click();
+  await field(2, "서비스").selectOption({ label: "PostgreSQL" });
+  await field(2, "출발지").fill("203.0.113.7");
+  await field(2, "설명").fill("사무실");
+  await addRow.click();
+  await field(3, "포트").fill("8000-8100");
+  await field(3, "상대 종류").selectOption({ label: "보안 그룹" });
+  await submit.click();
+  await expect(page.getByRole("tab", { name: "인바운드 (3)" })).toBeVisible();
+  await expect(page.getByRole("row", { name: /PostgreSQL/ })).toContainText("203.0.113.7/32");
   await expect(page.getByRole("row", { name: /8000-8100/ })).toContainText(groupName);
 
-  // The same rule twice is refused, in words.
+  // A rule the group already has is caught too. Going back leaves the group as it was, on the same tab.
+  await page.getByRole("tab", { name: "아웃바운드 (1)" }).click();
   await addRule.click();
-  await dialog.getByLabel("서비스").selectOption({ label: "HTTP" });
-  await dialog.getByLabel("CIDR").fill("0.0.0.0/0");
-  await submit.click();
-  await expect(dialog.getByText("같은 규칙이 이미 있습니다")).toBeVisible();
-  await dialog.getByRole("button", { name: "취소" }).click();
+  await expect(page.getByRole("heading", { name: "아웃바운드 규칙 추가" })).toBeVisible();
+  await expect(field(1, "상대 종류")).toHaveValue("any");
+  await field(1, "서비스").selectOption({ label: "전체" });
+  await expect(page.getByText("같은 규칙이 있습니다")).toBeVisible();
+  // An inbound rule does not take over "any address".
+  await page.getByText("인바운드", { exact: true }).click();
+  await expect(field(1, "상대 종류")).toHaveValue("cidr");
+  await page.getByText("아웃바운드", { exact: true }).click();
+  await page.getByRole("button", { name: "취소" }).click();
+  await expect(page.getByRole("tab", { name: "아웃바운드 (1)" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "인바운드 (3)" }).click();
 
   // Delete a rule.
   await page.getByRole("checkbox", { name: /8000-8100/ }).check();
   await shot(page, "sg-detail");
   await page.getByRole("button", { name: "삭제", exact: true }).click();
   await dialog.getByRole("button", { name: /삭제/ }).click();
-  await expect(page.getByRole("tab", { name: "인바운드 (1)" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "인바운드 (2)" })).toBeVisible();
 
   // Create a VM: the default group is picked, and at least one is needed.
   await page.goto(`/projects/${project}/vms/new`);
