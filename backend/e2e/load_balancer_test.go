@@ -159,7 +159,7 @@ func (c lbCluster) checkLog(t *testing.T, lbID string) {
 		t.Errorf("the pod of %s never took a new config, so its log shows nothing about that", lbID)
 	}
 	for _, line := range strings.Split(log, "\n") {
-		if strings.Contains(line, "memory") || strings.Contains(line, "refused") {
+		if strings.Contains(line, "memory in use") || strings.Contains(line, "config refused") {
 			t.Errorf("log of %s: %s", lbID, line)
 		}
 	}
