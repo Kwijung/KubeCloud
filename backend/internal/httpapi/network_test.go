@@ -79,6 +79,7 @@ type recordingNetworkProvisioner struct {
 	loadBalancerDeadline time.Time               // of the last load balancer call
 	detachDeadline       time.Time               // of the last floating IP detach
 	onLoadBalancer       func(call string) error // decides whether a load balancer call fails
+	onAddress            func(call string) error // sees "reserve <ip>" and "release <ip>"
 }
 
 func (p *recordingNetworkProvisioner) CreateNetwork(_ context.Context, n domain.Network) error {

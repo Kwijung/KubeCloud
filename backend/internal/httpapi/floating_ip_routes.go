@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/kloudia/kloudia/backend/internal/domain"
@@ -153,8 +154,8 @@ func (s floatingIPRoutes) attach(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must be valid JSON")
 		return
 	}
-	if (request.Type != domain.FloatingIPTargetVM && request.Type != domain.FloatingIPTargetLoadBalancer) || request.ID == "" {
-		writeError(w, http.StatusBadRequest, "INVALID_FLOATING_IP_TARGET", "type must be vm or load_balancer and id is required")
+	if !slices.Contains([]string{domain.FloatingIPTargetVM, domain.FloatingIPTargetLoadBalancer, domain.FloatingIPTargetContainer}, request.Type) || request.ID == "" {
+		writeError(w, http.StatusBadRequest, "INVALID_FLOATING_IP_TARGET", "type must be vm, load_balancer or container and id is required")
 		return
 	}
 	if _, err := s.store.GetFloatingIP(r.Context(), projectID, id); err != nil {
@@ -270,11 +271,12 @@ type floatingTarget struct {
 	PrivateIP string
 }
 
-// publicTarget returns a VM or load balancer, whose subnet must be public.
+// publicTarget returns a VM, load balancer or container, whose subnet must be public.
 func (s floatingIPRoutes) publicTarget(ctx context.Context, projectID, kind, id string) (floatingTarget, *apiError) {
 	target := floatingTarget{ID: id}
 	var subnetID string
-	if kind == domain.FloatingIPTargetLoadBalancer {
+	switch kind {
+	case domain.FloatingIPTargetLoadBalancer:
 		lb, err := s.store.GetLoadBalancer(ctx, projectID, id)
 		if err != nil {
 			return target, loadBalancerError("read load balancer "+id, err)
@@ -283,7 +285,16 @@ func (s floatingIPRoutes) publicTarget(ctx context.Context, projectID, kind, id 
 			return target, loadBalancerError("attach to "+id, storepkg.ErrLoadBalancerDeleting)
 		}
 		subnetID, target.PrivateIP = lb.SubnetID, lb.PrivateIP
-	} else {
+	case domain.FloatingIPTargetContainer:
+		c, err := s.store.GetContainer(ctx, projectID, id)
+		if err != nil {
+			return target, containerError("read container "+id, err)
+		}
+		if c.Deleting {
+			return target, containerError("attach to "+id, storepkg.ErrContainerDeleting)
+		}
+		subnetID, target.PrivateIP = c.SubnetID, c.PrivateIP
+	default:
 		vm, err := s.store.GetVirtualMachine(ctx, projectID, id)
 		if err != nil {
 			return target, &apiError{http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found"}
@@ -364,7 +375,7 @@ func (s floatingIPRoutes) lockForDelete(ctx context.Context, vm domain.VirtualMa
 	if err != nil {
 		return nil, nil, &apiError{http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again"}
 	}
-	keepVM, apiErr = loadBalancers.removeVM(ctx, vm)
+	keepVM, apiErr = loadBalancers.removeTarget(ctx, vm.ProjectID, vm.ID, s.store.ListLoadBalancersOfVM, s.store.RemoveLoadBalancerTarget)
 	if apiErr != nil {
 		unlock()
 		return nil, nil, apiErr

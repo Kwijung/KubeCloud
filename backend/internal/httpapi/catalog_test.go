@@ -42,6 +42,7 @@ type fakeCatalogStore struct {
 	removeTargetErr error // returned after the targets are removed
 	groupErr        error // creating or deleting a group, or adding a rule
 	snapshots       []domain.Snapshot
+	containers      []domain.Container // under containerMu
 }
 
 func (s *fakeCatalogStore) GetCustomMachineTypeSettings(context.Context) (domain.CustomMachineTypeSettings, error) {

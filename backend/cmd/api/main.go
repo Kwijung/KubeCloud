@@ -87,7 +87,8 @@ func main() {
 			networkProvisioner := kubevirt.NewNetworkProvisioner(cfg.KubeVirtNamespace, cfg.OVNExternalNetwork, applier)
 			deps.NetworkProvisioner = networkProvisioner
 			deps.NetworkStatusReader = statusReader
-			// Before anything writes a subnet's reserved addresses, which would otherwise lose the load balancers'.
+			// Before anything writes a subnet's reserved addresses, which would otherwise lose those of load
+			// balancers and containers.
 			networkProvisioner.UseLoadBalancers(cfg.LoadBalancerImage, db.ListSubnetReservedIPs)
 			// Before serving, so VPCs from before security groups have their default group in the cluster when a
 			// VM is attached to it. A failure leaves the groups as they were; the API is still useful.
@@ -122,6 +123,14 @@ func main() {
 				log.Printf("sync floating ips: %v", err)
 			}
 			cancelSync()
+			// Containers need a VPC: the default pod network leads to the cluster.
+			containers, err := kubevirt.NewContainerCluster(kubevirt.ContainerConfig{
+				Namespace: cfg.ContainerNamespace, NetworkNamespace: cfg.KubeVirtNamespace, RuntimeClass: cfg.ContainerRuntimeClass, DNSServers: vmDNSServers,
+			}, cfg.KubeconfigPath)
+			if err != nil {
+				log.Fatalf("container setup failed: %v", err)
+			}
+			deps.Containers = containers
 			go deleteLeftoverFloatingIPs(networkProvisioner, db, time.Minute)
 			log.Printf("floating ips: range=%q", cfg.FloatingIPRange)
 		} else {
@@ -129,8 +138,10 @@ func main() {
 			log.Printf("network provisioning disabled: VPCs and subnets cannot be created, and VMs use the default pod network")
 		}
 		var loadBalancers *httpapi.LoadBalancerSync
-		handler, loadBalancers = httpapi.NewRouterWithLoadBalancerSync(deps)
+		var containers *httpapi.ContainerSync
+		handler, loadBalancers, containers = httpapi.NewRouterWithLoops(deps)
 		if cfg.NetworkProvisioningEnabled {
+			go containers.Run(context.Background(), 10*time.Second)
 			go loadBalancers.Run(context.Background(), 15*time.Second)
 		}
 		log.Printf("kubevirt provisioning enabled: namespace=%s storageClass=%s", cfg.KubeVirtNamespace, cfg.KubeVirtStorageClassName)

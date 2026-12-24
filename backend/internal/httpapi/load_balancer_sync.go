@@ -90,7 +90,7 @@ func (s *LoadBalancerSync) round(ctx context.Context) {
 			}
 		}
 	}
-	s.log(failures)
+	logFailures("load balancer sync", s.logged, failures)
 }
 
 func (s *LoadBalancerSync) list(ctx context.Context) ([]domain.LoadBalancer, error) {
@@ -132,18 +132,18 @@ func (s *LoadBalancerSync) update(ctx context.Context, listed domain.LoadBalance
 	return s.routes.apply(ctx, lb, s.waited[lb.ID] < syncAddressRounds)
 }
 
-// log logs a failure when it begins, at every syncLogInterval while it goes on, and when it ends.
-func (s *LoadBalancerSync) log(failures map[string]error) {
-	for what := range s.logged {
+// logFailures logs a failure of a loop when it begins, at every syncLogInterval while it goes on, and when it ends.
+func logFailures(loop string, logged map[string]time.Time, failures map[string]error) {
+	for what := range logged {
 		if failures[what] == nil {
-			log.Printf("load balancer sync: %s: no longer fails", what)
-			delete(s.logged, what)
+			log.Printf("%s: %s: no longer fails", loop, what)
+			delete(logged, what)
 		}
 	}
 	for what, err := range failures {
-		if last, ok := s.logged[what]; !ok || time.Since(last) >= syncLogInterval {
-			log.Printf("load balancer sync: %s: %v", what, err)
-			s.logged[what] = time.Now()
+		if last, ok := logged[what]; !ok || time.Since(last) >= syncLogInterval {
+			log.Printf("%s: %s: %v", loop, what, err)
+			logged[what] = time.Now()
 		}
 	}
 }

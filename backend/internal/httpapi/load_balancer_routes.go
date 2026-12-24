@@ -21,7 +21,6 @@ import (
 var (
 	errLoadBalancerProvision = &apiError{http.StatusBadGateway, "LOAD_BALANCER_PROVISION_FAILED", "failed to apply the load balancer to the cluster"}
 	errLoadBalancerDelete    = &apiError{http.StatusBadGateway, "LOAD_BALANCER_PROVISION_FAILED", "the cluster did not finish deleting the load balancer; try again"}
-	errLoadBalancerBusy      = &apiError{http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again"}
 	errSubnetNotFound        = &apiError{http.StatusNotFound, "SUBNET_NOT_FOUND", "subnet was not found"}
 )
 
@@ -102,6 +101,9 @@ func (s loadBalancerRoutes) setTargetAddresses(lb domain.LoadBalancer, reported 
 	for _, l := range lb.Listeners {
 		for i := range l.Targets {
 			t := &l.Targets[i]
+			if t.ContainerID != "" { // it keeps its address, which the database knows
+				continue
+			}
 			address, running := reported[t.VMID]
 			if running && !kubevirt.ValidTargetAddress(*t, address) {
 				var ok bool
@@ -139,7 +141,7 @@ func (s loadBalancerRoutes) apply(ctx context.Context, lb domain.LoadBalancer, n
 	state := appliedState{addresses: map[string]string{}}
 	for _, l := range lb.Listeners {
 		for _, t := range l.Targets {
-			state.addresses[t.VMID] = t.PrivateIP
+			state.addresses[t.ID()] = t.PrivateIP
 		}
 	}
 	s.applied.Store(lb.ID, state)
@@ -203,7 +205,11 @@ func (s loadBalancerRoutes) restoreListeners(ctx context.Context, before ...doma
 		for i, l := range old.Listeners {
 			listeners[i] = domain.LoadBalancerListenerInput{Port: l.Port, TargetPort: l.TargetPort, Algorithm: l.Algorithm, AllowedCIDRs: l.AllowedCIDRs}
 			for _, t := range l.Targets {
-				listeners[i].VMIDs = append(listeners[i].VMIDs, t.VMID)
+				if t.ContainerID != "" {
+					listeners[i].ContainerIDs = append(listeners[i].ContainerIDs, t.ContainerID)
+				} else {
+					listeners[i].VMIDs = append(listeners[i].VMIDs, t.VMID)
+				}
 			}
 		}
 		lb, err := s.store.ReplaceLoadBalancerListeners(ctx, old.ProjectID, old.ID, listeners)
@@ -273,9 +279,9 @@ func (s loadBalancerRoutes) addState(ctx context.Context, projectID string, lbs 
 		for _, l := range lb.Listeners {
 			for j := range l.Targets {
 				t := &l.Targets[j]
-				state := states[i][strconv.Itoa(l.Port)+"/"+t.VMID]
+				state := states[i][strconv.Itoa(l.Port)+"/"+t.ID()]
 				// The state may be from before the VM went off.
-				if _, running := addresses[t.VMID]; state != "" && (running || addressErr != nil) {
+				if _, running := addresses[t.VMID]; state != "" && (running || addressErr != nil || t.ContainerID != "") {
 					t.Status = state
 				}
 			}
@@ -288,7 +294,7 @@ func targetIDs(lbs []domain.LoadBalancer) []string {
 	for _, lb := range lbs {
 		for _, l := range lb.Listeners {
 			for _, t := range l.Targets {
-				ids = append(ids, t.VMID)
+				ids = append(ids, t.ID())
 			}
 		}
 	}
@@ -306,7 +312,7 @@ func markBlocked(lbs []domain.LoadBalancer, groups map[string][]domain.SecurityG
 		}
 		for _, l := range lb.Listeners {
 			for i := range l.Targets {
-				l.Targets[i].BlockedBySecurityGroup = !domain.InboundAllowed(groups[l.Targets[i].VMID], source, l.TargetPort)
+				l.Targets[i].BlockedBySecurityGroup = !domain.InboundAllowed(groups[l.Targets[i].ID()], source, l.TargetPort)
 			}
 		}
 	}
@@ -383,7 +389,7 @@ func (s loadBalancerRoutes) createLocked(r *http.Request, request createLoadBala
 	}
 	unlock, err := s.locks.lock(r.Context(), subnet.NetworkID)
 	if err != nil {
-		return none, errLoadBalancerBusy
+		return none, errNetworkBusy
 	}
 	defer unlock()
 	ctx, cancel := changeContext(r)
@@ -417,29 +423,14 @@ func (s loadBalancerRoutes) createLocked(r *http.Request, request createLoadBala
 	return lb, nil
 }
 
-// pickAddress picks a free private IP. A load balancer whose pod is not up is known only to the database.
 func (s loadBalancerRoutes) pickAddress(ctx context.Context, subnet domain.Subnet) (string, *apiError) {
-	used := map[string]bool{}
-	if s.deps.NetworkStatusReader != nil {
-		inCluster, err := s.deps.NetworkStatusReader.SubnetAddresses(ctx, subnet)
-		if err != nil {
-			log.Printf("read addresses in use in subnet %s: %v", subnet.ID, err)
-			return "", errLoadBalancerProvision
-		}
-		for ip := range inCluster {
-			used[ip] = true
-		}
-	}
-	saved, err := s.store.ListSubnetReservedIPs(ctx, subnet.ID)
-	if err != nil {
-		return "", loadBalancerError("list load balancer addresses of "+subnet.ID, err)
-	}
-	for _, ip := range saved {
-		used[ip] = true
-	}
-	ip, err := kubevirt.PickSubnetIP(subnet, used)
-	if err != nil {
+	ip, err := pickPrivateIP(ctx, s.store, s.deps.NetworkStatusReader, subnet)
+	if errors.Is(err, kubevirt.ErrNoSubnetAddress) {
 		return "", loadBalancerError("pick an address in "+subnet.ID, err)
+	}
+	if err != nil {
+		log.Printf("pick an address in subnet %s: %v", subnet.ID, err)
+		return "", errLoadBalancerProvision
 	}
 	return ip, nil
 }
@@ -453,7 +444,7 @@ func (s loadBalancerRoutes) lock(r *http.Request) (domain.LoadBalancer, func(), 
 	}
 	unlock, err := s.locks.lock(r.Context(), lb.NetworkID)
 	if err != nil {
-		return lb, nil, errLoadBalancerBusy
+		return lb, nil, errNetworkBusy
 	}
 	if lb, err = s.store.GetLoadBalancer(r.Context(), projectID, id); err != nil {
 		unlock()
@@ -528,24 +519,29 @@ func (s loadBalancerRoutes) delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// removeVM takes a VM that is about to be deleted out of the load balancers: its address may be given to
-// another VM, which would then get their traffic. If that fails, everything is as before. Otherwise the caller
-// runs restore when the VM stays after all. The caller holds the lock of the VPC throughout.
-func (s loadBalancerRoutes) removeVM(ctx context.Context, vm domain.VirtualMachine) (restore func(), apiErr *apiError) {
+// removeTarget takes a VM or container that is about to be deleted out of the load balancers, which list finds and
+// remove takes it out of: its address may be given to another one, which would then get their traffic. If that
+// fails, everything is as before. Otherwise the caller runs restore when the target stays after all. The caller
+// holds the lock of the VPC throughout.
+func (s loadBalancerRoutes) removeTarget(
+	ctx context.Context, projectID, id string,
+	list func(ctx context.Context, projectID, id string) ([]domain.LoadBalancer, error),
+	remove func(ctx context.Context, projectID, id string) error,
+) (restore func(), apiErr *apiError) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeTimeout)
 	defer cancel()
-	all, err := s.store.ListLoadBalancersOfVM(ctx, vm.ProjectID, vm.ID)
+	all, err := list(ctx, projectID, id)
 	if err != nil {
-		return nil, loadBalancerError("list load balancers of "+vm.ID, err)
+		return nil, loadBalancerError("list load balancers of "+id, err)
 	}
 	// One that is being deleted takes no new config. Cutting it off comes before its targets are removed, as
-	// deleting the VM again after a failure would not find it any more.
+	// deleting the target again after a failure would not find it any more.
 	var before []domain.LoadBalancer
 	for _, lb := range all {
 		if lb.Status != domain.LoadBalancerDeleting {
 			before = append(before, lb)
 		} else if err := s.cutOff(ctx, lb); err != nil {
-			log.Printf("cut off load balancer %s from %s: %v", lb.ID, vm.ID, err)
+			log.Printf("cut off load balancer %s from %s: %v", lb.ID, id, err)
 			return nil, errLoadBalancerProvision
 		}
 	}
@@ -553,9 +549,9 @@ func (s loadBalancerRoutes) removeVM(ctx context.Context, vm domain.VirtualMachi
 		return func() {}, nil
 	}
 	restore = func() { s.restoreListeners(ctx, before...) }
-	if err := s.store.RemoveLoadBalancerTarget(ctx, vm.ProjectID, vm.ID); err != nil {
+	if err := remove(ctx, projectID, id); err != nil {
 		restore() // the error may have come after the commit
-		return nil, loadBalancerError("remove "+vm.ID+" from load balancers", err)
+		return nil, loadBalancerError("remove "+id+" from load balancers", err)
 	}
 	for _, old := range before {
 		lb, err := s.store.GetLoadBalancer(ctx, old.ProjectID, old.ID)
@@ -563,7 +559,7 @@ func (s loadBalancerRoutes) removeVM(ctx context.Context, vm domain.VirtualMachi
 			err = s.apply(ctx, lb, false)
 		}
 		if err != nil {
-			log.Printf("remove %s from load balancer %s: %v", vm.ID, old.ID, err)
+			log.Printf("remove %s from load balancer %s: %v", id, old.ID, err)
 			restore()
 			return nil, errLoadBalancerProvision
 		}
