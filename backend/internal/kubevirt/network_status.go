@@ -24,8 +24,8 @@ var (
 	vmInstances       = schema.GroupVersionResource{Group: "kubevirt.io", Version: "v1", Resource: "virtualmachineinstances"}
 )
 
-// VirtualMachineIPs returns the address of each running VM of a project by VM ID. A VM that is off or has no
-// address yet is left out.
+// VirtualMachineIPs returns the address of each running VM of a project by VM ID. It is empty for one that runs
+// but is reported without an address. A VM that is off or still starting is left out.
 func (r *StatusReader) VirtualMachineIPs(ctx context.Context, projectID string) (map[string]string, error) {
 	if r == nil || r.client == nil {
 		return nil, nil
@@ -39,7 +39,8 @@ func (r *StatusReader) VirtualMachineIPs(ctx context.Context, projectID string) 
 		if list.Items[i].GetDeletionTimestamp() != nil { // its address is about to be free, or another VM's
 			continue
 		}
-		if ip := instanceIP(&list.Items[i]); ip != "" {
+		phase, _, _ := unstructured.NestedString(list.Items[i].Object, "status", "phase")
+		if ip := instanceIP(&list.Items[i]); ip != "" || phase == "Running" {
 			ips[list.Items[i].GetName()] = ip
 		}
 	}

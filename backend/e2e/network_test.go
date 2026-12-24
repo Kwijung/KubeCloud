@@ -131,37 +131,32 @@ func TestVPCEgressDNSAndLiveMigratableDisks(t *testing.T) {
 // deleteNetwork deletes a VPC without subnets, waiting for its deleted VMs to shut down.
 func (e *env) deleteNetwork(t *testing.T, path string) {
 	t.Helper()
-	for deadline := time.Now().Add(3 * time.Minute); ; time.Sleep(3 * time.Second) {
-		status := e.call(t, http.MethodDelete, path, nil, nil)
-		if status == http.StatusNoContent || status == http.StatusNotFound {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Errorf("delete %s: %d", path, status)
-			return
-		}
-	}
+	e.deleteUntilGone(t, path)
 }
 
 // deleteSubnets deletes every subnet of a VPC. The public subnet hosting the NAT gateway can only go last,
 // and which one that is depends on creation order, so it retries until none are left.
 func (e *env) deleteSubnets(t *testing.T, subnetPath string) {
 	t.Helper()
-	for pass := 0; pass < 4; pass++ {
+	retry(t, "deleting the subnets under "+subnetPath, func() (bool, string) {
 		var resp struct {
 			Data []struct {
 				ID string `json:"id"`
 			} `json:"data"`
 		}
-		e.call(t, http.MethodGet, subnetPath, nil, &resp)
-		if len(resp.Data) == 0 {
-			return
+		status, err := e.request(http.MethodGet, subnetPath, nil, &resp)
+		if err != nil || status != http.StatusOK {
+			return false, fmt.Sprintf("list: %d %v", status, err)
 		}
+		left, last := 0, ""
 		for _, s := range resp.Data {
-			e.call(t, http.MethodDelete, subnetPath+"/"+s.ID, nil, nil)
+			if gone, state := e.tryDelete(subnetPath + "/" + s.ID); !gone {
+				left++
+				last = s.ID + ": " + state
+			}
 		}
-	}
-	t.Errorf("subnets under %s were not all deleted", subnetPath)
+		return left == 0, last
+	})
 }
 
 func conditionTrue(obj *unstructured.Unstructured, conditionType string) bool {

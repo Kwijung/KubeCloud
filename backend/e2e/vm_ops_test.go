@@ -27,11 +27,7 @@ func TestVMOperations(t *testing.T) {
 		"name": "e2e-" + suffix, "cpu": 1, "memoryBytes": 512 << 20, "rootDiskBytes": 2 << 30,
 	}, http.StatusCreated, &machineType)
 	machineTypeID := machineType.Data.ID
-	t.Cleanup(func() {
-		if code := e.call(t, http.MethodDelete, "/admin/machine-types/"+machineTypeID, nil, nil); code != http.StatusNoContent {
-			t.Errorf("delete machine type %s: %d", machineTypeID, code)
-		}
-	})
+	t.Cleanup(func() { e.deleteUntilGone(t, "/admin/machine-types/"+machineTypeID) })
 	e.mustCall(t, http.MethodPatch, "/admin/machine-types/"+machineTypeID, map[string]any{"name": "E2E " + suffix}, http.StatusOK, nil)
 
 	var vm struct {

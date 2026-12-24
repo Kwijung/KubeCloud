@@ -40,8 +40,7 @@ func TestImageCache(t *testing.T) {
 	imageID, cacheVolume := created.Data.ID, created.Data.CacheVolume
 	// Registered before the VM's cleanup, so it runs after the VM is gone.
 	t.Cleanup(func() {
-		if code := e.call(t, http.MethodDelete, "/admin/images/"+imageID, nil, nil); code != http.StatusNoContent {
-			t.Errorf("delete image %s: %d", imageID, code)
+		if !e.deleteUntilGone(t, "/admin/images/"+imageID) {
 			return
 		}
 		eventually(t, 2*time.Minute, "the image cache to be deleted", func() (bool, string) {

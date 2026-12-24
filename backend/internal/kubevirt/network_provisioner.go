@@ -19,6 +19,10 @@ type NetworkProvisioner struct {
 	nodeEgress *nodeEgress
 	// floatingIPs lists a VPC's attached floating IPs; nil when there are none to keep.
 	floatingIPs FloatingIPLookup
+	// loadBalancerImage runs load balancers; empty when they are not set up.
+	loadBalancerImage string
+	// loadBalancerIPs lists the private IPs of a subnet's load balancers; nil when there are none to keep.
+	loadBalancerIPs func(ctx context.Context, subnetID string) ([]string, error)
 	// leftovers keeps DeleteLeftoverFloatingIPs from deleting what an attach is just making.
 	leftovers sync.Mutex
 }
@@ -77,7 +81,11 @@ func (p *NetworkProvisioner) CreateSubnet(ctx context.Context, ovnVPCName string
 	if p == nil || p.applier == nil {
 		return errors.New("kubevirt applier is not configured")
 	}
-	if err := p.applier.Apply(ctx, BuildSubnetResource(p.namespace, ovnVPCName, subnet)); err != nil {
+	reserved, err := p.lookUpLoadBalancerIPs(ctx, subnet)
+	if err != nil {
+		return err
+	}
+	if err := p.applier.Apply(ctx, BuildSubnetResource(p.namespace, ovnVPCName, subnet, reserved...)); err != nil {
 		return err
 	}
 	if err := p.applier.Apply(ctx, BuildNADResource(p.namespace, subnet)); err != nil {

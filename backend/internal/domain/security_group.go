@@ -17,6 +17,8 @@ type SecurityGroup struct {
 	OutboundRuleCount int       `json:"outboundRuleCount"`
 	VMCount           int       `json:"vmCount"`
 	CreatedAt         time.Time `json:"createdAt"`
+	// OfLoadBalancer is set for the group Kloudia makes for a load balancer.
+	OfLoadBalancer bool `json:"-"`
 }
 
 // SecurityGroupDetail is a group with its rules, all that is needed to write it to the cluster.

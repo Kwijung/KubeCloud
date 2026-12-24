@@ -59,8 +59,11 @@ func egressGatewayName(ovnVPCName string) string { return ovnVPCName + "-egress"
 // egressGatewayMAC is the gateway's fixed, locally administered MAC on net1. The VPC router keeps a learned
 // MAC for the gateway's address for minutes (kube-ovn sets mac_binding_age_threshold to 300s), so a pod that
 // came back with a new MAC would black-hole the VPC's outbound traffic until that binding aged out.
-func egressGatewayMAC(ovnVPCName string) string {
-	sum := sha256.Sum256([]byte(ovnVPCName))
+func egressGatewayMAC(ovnVPCName string) string { return fixedMAC(ovnVPCName) }
+
+// fixedMAC derives a locally administered MAC from a cluster name.
+func fixedMAC(name string) string {
+	sum := sha256.Sum256([]byte(name))
 	return fmt.Sprintf("02:%02x:%02x:%02x:%02x:%02x", sum[0], sum[1], sum[2], sum[3], sum[4])
 }
 

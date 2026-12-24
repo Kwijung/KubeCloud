@@ -27,6 +27,12 @@ func TestResourceMappingForKubeVirtResources(t *testing.T) {
 			namespaced: true,
 		},
 		{
+			apiVersion: "v1",
+			kind:       "ConfigMap",
+			wantGVR:    schema.GroupVersionResource{Version: "v1", Resource: "configmaps"},
+			namespaced: true,
+		},
+		{
 			apiVersion: "kubevirt.io/v1",
 			kind:       "VirtualMachine",
 			wantGVR:    schema.GroupVersionResource{Group: "kubevirt.io", Version: "v1", Resource: "virtualmachines"},
