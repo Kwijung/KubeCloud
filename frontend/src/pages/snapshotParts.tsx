@@ -3,7 +3,7 @@ import { useState } from "react";
 import { api } from "../api";
 import type { Snapshot, VirtualMachine, Volume } from "../api";
 import { keys } from "../app/queries";
-import { fill, formatBytes } from "../format";
+import { fill, formatBytes, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
 import type { Messages } from "../i18n";
 import { Alert, Badge, Button, Field, Input, Modal, Select } from "../ui";
@@ -105,10 +105,6 @@ export function TakeSnapshotDialog({ projectId, volume, onClose }: { projectId: 
         <Field label={t.name} hint={t.volNameHint} error={name.trim() === "" ? undefined : volumeNameError(t, name)}>
           {(id) => <Input id={id} value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" />}
         </Field>
-        <p style={{ margin: 0 }}>{t.snapTakeTime}</p>
-        <Alert tone="info" title={t.snapTakeBlocksTitle}>
-          {t.snapTakeBlocksBody}
-        </Alert>
         {take.isError && <Alert tone="error">{errorText(take.error)}</Alert>}
       </div>
     </Modal>
@@ -183,10 +179,82 @@ export function RestoreSnapshotDialog({
             </Select>
           )}
         </Field>
-        <Alert tone="info" title={t.snapRestoreNoticeTitle}>
-          {t.snapRestoreNoticeBody}
-        </Alert>
         {create.isError && <Alert tone="error">{errorText(create.error)}</Alert>}
+      </div>
+    </Modal>
+  );
+}
+
+// revertBlockReason says why the volume cannot be reverted now, or nothing when it can: it must be detached,
+// available, and have a ready snapshot.
+export function revertBlockReason(t: Messages, volume: Volume, snapshots: Snapshot[]): string | undefined {
+  if (volume.vmId) {
+    return t.revertBlockedAttached;
+  }
+  if (volume.status !== "Available") {
+    return fill(t.revertBlockedBusy, { status: volumeStatusText(t, volume.status) });
+  }
+  return snapshots.some((s) => s.volumeId === volume.id && s.status === "Ready") ? undefined : t.revertNoSnapshot;
+}
+
+// RevertDialog reverts a volume to one of its ready snapshots, the newest picked first.
+export function RevertDialog({
+  projectId,
+  volume,
+  snapshots,
+  initial,
+  onClose,
+}: {
+  projectId: string;
+  volume: Volume;
+  snapshots: Snapshot[];
+  initial?: string;
+  onClose: () => void;
+}) {
+  const { t, language, errorText } = useI18n();
+  const refresh = useSnapshotRefresh(projectId);
+  const ready = snapshots
+    .filter((s) => s.volumeId === volume.id && s.status === "Ready")
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const [snapshotId, setSnapshotId] = useState(initial ?? ready[0]?.id ?? "");
+  const picked = ready.find((s) => s.id === snapshotId);
+  const revert = useMutation({
+    mutationFn: () => api.revertVolume(projectId, volume.id, snapshotId),
+    onSuccess: () => {
+      refresh();
+      onClose();
+    },
+    onError: refresh,
+  });
+  return (
+    <Modal
+      title={fill(t.revertTitle, { name: volume.name })}
+      onClose={() => !revert.isPending && onClose()}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={revert.isPending}>
+            {t.cancel}
+          </Button>
+          <Button variant="danger" disabled={!picked} loading={revert.isPending} onClick={() => revert.mutate()}>
+            {t.revertConfirm}
+          </Button>
+        </>
+      }
+    >
+      <div className="stack">
+        <Field label={t.nounSnapshotTitle}>
+          {(id) => (
+            <Select id={id} value={snapshotId} disabled={revert.isPending} onChange={(event) => setSnapshotId(event.target.value)}>
+              {ready.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} · {formatDateTime(s.createdAt, language)}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        {picked && <Alert tone="warning" title={fill(t.revertLoss, { time: formatDateTime(picked.createdAt, language) })} />}
+        {revert.isError && <Alert tone="error">{errorText(revert.error)}</Alert>}
       </div>
     </Modal>
   );

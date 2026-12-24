@@ -45,6 +45,7 @@ RETURNING `+snapshotSelectColumns, newVolumeID(projectID, name), projectID, name
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return domain.Snapshot{}, ErrSnapshotNameTaken
 	}
+	s.VolumeDiskGeneration = v.DiskGeneration
 	return s, err
 }
 

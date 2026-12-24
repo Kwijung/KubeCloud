@@ -36,6 +36,7 @@ export function volumeTone(status: string): Tone {
     case "Creating":
     case "Attaching":
     case "Detaching":
+    case "Reverting":
       return "info";
     case "Failed":
       return "error";

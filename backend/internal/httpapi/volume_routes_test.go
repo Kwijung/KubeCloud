@@ -358,6 +358,8 @@ func TestCreateVMRejectsBadVolumeList(t *testing.T) {
 		"dup":      `[{"name":"a","sizeGiB":1},{"name":"a","sizeGiB":2}]`,
 		"bad name": `[{"name":"A","sizeGiB":1}]`,
 		"bad size": `[{"name":"a","sizeGiB":0}]`,
+		// A new VM's volumes start blank: a snapshot source here would be dropped without a word.
+		"snapshot": `[{"name":"a","sizeGiB":1,"snapshotId":"platform-snap-01-s"}]`,
 	} {
 		code, body := e.do(t, http.MethodPost, "/vms", `{"name":"x","imageId":"platform-cirros","machineTypeId":"small","volumes":`+vols+`}`)
 		if code != http.StatusBadRequest || errCode(body) != "INVALID_VOLUME_REQUEST" {
