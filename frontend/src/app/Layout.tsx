@@ -27,6 +27,7 @@ import { api } from "../api";
 import { languageOptions, useI18n } from "../i18n";
 import type { Language } from "../i18n";
 import { Badge, Select, Switch } from "../ui";
+import { Logo } from "../ui/Logo";
 import { keys, useContainersOn, useProjects, useSnapshotsOn } from "./queries";
 
 const LAST_PROJECT_KEY = "kloudia-project";
@@ -112,10 +113,7 @@ export function Layout() {
         <header className="topbar">
           <div className="topbar-left">
             <NavLink to={projectId ? projectPath(projectId) : "/"} className="brand">
-              <span className="brand-mark" aria-hidden>
-                K
-              </span>
-              <span className="brand-name">{t.appName}</span>
+              <Logo label={t.appName} />
             </NavLink>
             <label className="project-picker">
               <span className="topbar-hint">{t.project}</span>

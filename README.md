@@ -1,4 +1,6 @@
-# Kloudia
+<img src="docs/brand/logo.svg" alt="Fjord Cloud" height="48">
+
+# Fjord Cloud
 
 KubeVirt-backed private cloud platform.
 
@@ -137,7 +139,7 @@ cd backend
 KLOUDIA_STORE_TEST_DATABASE_URL='postgres://kloudia:kloudia@localhost:5432/kloudia?sslmode=disable' go test ./internal/store
 ```
 
-Run the e2e tests against a cluster that runs Kloudia. They create VPCs, VMs and floating IPs in the
+Run the e2e tests against a cluster that runs Fjord Cloud. They create VPCs, VMs and floating IPs in the
 `platform` project and delete them at the end:
 
 ```bash
@@ -148,7 +150,7 @@ KLOUDIA_E2E_API=http://<kloudia address>/api/v1 KUBECONFIG=<cluster kubeconfig> 
 
 - Leave out `-run` to run all of them. A run that hits `-timeout` or is interrupted leaves its resources behind.
 - `KLOUDIA_E2E_API`: without it the tests are skipped.
-- `KUBECONFIG`: must be able to read Kloudia's objects in the cluster. `TestLoadBalancer` also reads pod logs and
+- `KUBECONFIG`: must be able to read Fjord Cloud's objects in the cluster. `TestLoadBalancer` also reads pod logs and
   deletes the pod of its own load balancer.
 - `KLOUDIA_E2E_DISK_ACCESS_MODE`: the access mode root disks must have. Empty skips that check.
 - `TestLoadBalancer` starts three small VMs. It and `TestFloatingIPs` are skipped when the cluster has no
