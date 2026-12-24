@@ -79,3 +79,22 @@ CSI 표준에는 되돌리기가 없다(`container-storage-interface/spec@ec99a8
 - 클러스터(140.99, 다른 세션 확인 후): 볼륨에 파일 쓰기 → 스냅샷 → 파일 바꾸기 → 되돌리기 → 붙여서 md5가 스냅샷 때 값인지 확인. A에서 못 한 "스냅샷으로 만든 볼륨의 md5"도 같이 본다.
 - 가장 긴 볼륨 ID로 세대 이름이 CDI에서 통과하는지 확인(추정: DataVolume 이름 제한 253자 안).
 - e2e: 볼륨 상세에서 되돌리기 → 되돌리는 중 → 사용 가능.
+
+## 6. 이전 버전으로 되돌릴 때 (배포)
+
+되돌리기가 없는 이전 API는 볼륨 디스크를 늘 `<id>-volume`으로 찾는다(origin/main `f146eb4`: `backend/internal/kubevirt/volume.go:16-18`). 그래서 이 기능으로 한 번이라도 되돌린 볼륨(`disk_generation > 0`)이나 되돌리는 중인 볼륨(`reverting_to IS NOT NULL`)이 남은 채 이전 API로 내리면, 아래 일이 생긴다(코드 읽기로 확인, 실측 아님).
+
+- 상태는 `클러스터에 없음`으로 보인다(이름이 맞는 DataVolume이 없다, `volume_status.go`의 `volumeState`가 `nil`이면 Missing).
+- 그 볼륨을 붙이면 VM spec이 없는 `<id>-volume`을 가리켜 핫플러그가 실패한다.
+- 그 볼륨을 지우면 `<id>-volume`이 없어 지운 것으로 치고 표의 행만 지운다. 실제 디스크 `<id>-volume-r<N>`은 클러스터에 남는다(데이터는 남지만 콘솔에서 닿을 수 없다).
+- 되돌리지 않은 볼륨(`disk_generation = 0`, `reverting_to IS NULL`)은 영향이 없다. 더한 열은 이전 API가 읽지 않는다.
+
+그래서 이전 버전으로 내리기 전에 다음을 확인한다.
+
+```sql
+SELECT id, name, disk_generation, reverting_to FROM volumes WHERE disk_generation > 0 OR reverting_to IS NOT NULL;
+```
+
+- 결과가 없으면 그대로 내려도 된다.
+- 결과가 있으면 내리지 않는 것이 기본이다. 꼭 내려야 하면, 사용자에게 알린 뒤 그 볼륨을 새 API로 지우거나(데이터 삭제), 되돌리는 중이면 먼저 취소한다. PVC 이름은 바꿀 수 없어 `-r<N>` 디스크를 `<id>-volume`으로 옮기는 방법은 없다(쿠버네티스 PVC 이름은 바꿀 수 없음, 새로 만들어 복사해야 함).
+- 시험 클러스터에서는 시험으로 만든 볼륨을 모두 지운 뒤 내린다.
