@@ -10,7 +10,7 @@ export const languageOptions: Array<{ value: Language; label: string }> = [
 ];
 
 const ko = {
-  appName: "Kloudia",
+  appName: "Fjord Cloud",
   privateCloud: "프라이빗 클라우드",
   language: "언어",
   adminMode: "관리자 모드",
@@ -815,7 +815,7 @@ const ko = {
 export type Messages = Record<keyof typeof ko, string>;
 
 const en: Messages = {
-  appName: "Kloudia",
+  appName: "Fjord Cloud",
   privateCloud: "Private Cloud",
   language: "Language",
   adminMode: "Admin mode",
