@@ -61,6 +61,13 @@ type Store interface {
 	FinishRevert(ctx context.Context, projectID string, volumeID string, disk int) (domain.Volume, error)
 	EndRevert(ctx context.Context, projectID string, volumeID string, disk int, message string) error
 	ListVolumesRevertingTo(ctx context.Context, projectID string, snapshotID string) ([]domain.Volume, error)
+	CreateRootDiskSnapshot(ctx context.Context, projectID string, name string, vm domain.VirtualMachine) (domain.Snapshot, error)
+	ListSnapshotsOfVM(ctx context.Context, projectID string, vmID string) ([]domain.Snapshot, error)
+	ListUnreadySnapshotsOfVM(ctx context.Context, projectID string, vmID string) ([]domain.Snapshot, error)
+	StartVMRevert(ctx context.Context, projectID string, vmID string, snapshotID string, clusterCreate func(domain.VirtualMachine) error) (domain.VirtualMachine, error)
+	FinishVMRevert(ctx context.Context, projectID string, vmID string, disk int) (domain.VirtualMachine, error)
+	EndVMRevert(ctx context.Context, projectID string, vmID string, disk int, message string) error
+	ListVMsRevertingTo(ctx context.Context, projectID string, snapshotID string) ([]domain.VirtualMachine, error)
 	CreateSnapshot(ctx context.Context, projectID string, name string, v domain.Volume) (domain.Snapshot, error)
 	ListSnapshots(ctx context.Context, projectID string) ([]domain.Snapshot, error)
 	ListSnapshotsOfVolume(ctx context.Context, projectID string, volumeID string) ([]domain.Snapshot, error)
@@ -130,6 +137,9 @@ type Provisioner interface {
 	CreateRevertDisk(ctx context.Context, v domain.Volume) error
 	DeleteRevertDisk(ctx context.Context, v domain.Volume) error
 	DeleteVolumeDisk(ctx context.Context, v domain.Volume, generation int) error
+	CreateRootRevertDisk(ctx context.Context, vm domain.VirtualMachine) error
+	DeleteRootDisk(ctx context.Context, vm domain.VirtualMachine, generation int) error
+	UseRootDisk(ctx context.Context, vm domain.VirtualMachine, generation int) error
 }
 
 // ImageCache keeps registered images imported in the cluster so VMs clone them instead of downloading.
@@ -201,15 +211,19 @@ func (noopProvisioner) RestartVirtualMachine(context.Context, domain.VirtualMach
 func (noopProvisioner) SetVirtualMachineDNS(context.Context, domain.VirtualMachine, bool) error {
 	return nil
 }
-func (noopProvisioner) CreateVolume(context.Context, domain.Volume) error          { return nil }
-func (noopProvisioner) DeleteVolume(context.Context, domain.Volume) error          { return nil }
-func (noopProvisioner) AttachVolume(context.Context, string, domain.Volume) error  { return nil }
-func (noopProvisioner) DetachVolume(context.Context, string, string) error         { return nil }
-func (noopProvisioner) CreateSnapshot(context.Context, domain.Snapshot) error      { return nil }
-func (noopProvisioner) DeleteSnapshot(context.Context, domain.Snapshot) error      { return nil }
-func (noopProvisioner) CreateRevertDisk(context.Context, domain.Volume) error      { return nil }
-func (noopProvisioner) DeleteRevertDisk(context.Context, domain.Volume) error      { return nil }
-func (noopProvisioner) DeleteVolumeDisk(context.Context, domain.Volume, int) error { return nil }
+
+func (noopProvisioner) CreateVolume(context.Context, domain.Volume) error                 { return nil }
+func (noopProvisioner) DeleteVolume(context.Context, domain.Volume) error                 { return nil }
+func (noopProvisioner) AttachVolume(context.Context, string, domain.Volume) error         { return nil }
+func (noopProvisioner) DetachVolume(context.Context, string, string) error                { return nil }
+func (noopProvisioner) CreateSnapshot(context.Context, domain.Snapshot) error             { return nil }
+func (noopProvisioner) DeleteSnapshot(context.Context, domain.Snapshot) error             { return nil }
+func (noopProvisioner) CreateRevertDisk(context.Context, domain.Volume) error             { return nil }
+func (noopProvisioner) DeleteRevertDisk(context.Context, domain.Volume) error             { return nil }
+func (noopProvisioner) DeleteVolumeDisk(context.Context, domain.Volume, int) error        { return nil }
+func (noopProvisioner) CreateRootRevertDisk(context.Context, domain.VirtualMachine) error { return nil }
+func (noopProvisioner) DeleteRootDisk(context.Context, domain.VirtualMachine, int) error  { return nil }
+func (noopProvisioner) UseRootDisk(context.Context, domain.VirtualMachine, int) error     { return nil }
 
 type noopStatusReader struct{}
 
@@ -571,10 +585,14 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			writeError(w, http.StatusInternalServerError, "VMS_UNAVAILABLE", "failed to list virtual machines")
 			return
 		}
+		vms = settleVMReverts(r.Context(), store, provisioner, deps.SnapshotStateReader, vmLocks, chi.URLParam(r, "projectID"), vms)
 		for i := range vms {
 			status, err := statusReader.GetVirtualMachineStatus(r.Context(), vms[i])
 			if err == nil && status != "" {
 				vms[i].Status = status
+			}
+			if vms[i].RevertingTo != "" {
+				vms[i].Status = vmReverting
 			}
 		}
 		if len(vms) > 0 && deps.NetworkStatusReader != nil {
@@ -597,10 +615,16 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
 			return
 		}
+		if settled := settleVMReverts(r.Context(), store, provisioner, deps.SnapshotStateReader, vmLocks, vm.ProjectID, []domain.VirtualMachine{vm}); len(settled) == 1 {
+			vm = settled[0]
+		}
 		detail, err := statusReader.GetVirtualMachineDetail(r.Context(), vm)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "VM_DETAIL_UNAVAILABLE", "failed to read virtual machine detail")
 			return
+		}
+		if vm.RevertingTo != "" {
+			detail.RuntimeStatus, detail.VirtualMachine.Status = vmReverting, vmReverting
 		}
 		attachVirtualMachineNetwork(r.Context(), store, dns, vm, &detail)
 		detail.SecurityGroups, err = store.ListVirtualMachineSecurityGroups(r.Context(), vm.ProjectID, vm.ID)
@@ -752,6 +776,9 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
 			return
 		}
+		if !refuseWhileVMReverting(w, vm) || !refuseWhileRootSnapshotting(w, r, store, deps.SnapshotStateReader, vm) {
+			return
+		}
 		// The load balancers go first, as taking the VM out of them can be undone when a later step fails.
 		unlock, keepVM, apiErr := floatingIPs.lockForDelete(r.Context(), vm, loadBalancers)
 		if apiErr != nil {
@@ -797,6 +824,14 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			volumeIDs[i] = v.ID
 		}
 		if !refuseWhileSnapshotting(w, r, store, deps.SnapshotStateReader, vm.ProjectID, volumeIDs) {
+			return
+		}
+		// Read again under the lock: a revert may have begun while this request waited.
+		if vm, err = store.GetVirtualMachine(r.Context(), vm.ProjectID, vm.ID); err != nil {
+			writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
+			return
+		}
+		if !refuseWhileVMReverting(w, vm) || !refuseWhileRootSnapshotting(w, r, store, deps.SnapshotStateReader, vm) {
 			return
 		}
 		if err := provisioner.StartVirtualMachine(r.Context(), vm); err != nil {
@@ -918,6 +953,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 	registerVolumeRoutes(router, store, provisioner, deps.VolumeStateReader, deps.SnapshotStateReader, vmLocks)
 	registerSnapshotRoutes(router, store, provisioner, deps.SnapshotStateReader, deps.VolumeStateReader, vmLocks)
 	registerRevertRoutes(router, store, provisioner, deps.VolumeStateReader, deps.SnapshotStateReader, vmLocks)
+	registerVMRevertRoutes(router, store, provisioner, deps.SnapshotStateReader, vmLocks)
 
 	router.Get("/api/v1/projects/{projectID}/networks", func(w http.ResponseWriter, r *http.Request) {
 		networks, err := store.ListNetworks(r.Context(), chi.URLParam(r, "projectID"))

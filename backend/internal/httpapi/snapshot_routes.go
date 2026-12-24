@@ -22,6 +22,10 @@ type SnapshotStateReader interface {
 	VirtualMachineHalted(ctx context.Context, vmID string) (bool, error)
 	// SnapshotsSupported says whether the cluster serves volume snapshots at all.
 	SnapshotsSupported(ctx context.Context) (bool, error)
+	// VirtualMachineExists says whether the VM's object is in the cluster.
+	VirtualMachineExists(ctx context.Context, vmID string) (bool, error)
+	// RootDiskStates says, per VM, whether its root disk is ready and how a revert of it is going.
+	RootDiskStates(ctx context.Context, vms []domain.VirtualMachine) (map[string]kubevirt.RootDiskState, error)
 }
 
 func snapshotsAvailable(ctx context.Context, reader SnapshotStateReader) bool {
@@ -72,8 +76,16 @@ func snapshotHold(ctx context.Context, store Store, reader SnapshotStateReader, 
 		return "", nil
 	}
 	pending, err := store.ListUnreadySnapshotsOfVolumes(ctx, projectID, volumeIDs)
-	if err != nil || len(pending) == 0 {
+	if err != nil {
 		return "", err
+	}
+	return pendingSnapshotHold(ctx, store, reader, pending)
+}
+
+// pendingSnapshotHold is snapshotHold for snapshots never seen ready.
+func pendingSnapshotHold(ctx context.Context, store Store, reader SnapshotStateReader, pending []domain.Snapshot) (string, error) {
+	if len(pending) == 0 {
+		return "", nil
 	}
 	states, err := reader.SnapshotStates(ctx, pending)
 	if err != nil {
@@ -256,12 +268,21 @@ func registerSnapshotRoutes(router chi.Router, store Store, provisioner Provisio
 		var request struct {
 			Name     string `json:"name"`
 			VolumeID string `json:"volumeId"`
+			VMID     string `json:"vmId"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must be valid JSON")
 			return
 		}
 		projectID := chi.URLParam(r, "projectID")
+		if request.VMID != "" {
+			if request.VolumeID != "" {
+				writeError(w, http.StatusBadRequest, "INVALID_SNAPSHOT_SOURCE", "name either a volume or a virtual machine, not both")
+				return
+			}
+			createRootDiskSnapshot(w, r, store, provisioner, reader, locks, projectID, request.Name, request.VMID)
+			return
+		}
 		v, err := store.GetVolume(r.Context(), projectID, request.VolumeID)
 		if err != nil {
 			writeSnapshotError(w, err)
@@ -340,6 +361,15 @@ func registerSnapshotRoutes(router chi.Router, store Store, provisioner Provisio
 		}
 		if len(reverting) > 0 {
 			writeError(w, http.StatusConflict, "SNAPSHOT_IN_USE", "volume "+reverting[0].Name+" is being reverted to this snapshot")
+			return
+		}
+		revertingVMs, err := store.ListVMsRevertingTo(r.Context(), projectID, id)
+		if err != nil {
+			writeSnapshotError(w, err)
+			return
+		}
+		if len(revertingVMs) > 0 {
+			writeError(w, http.StatusConflict, "SNAPSHOT_IN_USE", "virtual machine "+revertingVMs[0].Name+" is being reverted to this snapshot")
 			return
 		}
 		made, err := store.ListVolumesFromSnapshot(r.Context(), projectID, id)

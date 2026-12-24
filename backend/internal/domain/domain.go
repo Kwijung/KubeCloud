@@ -143,6 +143,14 @@ type VirtualMachine struct {
 	RootDiskBytes int64 `json:"rootDiskBytes"`
 	// PrivateIP is filled in by the VM list only, for VMs that run.
 	PrivateIP string `json:"privateIp,omitempty"`
+	// RootDiskGeneration is the root disk in use: 0 is the disk the VM was created with, and each revert to a
+	// snapshot moves the VM onto a new one.
+	RootDiskGeneration int `json:"-"`
+	// RevertDisk is the newest root disk number any revert used; every attempt gets a new one.
+	RevertDisk int `json:"-"`
+	// RevertingTo is the snapshot the root disk is being reverted to; RevertError is why the last revert failed.
+	RevertingTo string `json:"revertingTo,omitempty"`
+	RevertError string `json:"revertError,omitempty"`
 }
 
 type CreateVirtualMachineInput struct {

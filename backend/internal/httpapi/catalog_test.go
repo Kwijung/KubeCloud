@@ -197,6 +197,11 @@ func (s *fakeCatalogStore) DeleteVirtualMachine(_ context.Context, projectID str
 	for i, vm := range s.vms {
 		if vm.ProjectID == projectID && vm.ID == vmID {
 			s.vms = append(s.vms[:i], s.vms[i+1:]...)
+			for j := range s.snapshots {
+				if s.snapshots[j].ProjectID == projectID && s.snapshots[j].VMID == vmID {
+					s.snapshots[j].VMID = ""
+				}
+			}
 			return nil
 		}
 	}

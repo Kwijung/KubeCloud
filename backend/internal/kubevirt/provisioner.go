@@ -95,7 +95,12 @@ func (p *Provisioner) DeleteVirtualMachine(ctx context.Context, vm domain.Virtua
 	if err := p.applier.Delete(ctx, resources.VirtualMachine); err != nil {
 		return err
 	}
-	return p.applier.Delete(ctx, resources.DataVolume)
+	// Every root disk the VM has had, so none outlives it: older ones whose removal failed, and any a revert made.
+	var errs []error
+	for generation := 0; generation <= max(vm.RootDiskGeneration, vm.RevertDisk); generation++ {
+		errs = append(errs, p.DeleteRootDisk(ctx, vm, generation))
+	}
+	return errors.Join(errs...)
 }
 
 func (p *Provisioner) StartVirtualMachine(ctx context.Context, vm domain.VirtualMachine) error {

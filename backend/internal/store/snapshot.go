@@ -20,11 +20,11 @@ var (
 	ErrSnapshotNotFound = errors.New("snapshot not found")
 )
 
-const snapshotSelectColumns = `id, project_id, name, volume_id, volume_name, size_bytes, ready_at, created_at`
+const snapshotSelectColumns = `id, project_id, name, source, volume_id, volume_name, COALESCE(vm_id, ''), vm_name, size_bytes, ready_at, created_at`
 
 func scanSnapshot(row pgx.Row) (domain.Snapshot, error) {
 	var s domain.Snapshot
-	err := row.Scan(&s.ID, &s.ProjectID, &s.Name, &s.VolumeID, &s.VolumeName, &s.SizeBytes, &s.ReadyAt, &s.CreatedAt)
+	err := row.Scan(&s.ID, &s.ProjectID, &s.Name, &s.Source, &s.VolumeID, &s.VolumeName, &s.VMID, &s.VMName, &s.SizeBytes, &s.ReadyAt, &s.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Snapshot{}, ErrSnapshotNotFound
 	}
@@ -47,6 +47,34 @@ RETURNING `+snapshotSelectColumns, newVolumeID(projectID, name), projectID, name
 	}
 	s.VolumeDiskGeneration = v.DiskGeneration
 	return s, err
+}
+
+// CreateRootDiskSnapshot records a snapshot of a VM's root disk, keeping the VM's name and the disk's size.
+func (p *Postgres) CreateRootDiskSnapshot(ctx context.Context, projectID string, name string, vm domain.VirtualMachine) (domain.Snapshot, error) {
+	name = strings.TrimSpace(name)
+	if !volumeName.MatchString(name) {
+		return domain.Snapshot{}, ErrSnapshotNameInvalid
+	}
+	s, err := scanSnapshot(p.pool.QueryRow(ctx, `
+INSERT INTO snapshots (id, project_id, name, source, volume_id, volume_name, vm_id, vm_name, size_bytes)
+VALUES ($1, $2, $3, 'rootdisk', '', '', $4, $5, $6)
+RETURNING `+snapshotSelectColumns, newVolumeID(projectID, name), projectID, name, vm.ID, vm.Name, vm.RootDiskBytes))
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return domain.Snapshot{}, ErrSnapshotNameTaken
+	}
+	s.VMDiskGeneration = vm.RootDiskGeneration
+	return s, err
+}
+
+// ListSnapshotsOfVM returns the snapshots taken of a VM's root disk, oldest first.
+func (p *Postgres) ListSnapshotsOfVM(ctx context.Context, projectID string, vmID string) ([]domain.Snapshot, error) {
+	return p.listSnapshots(ctx, `WHERE project_id = $1 AND vm_id = $2 ORDER BY created_at, id`, projectID, vmID)
+}
+
+// ListUnreadySnapshotsOfVM returns the root disk snapshots of a VM never seen ready.
+func (p *Postgres) ListUnreadySnapshotsOfVM(ctx context.Context, projectID string, vmID string) ([]domain.Snapshot, error) {
+	return p.listSnapshots(ctx, `WHERE project_id = $1 AND vm_id = $2 AND ready_at IS NULL ORDER BY created_at, id`, projectID, vmID)
 }
 
 func (p *Postgres) ListSnapshots(ctx context.Context, projectID string) ([]domain.Snapshot, error) {
