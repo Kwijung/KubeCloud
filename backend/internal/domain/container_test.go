@@ -107,6 +107,8 @@ func TestContainerState(t *testing.T) {
 		{"no node", running, &ContainerPod{Generation: 2, Unschedulable: "0/3 nodes"}, "Error", ReasonNoCapacity, -1},
 		{"disk full", running, &ContainerPod{Generation: 2, Failed: true, Message: "Pod ephemeral local storage usage exceeds"}, "Error", ReasonDiskLimit, -1},
 		{"evicted", never, &ContainerPod{Generation: 2, Failed: true, Message: "node was low on memory"}, "Error", ReasonEvicted, -1},
+		{"node disk full", running, &ContainerPod{Generation: 2, Failed: true, Message: "The node was low on resource: ephemeral-storage. "}, "Error", ReasonEvicted, -1},
+		{"ended, pod gone since", with(func(c *Container) { c.RestartPolicy, c.Ended = RestartNever, new(int) }), nil, "Exited", "", 0},
 		{"pod gone, runs again", running, nil, "Creating", "", -1},
 		{"pod gone, never", never, nil, "Error", ReasonLost, -1},
 		{"not launched, never", with(func(c *Container) { c.Launched, c.RestartPolicy = false, RestartNever }), nil, "Creating", "", -1},
@@ -125,6 +127,9 @@ func TestContainerState(t *testing.T) {
 		}
 		if c.Status != test.status || c.Reason != test.reason || code != test.exit {
 			t.Errorf("%s: %s %q exit %d", test.name, c.Status, c.Reason, code)
+		}
+		if c.Reason == ReasonImagePullFailed && c.Message != "" {
+			t.Errorf("%s: tells what the registry said", test.name)
 		}
 		if test.pod == nil && c.RestartCount != 0 {
 			t.Errorf("%s: kept the old restart count", test.name)

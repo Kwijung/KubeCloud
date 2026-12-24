@@ -98,6 +98,7 @@ type Store interface {
 	SetContainerImage(ctx context.Context, projectID, id, image string) (domain.Container, error)
 	SetContainerSecurityGroups(ctx context.Context, projectID, id string, groupIDs []string) (domain.Container, error)
 	MarkContainerLaunched(ctx context.Context, id string, generation int) error
+	MarkContainerEnded(ctx context.Context, id string, generation, code int) error
 	// MarkContainerDeleting comes before DeleteContainer, which only removes the record.
 	MarkContainerDeleting(ctx context.Context, projectID, id string) error
 	DeleteContainer(ctx context.Context, projectID, id string) error
@@ -440,7 +441,7 @@ func NewRouterWithLoops(deps Dependencies) (http.Handler, *LoadBalancerSync, *Co
 	loadBalancers := loadBalancerRoutes{deps, store, networkProvisioner, locks, &sync.Map{}}
 	router := chi.NewRouter()
 	router.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   []string{"http://localhost:5173", "http://localhost:5174", "http://127.0.0.1:5173", "http://127.0.0.1:5174"},
+		AllowedOrigins:   devOrigins,
 		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
 		AllowCredentials: true,
@@ -891,7 +892,7 @@ func NewRouterWithLoops(deps Dependencies) (http.Handler, *LoadBalancerSync, *Co
 		})
 	})
 
-	router.Get("/api/v1/projects/{projectID}/vms/{vmID}/console/stream", func(w http.ResponseWriter, r *http.Request) {
+	router.With(ownPages).Get("/api/v1/projects/{projectID}/vms/{vmID}/console/stream", func(w http.ResponseWriter, r *http.Request) {
 		vm, err := store.GetVirtualMachine(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "vmID"))
 		if err != nil {
 			writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")

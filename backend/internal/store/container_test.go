@@ -82,10 +82,19 @@ func TestContainerLifecycle(t *testing.T) {
 	if c, err = db.RestartContainer(ctx, "platform", c.ID); err != nil || c.Generation != 2 || c.Launched {
 		t.Errorf("restart: %+v %v", c, err)
 	}
-	if err := db.MarkContainerLaunched(ctx, c.ID, 1); err != nil {
+	if err := errors.Join(db.MarkContainerLaunched(ctx, c.ID, 1), db.MarkContainerEnded(ctx, c.ID, 1, 3)); err != nil {
 		t.Fatal(err)
 	}
-	if c, err = db.SetContainerImage(ctx, "platform", c.ID, " nginx:1.28 "); err != nil || c.Image != "nginx:1.28" || c.Generation != 3 || c.Launched {
+	if c, _ = db.GetContainer(ctx, "platform", c.ID); c.Launched || c.Ended != nil {
+		t.Errorf("an old generation counts: %+v", c)
+	}
+	if err := db.MarkContainerEnded(ctx, c.ID, 2, 3); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ = db.GetContainer(ctx, "platform", c.ID); !c.Launched || c.Ended == nil || *c.Ended != 3 {
+		t.Errorf("not ended: %+v", c)
+	}
+	if c, err = db.SetContainerImage(ctx, "platform", c.ID, " nginx:1.28 "); err != nil || c.Image != "nginx:1.28" || c.Generation != 3 || c.Launched || c.Ended != nil {
 		t.Errorf("image: %+v %v", c, err)
 	}
 	if _, err := db.SetContainerImage(ctx, "platform", c.ID, "a b"); !errors.Is(err, domain.ErrInvalidContainer) {

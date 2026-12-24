@@ -99,7 +99,8 @@ KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE=ReadWriteOnce
 # HAProxy image that runs a load balancer. Set it when the nodes cannot pull from Docker Hub.
 KLOUDIA_LOAD_BALANCER_IMAGE=docker.io/library/haproxy:3.4.10-alpine
 # Containers run as Kata pods: the RuntimeClass they use, and the namespace they are in. Without the
-# RuntimeClass (deploy/kvirt/containers.yaml has one) or without VPCs there are no containers.
+# RuntimeClass (deploy/kvirt/containers.yaml has one) or without VPCs there are no containers. That one runs them on
+# nodes with Kata and hardware virtualization, which you mark: kubectl label node NODE kloudia.io/kvm=true
 KLOUDIA_CONTAINER_RUNTIME_CLASS=kata-qemu
 KLOUDIA_CONTAINER_NAMESPACE=kloudia-containers
 ```

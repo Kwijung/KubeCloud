@@ -32,6 +32,9 @@ const (
 	maxConsoleSize      = 1000
 )
 
+// consolePingEvery is consolePingInterval, but for tests.
+var consolePingEvery = consolePingInterval
+
 // containerShell runs bash when the image has it and sh otherwise.
 var containerShell = []string{"/bin/sh", "-c", "export TERM=xterm-256color; command -v bash >/dev/null 2>&1 && exec bash; exec sh"}
 
@@ -61,6 +64,7 @@ func clusterExec(cfg *rest.Config, client kubernetes.Interface, namespace string
 	}
 }
 
+// The router has checked the origin.
 var consoleUpgrader = websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 
 // terminalSizes hands the browser's window sizes on, only ever the latest one.
@@ -92,8 +96,10 @@ func (s terminalSizes) set(size remotecommand.TerminalSize) {
 	}
 }
 
-// socketWriter sends the shell's output as binary messages.
+// socketWriter sends the shell's output as binary messages. When the browser takes no more it ends the console:
+// the shell would go on without one.
 type socketWriter struct {
+	end   context.CancelFunc
 	conn  *websocket.Conn
 	wrote bool
 }
@@ -102,6 +108,7 @@ func (w *socketWriter) Write(p []byte) (int, error) {
 	w.wrote = true
 	_ = w.conn.SetWriteDeadline(time.Now().Add(consoleWriteTimeout))
 	if err := w.conn.WriteMessage(websocket.BinaryMessage, p); err != nil {
+		w.end()
 		return 0, err
 	}
 	return len(p), nil
@@ -125,9 +132,9 @@ func (c *ContainerCluster) StreamConsole(w http.ResponseWriter, r *http.Request,
 		defer input.Close()
 		readConsole(conn, input, sizes)
 	}()
-	go pingConsole(ctx, conn)
+	go pingConsole(ctx, cancel, conn, consolePingEvery)
 
-	output := &socketWriter{conn: conn}
+	output := &socketWriter{end: cancel, conn: conn}
 	err = c.exec(ctx, id, remotecommand.StreamOptions{Stdin: typed, Stdout: output, Tty: true, TerminalSizeQueue: sizes})
 	code, reason := websocket.CloseNormalClosure, ""
 	var exited exec.ExitError
@@ -179,8 +186,9 @@ func readConsole(conn *websocket.Conn, input io.Writer, sizes terminalSizes) {
 	}
 }
 
-func pingConsole(ctx context.Context, conn *websocket.Conn) {
-	ticker := time.NewTicker(consolePingInterval)
+// pingConsole ends the console when the browser is gone. readConsole does not see that while the shell takes no input.
+func pingConsole(ctx context.Context, end context.CancelFunc, conn *websocket.Conn, every time.Duration) {
+	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
 		select {
@@ -188,6 +196,7 @@ func pingConsole(ctx context.Context, conn *websocket.Conn) {
 			return
 		case <-ticker.C:
 			if conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(consoleWriteTimeout)) != nil {
+				end()
 				return
 			}
 		}

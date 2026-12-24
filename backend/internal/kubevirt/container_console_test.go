@@ -102,3 +102,30 @@ func TestContainerConsoleEndsWithTheBrowser(t *testing.T) {
 	_ = conn.Close() // without a close message, as when a laptop is shut
 	waitDone(t, done)
 }
+
+func TestContainerConsoleEndsWithTheBrowserWhileTheShellTakesNoInput(t *testing.T) {
+	consolePingEvery = 20 * time.Millisecond
+	defer func() { consolePingEvery = consolePingInterval }()
+	conn, done := openTestConsole(t, func(ctx context.Context, _ string, _ remotecommand.StreamOptions) error {
+		<-ctx.Done() // never reads what is typed
+		return ctx.Err()
+	})
+	if err := conn.WriteMessage(websocket.BinaryMessage, []byte("ls\n")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond) // until the server waits for the shell to take it
+	_ = conn.Close()
+	waitDone(t, done)
+}
+
+func TestContainerConsoleEndsWhenOutputCannotBeSent(t *testing.T) {
+	conn, done := openTestConsole(t, func(ctx context.Context, _ string, s remotecommand.StreamOptions) error {
+		_, _ = s.Stdin.Read(make([]byte, 1)) // until the browser is gone
+		for ctx.Err() == nil {
+			_, _ = s.Stdout.Write(make([]byte, 1<<10))
+		}
+		return ctx.Err()
+	})
+	_ = conn.Close()
+	waitDone(t, done)
+}

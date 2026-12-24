@@ -121,6 +121,8 @@ type Container struct {
 	Generation int `json:"-"`
 	// Launched says that this generation has had a pod.
 	Launched bool `json:"-"`
+	// Ended is the exit code this generation finished with, nil when it has not. The pod may be gone since.
+	Ended *int `json:"-"`
 }
 
 // ContainerPod is what the cluster says about a container's pod.
@@ -262,6 +264,10 @@ func (c *Container) SetState(pod *ContainerPod) {
 			c.Status = ContainerStopping
 		}
 		return
+	case pod == nil && c.Ended != nil:
+		code := *c.Ended
+		c.Status, c.ExitCode = ContainerExited, &code
+		return
 	case pod == nil && c.Launched && c.RestartPolicy == RestartNever:
 		fail(ReasonLost, "")
 		return
@@ -280,7 +286,8 @@ func (c *Container) SetState(pod *ContainerPod) {
 	switch {
 	case pod.Failed:
 		reason := ReasonEvicted
-		if strings.Contains(pod.Message, "ephemeral") {
+		// "The node was low on resource: ephemeral-storage" is about the disk of the node.
+		if strings.Contains(pod.Message, "ephemeral") && !strings.HasPrefix(pod.Message, "The node was low") {
 			reason = ReasonDiskLimit
 		}
 		fail(reason, pod.Message)
@@ -292,7 +299,8 @@ func (c *Container) SetState(pod *ContainerPod) {
 	case pod.Unschedulable != "":
 		fail(ReasonNoCapacity, pod.Unschedulable)
 	case imagePullReasons[pod.Waiting]:
-		fail(ReasonImagePullFailed, pod.Message)
+		// Without the message: it tells what the node got from any address given as an image.
+		fail(ReasonImagePullFailed, "")
 	case startReasons[pod.Waiting]:
 		fail(ReasonStartFailed, pod.Message)
 	case pod.Exit != nil:

@@ -105,7 +105,7 @@ func (s *fakeCatalogStore) GetContainer(_ context.Context, projectID, id string)
 	return found[0], nil
 }
 
-func afresh(c *domain.Container) { c.Generation, c.Launched = c.Generation+1, false }
+func afresh(c *domain.Container) { c.Generation, c.Launched, c.Ended = c.Generation+1, false, nil }
 
 func (s *fakeCatalogStore) StartContainer(_ context.Context, _, id string) (domain.Container, error) {
 	return s.changeContainer(id, func(c *domain.Container) error { c.Stopped = false; afresh(c); return nil })
@@ -143,6 +143,16 @@ func (s *fakeCatalogStore) SetContainerSecurityGroups(_ context.Context, project
 
 func (s *fakeCatalogStore) MarkContainerLaunched(_ context.Context, id string, generation int) error {
 	_, err := s.changeContainer(id, func(c *domain.Container) error { c.Launched = c.Launched || c.Generation == generation; return nil })
+	return err
+}
+
+func (s *fakeCatalogStore) MarkContainerEnded(_ context.Context, id string, generation, code int) error {
+	_, err := s.changeContainer(id, func(c *domain.Container) error {
+		if c.Generation == generation {
+			c.Launched, c.Ended = true, &code
+		}
+		return nil
+	})
 	return err
 }
 
@@ -707,6 +717,26 @@ func TestContainerLoopNeverRunsTwice(t *testing.T) {
 	f.wantStatus("Error", "LOST")
 	f.expect("POST", apiPath+"/start", "", 202, "")
 	f.wantPodCalls("create api nginx:1.27 #2")
+}
+
+// A job that is done stays done when its pod is removed, by hand or with its node.
+func TestContainerLoopKeepsFinishedJobs(t *testing.T) {
+	f := newContainerFixture(t)
+	f.expect("POST", "/containers", strings.Replace(apiBody, `"name"`, `"restartPolicy":"on_failure","name"`, 1), 201, "")
+	f.takeCalls()
+	now := time.Now()
+	f.loop.now = func() time.Time { return now }
+	f.cluster.set("ctr-api", domain.ContainerPod{Generation: 1, Finished: true, Exit: &domain.ContainerExit{Code: 0, FinishedAt: now}})
+	f.loop.round(context.Background())
+	f.cluster.gone("ctr-api")
+	f.loop.round(context.Background())
+	now = now.Add(time.Hour)
+	f.loop.round(context.Background())
+	f.wantPodCalls()
+	f.wantStatus("Exited", "")
+	f.expect("POST", apiPath+"/start", "", 202, "")
+	f.wantPodCalls("create api nginx:1.27 #2")
+	f.wantStatus("Running", "")
 }
 
 // The API stopped in the middle of a change: the loop of the next one finishes it.

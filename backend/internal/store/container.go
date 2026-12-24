@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS containers (
   deleting boolean NOT NULL DEFAULT false,
   generation integer NOT NULL DEFAULT 1,
   launched boolean NOT NULL DEFAULT false,
+  -- The exit code this generation finished with.
+  ended integer,
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT containers_address UNIQUE (subnet_id, private_ip)
 );
@@ -66,7 +68,7 @@ CREATE INDEX IF NOT EXISTS load_balancer_container_targets_by_container ON load_
 
 const containerSelect = `
 SELECT c.id, c.project_id, s.network_id, n.name, c.subnet_id, s.name, s.type, c.name, c.image, c.cpu_millis, c.memory_bytes,
-  c.private_ip, c.restart_policy, c.command, c.env, c.stopped, c.deleting, c.generation, c.launched, c.created_at,
+  c.private_ip, c.restart_policy, c.command, c.env, c.stopped, c.deleting, c.generation, c.launched, c.ended, c.created_at,
   f.id, host(f.address)
 FROM containers c
 JOIN subnets s ON s.id = c.subnet_id
@@ -78,7 +80,7 @@ func scanContainer(row pgx.CollectableRow) (domain.Container, error) {
 	c := domain.Container{DiskBytes: domain.ContainerDiskBytes, SecurityGroups: []domain.SecurityGroupRef{}}
 	var fipID, fipAddress *string
 	err := row.Scan(&c.ID, &c.ProjectID, &c.NetworkID, &c.NetworkName, &c.SubnetID, &c.SubnetName, &c.SubnetType, &c.Name, &c.Image, &c.CPUMillis, &c.MemoryBytes,
-		&c.PrivateIP, &c.RestartPolicy, &c.Command, &c.Env, &c.Stopped, &c.Deleting, &c.Generation, &c.Launched, &c.CreatedAt,
+		&c.PrivateIP, &c.RestartPolicy, &c.Command, &c.Env, &c.Stopped, &c.Deleting, &c.Generation, &c.Launched, &c.Ended, &c.CreatedAt,
 		&fipID, &fipAddress)
 	if fipID != nil {
 		c.FloatingIP = &domain.FloatingIPRef{ID: *fipID, Address: *fipAddress}
@@ -245,7 +247,7 @@ func (p *Postgres) changeContainer(ctx context.Context, projectID, id string, ch
 // StartContainer makes a container start afresh, stopped or not.
 func (p *Postgres) StartContainer(ctx context.Context, projectID, id string) (domain.Container, error) {
 	return p.changeContainer(ctx, projectID, id, func(tx pgx.Tx, _ domain.Container) error {
-		_, err := tx.Exec(ctx, `UPDATE containers SET stopped = false, generation = generation + 1, launched = false WHERE id = $1`, id)
+		_, err := tx.Exec(ctx, `UPDATE containers SET stopped = false, generation = generation + 1, launched = false, ended = NULL WHERE id = $1`, id)
 		return err
 	})
 }
@@ -256,7 +258,7 @@ func (p *Postgres) RestartContainer(ctx context.Context, projectID, id string) (
 		if before.Stopped {
 			return ErrContainerStopped
 		}
-		_, err := tx.Exec(ctx, `UPDATE containers SET generation = generation + 1, launched = false WHERE id = $1`, id)
+		_, err := tx.Exec(ctx, `UPDATE containers SET generation = generation + 1, launched = false, ended = NULL WHERE id = $1`, id)
 		return err
 	})
 }
@@ -275,7 +277,7 @@ func (p *Postgres) SetContainerImage(ctx context.Context, projectID, id, image s
 		return domain.Container{}, err
 	}
 	return p.changeContainer(ctx, projectID, id, func(tx pgx.Tx, _ domain.Container) error {
-		_, err := tx.Exec(ctx, `UPDATE containers SET image = $2, generation = generation + 1, launched = false WHERE id = $1`, id, image)
+		_, err := tx.Exec(ctx, `UPDATE containers SET image = $2, generation = generation + 1, launched = false, ended = NULL WHERE id = $1`, id, image)
 		return err
 	})
 }
@@ -294,6 +296,12 @@ func (p *Postgres) SetContainerSecurityGroups(ctx context.Context, projectID, id
 // MarkContainerLaunched records that a generation of a container has had a pod.
 func (p *Postgres) MarkContainerLaunched(ctx context.Context, id string, generation int) error {
 	_, err := p.pool.Exec(ctx, `UPDATE containers SET launched = true WHERE id = $1 AND generation = $2`, id, generation)
+	return err
+}
+
+// MarkContainerEnded records that a generation of a container finished, and will not run again.
+func (p *Postgres) MarkContainerEnded(ctx context.Context, id string, generation, code int) error {
+	_, err := p.pool.Exec(ctx, `UPDATE containers SET launched = true, ended = $3 WHERE id = $1 AND generation = $2`, id, generation, code)
 	return err
 }
 

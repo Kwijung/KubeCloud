@@ -168,6 +168,7 @@ const (
 	stepReplace                 // delete a pod that was evicted
 	stepCreatePod
 	stepRemember // that the pod was made
+	stepEnded    // remember that it finished, should the pod go
 	stepRemove   // the record, as the pod is gone
 )
 
@@ -184,6 +185,8 @@ func (s *ContainerSync) next(c domain.Container, pod *domain.ContainerPod) conta
 		return stepDeletePod
 	case pod == nil && !c.Launched:
 		return stepCreatePod
+	case pod == nil && c.Ended != nil:
+		return stepNone
 	case pod == nil:
 		if c.RestartPolicy != domain.RestartNever && s.due(c) {
 			return stepCreatePod
@@ -196,6 +199,8 @@ func (s *ContainerSync) next(c domain.Container, pod *domain.ContainerPod) conta
 			return stepReplace
 		}
 		return stepNone
+	case pod.Finished && pod.Exit != nil && c.Ended == nil:
+		return stepEnded
 	case !c.Launched:
 		return stepRemember
 	}
@@ -279,6 +284,11 @@ func (s *ContainerSync) advance(ctx context.Context, c domain.Container) (settle
 		return s.remember(ctx, c)
 	case stepRemember:
 		return s.remember(ctx, c)
+	case stepEnded:
+		if err := s.store.MarkContainerEnded(ctx, c.ID, c.Generation, pod.Exit.Code); err != nil {
+			return false, fmt.Errorf("save that it ended: %w", err)
+		}
+		return true, nil
 	case stepRemove:
 		return s.remove(ctx, c)
 	}

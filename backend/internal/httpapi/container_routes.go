@@ -111,7 +111,7 @@ func (s containerRoutes) register(router chi.Router) {
 		}))
 		router.Put("/security-groups", s.setSecurityGroups)
 		router.Get("/logs", s.logs)
-		router.Get("/console/stream", s.console)
+		router.With(ownPages).Get("/console/stream", s.console)
 	})
 }
 
