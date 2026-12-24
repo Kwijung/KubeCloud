@@ -23,11 +23,15 @@ type Volume struct {
 	Status        string `json:"status,omitempty"`
 	StatusMessage string `json:"statusMessage,omitempty"`
 	// DevicePath is where an attached volume shows up inside the guest.
-	DevicePath string    `json:"devicePath,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
+	DevicePath string `json:"devicePath,omitempty"`
+	// SourceSnapshotID is the snapshot the volume was made from, if any.
+	SourceSnapshotID string    `json:"sourceSnapshotId,omitempty"`
+	CreatedAt        time.Time `json:"createdAt"`
 }
 
 type CreateVolumeInput struct {
 	Name    string `json:"name"`
 	SizeGiB int    `json:"sizeGiB"`
+	// SnapshotID makes the volume from a snapshot; its size is then the snapshot's.
+	SnapshotID string `json:"snapshotId,omitempty"`
 }

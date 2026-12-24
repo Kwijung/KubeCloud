@@ -167,18 +167,13 @@ func attachVolume(ctx context.Context, w http.ResponseWriter, store Store, provi
 // lockVM takes the VM's lock for a volume change, or answers the request and returns false when the client
 // went away while waiting.
 func lockVM(w http.ResponseWriter, r *http.Request, vmLocks *vpcLocks, vmID string) (func(), bool) {
-	unlock, err := vmLocks.lock(r.Context(), "vm/"+vmID)
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "REQUEST_CANCELLED", "the request ended while waiting for another change to the virtual machine")
-		return nil, false
-	}
-	return unlock, true
+	return lockKey(w, r, vmLocks, "vm/"+vmID)
 }
 
 // registerVolumeRoutes serves volumes. Attach, detach and VM delete hold the VM's lock across their store
 // and cluster steps, so two requests for one VM cannot interleave and leave the store and the VM spec
 // disagreeing about which volumes are attached.
-func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisioner, reader VolumeStateReader, vmLocks *vpcLocks) {
+func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisioner, reader VolumeStateReader, snapshots SnapshotStateReader, vmLocks *vpcLocks) {
 	const base = "/api/v1/projects/{projectID}/volumes"
 
 	router.Get(base, func(w http.ResponseWriter, r *http.Request) {
@@ -215,10 +210,19 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 				return
 			}
 		}
-		v, code, err := createVolume(r.Context(), store, provisioner, projectID, request.CreateVolumeInput)
-		if err != nil {
-			writeVolumeError(w, code, err)
-			return
+		var v domain.Volume
+		if request.SnapshotID != "" {
+			var ok bool
+			if v, ok = createVolumeFromSnapshot(w, r, store, provisioner, snapshots, vmLocks, projectID, request.CreateVolumeInput); !ok {
+				return
+			}
+		} else {
+			var code int
+			var err error
+			if v, code, err = createVolume(r.Context(), store, provisioner, projectID, request.CreateVolumeInput); err != nil {
+				writeVolumeError(w, code, err)
+				return
+			}
 		}
 		// A new volume is still being created, so it is attached without waiting for it to be available.
 		if request.VMID != "" {
@@ -243,9 +247,17 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 	})
 
 	router.Delete(base+"/{volumeID}", func(w http.ResponseWriter, r *http.Request) {
+		unlockVolume, ok := lockKey(w, r, vmLocks, "volume/"+chi.URLParam(r, "volumeID"))
+		if !ok {
+			return
+		}
+		defer unlockVolume()
 		v, err := store.GetVolume(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "volumeID"))
 		if err != nil {
 			writeVolumeError(w, 0, err)
+			return
+		}
+		if !refuseWhileSnapshotting(w, r, store, snapshots, v.ProjectID, []string{v.ID}) {
 			return
 		}
 		// An attached volume is refused by the store below; a detached one only when the cluster is done with it.
@@ -282,9 +294,17 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 			return
 		}
 		defer unlock()
+		unlockVolume, ok := lockKey(w, r, vmLocks, "volume/"+chi.URLParam(r, "volumeID"))
+		if !ok {
+			return
+		}
+		defer unlockVolume()
 		v, err := store.GetVolume(r.Context(), projectID, chi.URLParam(r, "volumeID"))
 		if err != nil {
 			writeVolumeError(w, 0, err)
+			return
+		}
+		if v.VMID != request.VMID && !refuseWhileSnapshotting(w, r, store, snapshots, projectID, []string{v.ID}) {
 			return
 		}
 		if _, err := store.GetVirtualMachine(r.Context(), projectID, request.VMID); err != nil {
@@ -316,6 +336,11 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 			return
 		}
 		defer unlock()
+		unlockVolume, ok := lockKey(w, r, vmLocks, "volume/"+v.ID)
+		if !ok {
+			return
+		}
+		defer unlockVolume()
 		// Read it again under the lock: a change that held the lock may have detached or moved it.
 		lockedVM := v.VMID
 		if v, err = store.GetVolume(r.Context(), projectID, v.ID); err != nil {

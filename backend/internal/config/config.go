@@ -40,6 +40,8 @@ type Config struct {
 	VMDNSServers string
 	// KubeVirtDiskAccessMode is the access mode of VM root disks: ReadWriteOnce or ReadWriteMany.
 	KubeVirtDiskAccessMode string
+	// SnapshotClass is the VolumeSnapshotClass volume snapshots use; empty uses the cluster's default.
+	SnapshotClass string
 }
 
 func Load() Config {
@@ -61,6 +63,7 @@ func Load() Config {
 		// Defaults: Cilium pod CIDR, Kubernetes service CIDR, kube-ovn default and join subnets.
 		VMDNSServers:           env("KLOUDIA_VM_DNS_SERVERS", ""),
 		KubeVirtDiskAccessMode: env("KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE", "ReadWriteOnce"),
+		SnapshotClass:          env("KLOUDIA_SNAPSHOT_CLASS", ""),
 		ReservedCIDRs:          env("KLOUDIA_RESERVED_CIDRS", "10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16"),
 	}
 }
