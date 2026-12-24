@@ -5,6 +5,16 @@ import (
 	"encoding/hex"
 )
 
+const (
+	ImageSourceURL      = "url"
+	ImageSourceUpload   = "upload"
+	ImageSourceSnapshot = "snapshot"
+	ImageFormatDisk     = "disk"
+	ImageFormatISO      = "iso"
+	FirmwareBIOS        = "bios"
+	FirmwareEFI         = "efi"
+)
+
 // filesystemOverhead is the share of a filesystem-mode PVC that CDI keeps free (its default
 // filesystemOverhead). An image only fits when its virtual size fits in the rest of the root disk.
 const filesystemOverhead = 0.055

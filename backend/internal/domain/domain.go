@@ -60,6 +60,18 @@ type Image struct {
 	CacheStatus string `json:"cacheStatus"`
 	// StatusMessage explains a Failed status, or why the cache of a Ready image failed (VMs then download it).
 	StatusMessage string `json:"statusMessage,omitempty"`
+	// SourceKind says where the image comes from: ImageSourceURL, ImageSourceUpload or ImageSourceSnapshot.
+	SourceKind string `json:"sourceKind"`
+	// SourceSnapshotID is the root disk snapshot a snapshot image is filled from; SourceName names the
+	// uploaded file, or the snapshot and its VM, and stays when they are deleted.
+	SourceSnapshotID string `json:"sourceSnapshotId,omitempty"`
+	SourceName       string `json:"sourceName,omitempty"`
+	// Format is ImageFormatDisk or ImageFormatISO (an installer attached as a CD-ROM).
+	Format string `json:"format"`
+	// Firmware is what VMs made from the image boot with: FirmwareBIOS or FirmwareEFI.
+	Firmware string `json:"firmware"`
+	// Progress is the percentage of an image being filled, while the cluster reports one.
+	Progress *int `json:"progress,omitempty"`
 }
 
 // Image cache states.
@@ -79,6 +91,17 @@ type CreateImageInput struct {
 	// Cache asks for the image to be imported into the cluster before use. It applies only when the
 	// virtual size is known; the image is then Importing until its cache is Ready.
 	Cache bool
+	// Format and Firmware default to ImageFormatDisk and FirmwareBIOS.
+	Format   string
+	Firmware string
+}
+
+// CreateSnapshotImageInput makes a project image from a root disk snapshot.
+type CreateSnapshotImageInput struct {
+	Name     string
+	OSType   string
+	Firmware string
+	Snapshot Snapshot
 }
 
 type Network struct {

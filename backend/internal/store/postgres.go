@@ -185,6 +185,27 @@ ALTER TABLE images
 -- registered; CDI downloads them per VM.
 UPDATE images SET status = 'Ready' WHERE id = 'data-ubuntu-22' AND status = 'Importing' AND cache_status = '';
 
+-- Where an image comes from (url, upload, snapshot), whether it is a disk or an installer ISO, and the
+-- firmware VMs made from it boot with. Existing images are URL disks that boot with BIOS.
+ALTER TABLE images
+  ADD COLUMN IF NOT EXISTS source_kind text NOT NULL DEFAULT 'url';
+ALTER TABLE images
+  ADD COLUMN IF NOT EXISTS source_snapshot_id text;
+ALTER TABLE images
+  ADD COLUMN IF NOT EXISTS source_name text NOT NULL DEFAULT '';
+ALTER TABLE images
+  ADD COLUMN IF NOT EXISTS format text NOT NULL DEFAULT 'disk';
+ALTER TABLE images
+  ADD COLUMN IF NOT EXISTS firmware text NOT NULL DEFAULT 'bios';
+-- Percent filled while the cluster reports it.
+ALTER TABLE images
+  ADD COLUMN IF NOT EXISTS progress integer;
+-- The smallest root disk, when it is not worked out from virtual_size_bytes: an image made from a root disk
+-- fits a disk of that root disk's size.
+ALTER TABLE images
+  ADD COLUMN IF NOT EXISTS min_root_disk_bytes bigint;
+CREATE INDEX IF NOT EXISTS images_source_snapshot_id ON images (source_snapshot_id) WHERE source_snapshot_id IS NOT NULL;
+
 -- NULL for VPCs created before VPC CIDRs existed; their subnets are not range-checked.
 ALTER TABLE networks
   ADD COLUMN IF NOT EXISTS cidr text;

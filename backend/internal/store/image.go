@@ -19,6 +19,10 @@ var (
 	ErrImageSourceURLInvalid = errors.New("image source url must be an http or https url")
 	// ErrImageOSTypeInvalid is returned for an OS type other than linux or windows.
 	ErrImageOSTypeInvalid = errors.New("image os type must be linux or windows")
+	// ErrImageFormatInvalid is returned for a format other than disk or iso.
+	ErrImageFormatInvalid = errors.New("image format must be disk or iso")
+	// ErrImageFirmwareInvalid is returned for a firmware other than bios or efi.
+	ErrImageFirmwareInvalid = errors.New("image firmware must be bios or efi")
 )
 
 // ValidateImageInput checks the fields of an image registration and returns it trimmed.
@@ -32,6 +36,18 @@ func ValidateImageInput(input domain.CreateImageInput) (domain.CreateImageInput,
 	}
 	if input.OSType != "linux" && input.OSType != "windows" {
 		return input, ErrImageOSTypeInvalid
+	}
+	if input.Format == "" {
+		input.Format = domain.ImageFormatDisk
+	}
+	if input.Firmware == "" {
+		input.Firmware = domain.FirmwareBIOS
+	}
+	if input.Format != domain.ImageFormatDisk && input.Format != domain.ImageFormatISO {
+		return input, ErrImageFormatInvalid
+	}
+	if input.Firmware != domain.FirmwareBIOS && input.Firmware != domain.FirmwareEFI {
+		return input, ErrImageFirmwareInvalid
 	}
 	return input, nil
 }
@@ -70,14 +86,14 @@ func (p *Postgres) createImage(ctx context.Context, projectID *string, input dom
 	}
 	var image domain.Image
 	err = p.pool.QueryRow(ctx, `
-INSERT INTO images (id, project_id, name, os_type, source_url, status, virtual_size_bytes, scope, cache_volume, cache_status)
-SELECT $1, $2, $3, $4, $5, $8, $6, $7, NULLIF($9, ''), $10
+INSERT INTO images (id, project_id, name, os_type, source_url, status, virtual_size_bytes, scope, cache_volume, cache_status, format, firmware)
+SELECT $1, $2, $3, $4, $5, $8, $6, $7, NULLIF($9, ''), $10, $11, $12
 WHERE NOT EXISTS (
   SELECT 1 FROM images
   WHERE scope = $7 AND project_id IS NOT DISTINCT FROM $2 AND lower(name) = lower($3)
 )
 ON CONFLICT (id) DO NOTHING
-RETURNING `+imageSelectColumns, id, projectID, input.Name, input.OSType, input.SourceURL, input.VirtualSizeBytes, scope, status, cacheVolume, cacheStatus).
+RETURNING `+imageSelectColumns, id, projectID, input.Name, input.OSType, input.SourceURL, input.VirtualSizeBytes, scope, status, cacheVolume, cacheStatus, input.Format, input.Firmware).
 		Scan(imageColumns(&image)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Image{}, ErrImageNameTaken
@@ -166,11 +182,12 @@ SELECT
 }
 
 // imageSelectColumns is the column list imageColumns scans. A public image has no project; it reads as "".
-const imageSelectColumns = "id, COALESCE(project_id, ''), name, os_type, source_url, status, created_at, virtual_size_bytes, scope, COALESCE(cache_volume, ''), cache_status, status_message"
+const imageSelectColumns = "id, COALESCE(project_id, ''), name, os_type, source_url, status, created_at, virtual_size_bytes, scope, COALESCE(cache_volume, ''), cache_status, status_message, source_kind, COALESCE(source_snapshot_id, ''), source_name, format, firmware, progress, min_root_disk_bytes"
 
 // imageColumns lists scan targets in the order of imageSelectColumns.
 func imageColumns(image *domain.Image) []any {
-	return []any{&image.ID, &image.ProjectID, &image.Name, &image.OSType, &image.SourceURL, &image.Status, &image.CreatedAt, &image.VirtualSizeBytes, &image.Scope, &image.CacheVolume, &image.CacheStatus, &image.StatusMessage}
+	return []any{&image.ID, &image.ProjectID, &image.Name, &image.OSType, &image.SourceURL, &image.Status, &image.CreatedAt, &image.VirtualSizeBytes, &image.Scope, &image.CacheVolume, &image.CacheStatus, &image.StatusMessage,
+		&image.SourceKind, &image.SourceSnapshotID, &image.SourceName, &image.Format, &image.Firmware, &image.Progress, &image.MinRootDiskBytes}
 }
 
 func scanImage(row pgx.Row, image *domain.Image) error {
@@ -182,7 +199,9 @@ func scanImage(row pgx.Row, image *domain.Image) error {
 }
 
 func setMinRootDisk(image *domain.Image) {
-	image.MinRootDiskBytes = nil
+	if image.MinRootDiskBytes != nil {
+		return // stored for images made from a root disk
+	}
 	if image.VirtualSizeBytes != nil {
 		min := domain.MinRootDiskBytes(*image.VirtualSizeBytes)
 		image.MinRootDiskBytes = &min
@@ -269,4 +288,83 @@ func (p *Postgres) ImageCacheVolumes(ctx context.Context) (map[string]bool, erro
 		owned[name] = true
 	}
 	return owned, rows.Err()
+}
+
+// CreateSnapshotImage registers a project image filled from a root disk snapshot. Its cache is the
+// snapshot's size, and so is the smallest root disk it fits: the root disk it was taken from.
+func (p *Postgres) CreateSnapshotImage(ctx context.Context, projectID string, input domain.CreateSnapshotImageInput) (domain.Image, error) {
+	input.Name = strings.TrimSpace(input.Name)
+	if input.Name == "" {
+		return domain.Image{}, errors.New("image name is required")
+	}
+	if input.OSType != "linux" && input.OSType != "windows" {
+		return domain.Image{}, ErrImageOSTypeInvalid
+	}
+	if input.Firmware == "" {
+		input.Firmware = domain.FirmwareBIOS
+	}
+	if input.Firmware != domain.FirmwareBIOS && input.Firmware != domain.FirmwareEFI {
+		return domain.Image{}, ErrImageFirmwareInvalid
+	}
+	id := makeVirtualMachineID(projectID, input.Name)
+	size := input.Snapshot.SizeBytes
+	sourceName := input.Snapshot.Name
+	if input.Snapshot.VMName != "" {
+		sourceName += " (" + input.Snapshot.VMName + ")"
+	}
+	var image domain.Image
+	err := p.pool.QueryRow(ctx, `
+INSERT INTO images (id, project_id, name, os_type, source_url, status, virtual_size_bytes, min_root_disk_bytes, scope,
+  cache_volume, cache_status, source_kind, source_snapshot_id, source_name, format, firmware)
+SELECT $1, $2, $3, $4, '', 'Importing', $5, $5, 'project', $6, $7, $8, $9, $10, $11, $12
+WHERE NOT EXISTS (
+  SELECT 1 FROM images WHERE scope = 'project' AND project_id = $2 AND lower(name) = lower($3)
+)
+ON CONFLICT (id) DO NOTHING
+RETURNING `+imageSelectColumns, id, projectID, input.Name, input.OSType, size, domain.ImageCacheVolumeName(id), domain.ImageCachePending,
+		domain.ImageSourceSnapshot, input.Snapshot.ID, sourceName, domain.ImageFormatDisk, input.Firmware).
+		Scan(imageColumns(&image)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Image{}, ErrImageNameTaken
+	}
+	setMinRootDisk(&image)
+	return image, err
+}
+
+// ListImagesFillingFrom returns the images still being filled from a snapshot.
+func (p *Postgres) ListImagesFillingFrom(ctx context.Context, projectID, snapshotID string) ([]domain.Image, error) {
+	rows, err := p.pool.Query(ctx, `
+SELECT `+imageSelectColumns+`
+FROM images
+WHERE project_id = $1 AND source_snapshot_id = $2 AND cache_status IN ('Pending', 'Importing')
+ORDER BY created_at`, projectID, snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	images := []domain.Image{}
+	for rows.Next() {
+		var image domain.Image
+		if err := scanImage(rows, &image); err != nil {
+			return nil, err
+		}
+		images = append(images, image)
+	}
+	return images, rows.Err()
+}
+
+// SetImageProgress records how far an image has been filled; nil clears it.
+func (p *Postgres) SetImageProgress(ctx context.Context, imageID string, progress *int) error {
+	_, err := p.pool.Exec(ctx, `UPDATE images SET progress = $2 WHERE id = $1`, imageID, progress)
+	return err
+}
+
+// ImageFirmwareOfVM returns the OS type and firmware of the image a VM was made from.
+func (p *Postgres) ImageFirmwareOfVM(ctx context.Context, projectID, vmID string) (string, string, error) {
+	var osType, firmware string
+	err := p.pool.QueryRow(ctx, `
+SELECT i.os_type, i.firmware
+FROM virtual_machines v JOIN images i ON i.id = v.image_id
+WHERE v.project_id = $1 AND v.id = $2`, projectID, vmID).Scan(&osType, &firmware)
+	return osType, firmware, err
 }

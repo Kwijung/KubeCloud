@@ -1,0 +1,161 @@
+package store
+
+import (
+	"context"
+	"testing"
+
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+)
+
+func findImage(t *testing.T, db *Postgres, ctx context.Context, projectID, id string) domain.Image {
+	t.Helper()
+	images, err := db.ListImages(ctx, projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, image := range images {
+		if image.ID == id {
+			return image
+		}
+	}
+	t.Fatalf("image %s not listed", id)
+	return domain.Image{}
+}
+
+func rootSnapshotOf(t *testing.T, db *Postgres, ctx context.Context, sfx string) domain.Snapshot {
+	t.Helper()
+	vm := createTestVM(t, db, ctx, "platform", "img-src-"+sfx)
+	s, err := db.CreateRootDiskSnapshot(ctx, "platform", "img-snap-"+sfx, vm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// An image made from a 10 GiB root disk must fit a 10 GiB root disk again: its cache and its minimum root
+// disk are the snapshot's size, not the size plus filesystem overhead.
+func TestCreateSnapshotImageNeedsExactlyTheSnapshotSize(t *testing.T) {
+	db, ctx, sfx := openVolumeTestDB(t)
+	s := rootSnapshotOf(t, db, ctx, sfx)
+	s.SizeBytes = 10 << 30
+	image, err := db.CreateSnapshotImage(ctx, "platform", domain.CreateSnapshotImageInput{Name: "img-" + sfx, OSType: "linux", Firmware: domain.FirmwareBIOS, Snapshot: s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.MinRootDiskBytes == nil || *image.MinRootDiskBytes != 10<<30 || domain.ImageCacheBytes(*image.MinRootDiskBytes) != 10<<30 {
+		t.Fatalf("min root disk %v", image.MinRootDiskBytes)
+	}
+	if image.Status != "Importing" || image.CacheStatus != domain.ImageCachePending || image.CacheVolume == "" {
+		t.Fatalf("state %s/%s/%q", image.Status, image.CacheStatus, image.CacheVolume)
+	}
+	want := s.Name + " (" + s.VMName + ")"
+	if image.SourceKind != domain.ImageSourceSnapshot || image.SourceSnapshotID != s.ID || image.SourceName != want || image.SourceURL != "" ||
+		image.Format != domain.ImageFormatDisk || image.Firmware != domain.FirmwareBIOS || image.Scope != "project" {
+		t.Fatalf("%+v", image)
+	}
+	listed := findImage(t, db, ctx, "platform", image.ID)
+	if listed.MinRootDiskBytes == nil || *listed.MinRootDiskBytes != 10<<30 || listed.SourceName != want {
+		t.Fatalf("listed %+v", listed)
+	}
+	if _, err := db.CreateSnapshotImage(ctx, "platform", domain.CreateSnapshotImageInput{Name: "IMG-" + sfx, OSType: "linux", Snapshot: s}); err != ErrImageNameTaken {
+		t.Fatalf("same name: %v", err)
+	}
+}
+
+func TestImageSourceNameOutlivesTheSnapshot(t *testing.T) {
+	db, ctx, sfx := openVolumeTestDB(t)
+	s := rootSnapshotOf(t, db, ctx, sfx)
+	image, err := db.CreateSnapshotImage(ctx, "platform", domain.CreateSnapshotImageInput{Name: "imgo-" + sfx, OSType: "linux", Snapshot: s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.pool.Exec(ctx, `DELETE FROM snapshots WHERE id = $1`, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := findImage(t, db, ctx, "platform", image.ID); got.SourceName != s.Name+" ("+s.VMName+")" {
+		t.Fatalf("source name after the snapshot is gone: %q", got.SourceName)
+	}
+}
+
+func TestExistingImagesKeepURLDiskBIOS(t *testing.T) {
+	db, ctx, sfx := openVolumeTestDB(t)
+	id := "platform-old-" + sfx
+	if _, err := db.pool.Exec(ctx, `INSERT INTO images (id, project_id, name, os_type, source_url, status, scope) VALUES ($1, 'platform', $2, 'linux', 'https://example.com/a.qcow2', 'Ready', 'project')`, id, "old-"+sfx); err != nil {
+		t.Fatal(err)
+	}
+	got := findImage(t, db, ctx, "platform", id)
+	if got.SourceKind != domain.ImageSourceURL || got.Format != domain.ImageFormatDisk || got.Firmware != domain.FirmwareBIOS || got.Progress != nil {
+		t.Fatalf("%+v", got)
+	}
+	// A URL image registered now gets the same defaults.
+	url, err := db.CreateImage(ctx, "platform", domain.CreateImageInput{Name: "url-" + sfx, OSType: "linux", SourceURL: "https://example.com/b.qcow2"})
+	if err != nil || url.SourceKind != domain.ImageSourceURL || url.Format != domain.ImageFormatDisk || url.Firmware != domain.FirmwareBIOS {
+		t.Fatalf("%v %+v", err, url)
+	}
+}
+
+func TestListImagesFillingFromOnlyCountsUnfinished(t *testing.T) {
+	db, ctx, sfx := openVolumeTestDB(t)
+	s := rootSnapshotOf(t, db, ctx, sfx)
+	make := func(name, status, cache string) domain.Image {
+		t.Helper()
+		image, err := db.CreateSnapshotImage(ctx, "platform", domain.CreateSnapshotImageInput{Name: name + "-" + sfx, OSType: "linux", Snapshot: s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.pool.Exec(ctx, `UPDATE images SET status = $2, cache_status = $3 WHERE id = $1`, image.ID, status, cache); err != nil {
+			t.Fatal(err)
+		}
+		return image
+	}
+	pending := make("fp", "Importing", domain.ImageCachePending)
+	importing := make("fi", "Importing", domain.ImageCacheImporting)
+	make("fr", "Ready", domain.ImageCacheReady)
+	make("ff", "Failed", domain.ImageCacheFailed)
+	other := rootSnapshotOf(t, db, ctx, "o"+sfx)
+	if _, err := db.CreateSnapshotImage(ctx, "platform", domain.CreateSnapshotImageInput{Name: "fo-" + sfx, OSType: "linux", Snapshot: other}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.ListImagesFillingFrom(ctx, "platform", s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, image := range got {
+		ids[image.ID] = true
+	}
+	if len(got) != 2 || !ids[pending.ID] || !ids[importing.ID] {
+		t.Fatalf("filling: %+v", got)
+	}
+}
+
+func TestSetImageProgress(t *testing.T) {
+	db, ctx, sfx := openVolumeTestDB(t)
+	s := rootSnapshotOf(t, db, ctx, sfx)
+	image, err := db.CreateSnapshotImage(ctx, "platform", domain.CreateSnapshotImageInput{Name: "pg-" + sfx, OSType: "linux", Snapshot: s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := 42
+	if err := db.SetImageProgress(ctx, image.ID, &p); err != nil {
+		t.Fatal(err)
+	}
+	if got := findImage(t, db, ctx, "platform", image.ID); got.Progress == nil || *got.Progress != 42 {
+		t.Fatalf("progress %v", got.Progress)
+	}
+	if err := db.SetImageProgress(ctx, image.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := findImage(t, db, ctx, "platform", image.ID); got.Progress != nil {
+		t.Fatalf("progress %v", got.Progress)
+	}
+}
+
+func TestImageFirmwareOfVM(t *testing.T) {
+	db, ctx, sfx := openVolumeTestDB(t)
+	vm := createTestVM(t, db, ctx, "platform", "fw-"+sfx)
+	osType, firmware, err := db.ImageFirmwareOfVM(context.Background(), "platform", vm.ID)
+	if err != nil || osType != "linux" || firmware != domain.FirmwareBIOS {
+		t.Fatalf("%v %q %q", err, osType, firmware)
+	}
+}
