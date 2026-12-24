@@ -22,6 +22,8 @@ export const keys = {
   securityGroups: (projectId: string) => ["security-groups", projectId] as const,
   securityGroup: (projectId: string, id: string) => ["security-groups", projectId, id] as const,
   floatingIps: (projectId: string) => ["floating-ips", projectId] as const,
+  loadBalancers: (projectId: string) => ["load-balancers", projectId] as const,
+  loadBalancer: (projectId: string, id: string) => ["load-balancers", projectId, id] as const,
   volumes: (projectId: string) => ["volumes", projectId] as const,
   snapshots: (projectId: string) => ["snapshots", projectId] as const,
   adminMachineTypes: ["admin", "machine-types"] as const,
@@ -171,6 +173,24 @@ export function useFloatingIPs(projectId: string) {
     queryFn: () => api.floatingIps(projectId),
     enabled: projectId !== "",
     refetchInterval: (query) => ((query.state.data ?? []).some((ip) => ip.status === "Provisioning") ? BUSY_REFRESH_MS : LIST_REFRESH_MS),
+  });
+}
+
+export function useLoadBalancers(projectId: string) {
+  return useQuery({
+    queryKey: keys.loadBalancers(projectId),
+    queryFn: () => api.loadBalancers(projectId),
+    enabled: projectId !== "",
+    refetchInterval: (query) => ((query.state.data ?? []).some((lb) => lb.status !== "Ready") ? BUSY_REFRESH_MS : LIST_REFRESH_MS),
+  });
+}
+
+// useLoadBalancer refreshes often: a target's state changes within seconds.
+export function useLoadBalancer(projectId: string, id: string) {
+  return useQuery({
+    queryKey: keys.loadBalancer(projectId, id),
+    queryFn: () => api.loadBalancer(projectId, id),
+    refetchInterval: BUSY_REFRESH_MS,
   });
 }
 

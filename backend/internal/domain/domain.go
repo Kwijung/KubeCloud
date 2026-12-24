@@ -141,6 +141,8 @@ type VirtualMachine struct {
 	CPU           int   `json:"cpu"`
 	MemoryBytes   int64 `json:"memoryBytes"`
 	RootDiskBytes int64 `json:"rootDiskBytes"`
+	// PrivateIP is filled in by the VM list only, for VMs that run.
+	PrivateIP string `json:"privateIp,omitempty"`
 }
 
 type CreateVirtualMachineInput struct {

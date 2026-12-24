@@ -92,6 +92,7 @@ export type VirtualMachine = {
   cpu: number;
   memoryBytes: number;
   rootDiskBytes: number;
+  privateIp?: string; // in the VM list only, while the VM runs
 };
 
 export type MachineSize = {
@@ -195,6 +196,43 @@ export type FloatingIP = {
   status: string; // Available (not attached) | Provisioning | Ready
   createdAt: string;
   target: { type: string; id: string; name: string; networkId: string; networkName: string; privateIp: string } | null;
+};
+
+export type FloatingIPTargetType = "vm" | "load_balancer";
+
+export type BalancingAlgorithm = "round_robin" | "least_connections" | "source_ip";
+
+export type LoadBalancerTarget = {
+  vmId: string;
+  vmName: string;
+  privateIp: string; // empty while the VM is off
+  status: string; // healthy | unhealthy | unknown
+  blockedBySecurityGroup: boolean;
+};
+
+export type LoadBalancerListener = {
+  port: number;
+  targetPort: number;
+  algorithm: BalancingAlgorithm;
+  allowedCidrs: string[];
+  targets: LoadBalancerTarget[];
+};
+
+export type LoadBalancerListenerInput = Omit<LoadBalancerListener, "targets"> & { vmIds: string[] };
+
+export type LoadBalancer = {
+  id: string;
+  projectId: string;
+  networkId: string;
+  networkName: string;
+  subnetId: string;
+  subnetName: string;
+  name: string;
+  privateIp: string;
+  status: string; // Provisioning | Ready | Deleting
+  listeners: LoadBalancerListener[];
+  floatingIp: { id: string; address: string } | null;
+  createdAt: string;
 };
 
 export type ConsoleCapability = {
@@ -370,11 +408,18 @@ export const api = {
   setVMSecurityGroups: (projectId: string, vmId: string, securityGroupIds: string[]) =>
     data<SecurityGroupRef[]>("PUT", `${vmPath(projectId, vmId)}/security-groups`, { securityGroupIds }),
 
+  loadBalancers: (projectId: string) => data<LoadBalancer[]>("GET", `/projects/${projectId}/load-balancers`),
+  loadBalancer: (projectId: string, id: string) => data<LoadBalancer>("GET", `/projects/${projectId}/load-balancers/${id}`),
+  createLoadBalancer: (projectId: string, body: { name: string; subnetId: string; listeners: LoadBalancerListenerInput[] }) =>
+    data<LoadBalancer>("POST", `/projects/${projectId}/load-balancers`, body),
+  replaceListeners: (projectId: string, id: string, listeners: LoadBalancerListenerInput[]) =>
+    data<LoadBalancer>("PUT", `/projects/${projectId}/load-balancers/${id}/listeners`, { listeners }),
+  deleteLoadBalancer: (projectId: string, id: string) => request<void>("DELETE", `/projects/${projectId}/load-balancers/${id}`),
   floatingIps: (projectId: string) => data<FloatingIP[]>("GET", `/projects/${projectId}/floating-ips`),
   allocateFloatingIp: (projectId: string) => data<FloatingIP>("POST", `/projects/${projectId}/floating-ips`),
   releaseFloatingIp: (projectId: string, id: string) => request<void>("DELETE", `/projects/${projectId}/floating-ips/${id}`),
-  attachFloatingIp: (projectId: string, id: string, vmId: string) =>
-    data<FloatingIP>("PUT", `/projects/${projectId}/floating-ips/${id}/target`, { type: "vm", id: vmId }),
+  attachFloatingIp: (projectId: string, id: string, target: { type: FloatingIPTargetType; id: string }) =>
+    data<FloatingIP>("PUT", `/projects/${projectId}/floating-ips/${id}/target`, target),
   detachFloatingIp: (projectId: string, id: string) => data<FloatingIP>("DELETE", `/projects/${projectId}/floating-ips/${id}/target`),
 
   volumes: (projectId: string) => data<Volume[]>("GET", `/projects/${projectId}/volumes`),
