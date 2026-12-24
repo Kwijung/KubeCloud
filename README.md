@@ -98,6 +98,10 @@ KLOUDIA_VM_DNS_SERVERS=10.0.0.2
 KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE=ReadWriteOnce
 # HAProxy image that runs a load balancer. Set it when the nodes cannot pull from Docker Hub.
 KLOUDIA_LOAD_BALANCER_IMAGE=docker.io/library/haproxy:3.4.10-alpine
+# Containers run as Kata pods: the RuntimeClass they use, and the namespace they are in. Without the
+# RuntimeClass (deploy/kvirt/containers.yaml has one) or without VPCs there are no containers.
+KLOUDIA_CONTAINER_RUNTIME_CLASS=kata-qemu
+KLOUDIA_CONTAINER_NAMESPACE=kloudia-containers
 ```
 
 A VM on a subnet uses that subnet as its only NIC and as the launcher pod's default network, so the guest
