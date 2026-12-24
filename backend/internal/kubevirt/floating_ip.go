@@ -113,7 +113,7 @@ func (p *NetworkProvisioner) AttachFloatingIP(ctx context.Context, ovnVPCName st
 		// A subnet from before floating IPs does not keep the gateway's address from VMs yet.
 		// It may have more reserved addresses than this version knows: a newer one that was rolled back
 		// reserves its own, which must stay out of VMs' reach.
-		reserved, err := p.lookUpLoadBalancerIPs(ctx, anchor)
+		reserved, err := p.lookUpReservedIPs(ctx, anchor)
 		if err != nil {
 			return err
 		}

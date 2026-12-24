@@ -22,8 +22,8 @@ var (
 	ErrSecurityGroupNameTaken = errors.New("a security group with this name already exists in the vpc")
 	// ErrSecurityGroupIsDefault is returned when deleting a VPC's default group.
 	ErrSecurityGroupIsDefault = errors.New("the default security group cannot be deleted")
-	// ErrSecurityGroupInUse is returned when deleting a group attached to a VM.
-	ErrSecurityGroupInUse = errors.New("security group is attached to virtual machines")
+	// ErrSecurityGroupInUse is returned when deleting a group attached to a VM or container.
+	ErrSecurityGroupInUse = errors.New("security group is attached to virtual machines or containers")
 	// ErrSecurityGroupReferenced is returned when deleting a group that another group's rule names as its peer.
 	ErrSecurityGroupReferenced = errors.New("security group is used in another group's rules")
 	// ErrSecurityGroupUnknown is returned when a VM is given a group that is not in its subnet's VPC.
@@ -105,14 +105,15 @@ const securityGroupSelect = `
 SELECT g.id, g.project_id, g.network_id, n.name, g.name, g.description, g.is_default, g.ovn_name, g.created_at,
   (SELECT count(*) FROM security_group_rules r WHERE r.security_group_id = g.id AND r.direction = 'inbound'),
   (SELECT count(*) FROM security_group_rules r WHERE r.security_group_id = g.id AND r.direction = 'outbound'),
-  (SELECT count(*) FROM virtual_machine_security_groups v WHERE v.security_group_id = g.id)
+  (SELECT count(*) FROM virtual_machine_security_groups v WHERE v.security_group_id = g.id),
+  (SELECT count(*) FROM container_security_groups c WHERE c.security_group_id = g.id)
 FROM security_groups g JOIN networks n ON n.id = g.network_id
 `
 
 func scanSecurityGroup(row pgx.CollectableRow) (domain.SecurityGroup, error) {
 	var g domain.SecurityGroup
 	err := row.Scan(&g.ID, &g.ProjectID, &g.NetworkID, &g.NetworkName, &g.Name, &g.Description, &g.IsDefault, &g.OVNName, &g.CreatedAt,
-		&g.InboundRuleCount, &g.OutboundRuleCount, &g.VMCount)
+		&g.InboundRuleCount, &g.OutboundRuleCount, &g.VMCount, &g.ContainerCount)
 	return g, err
 }
 
@@ -283,7 +284,7 @@ func (p *Postgres) DeleteSecurityGroup(ctx context.Context, projectID, groupID s
 	}
 	_, err = tx.Exec(ctx, `DELETE FROM security_groups WHERE id = $1`, groupID)
 	switch {
-	case violatesForeignKey(err, "virtual_machine_security_groups_group"):
+	case violatesForeignKey(err, "virtual_machine_security_groups_group"), violatesForeignKey(err, "container_security_groups_group"):
 		return ErrSecurityGroupInUse
 	case violatesForeignKey(err, "security_group_rules_remote_group"):
 		return ErrSecurityGroupReferenced
@@ -465,20 +466,30 @@ ORDER BY vm.name, vm.id, g.is_default DESC, g.name`, groupID, projectID)
 	return vms, rows.Err()
 }
 
-func (p *Postgres) ListVirtualMachineSecurityGroups(ctx context.Context, projectID, vmID string) ([]domain.SecurityGroupRef, error) {
-	return listVirtualMachineSecurityGroups(ctx, p.pool, projectID, vmID)
+// groupAttachment is a table that attaches security groups to a kind of resource.
+type groupAttachment struct {
+	table, column, groupKey string
 }
 
-func listVirtualMachineSecurityGroups(ctx context.Context, q querier, projectID, vmID string) ([]domain.SecurityGroupRef, error) {
+var (
+	vmGroups        = groupAttachment{"virtual_machine_security_groups", "vm_id", "virtual_machine_security_groups_group"}
+	containerGroups = groupAttachment{"container_security_groups", "container_id", "container_security_groups_group"}
+)
+
+func (p *Postgres) ListVirtualMachineSecurityGroups(ctx context.Context, projectID, vmID string) ([]domain.SecurityGroupRef, error) {
+	return listAttachedGroups(ctx, p.pool, vmGroups, projectID, vmID)
+}
+
+func listAttachedGroups(ctx context.Context, q querier, to groupAttachment, projectID, id string) ([]domain.SecurityGroupRef, error) {
 	return queryAll(ctx, q, func(row pgx.CollectableRow) (domain.SecurityGroupRef, error) {
 		var ref domain.SecurityGroupRef
 		err := row.Scan(&ref.ID, &ref.Name, &ref.OVNName)
 		return ref, err
 	}, `
 SELECT g.id, g.name, g.ovn_name
-FROM virtual_machine_security_groups v JOIN security_groups g ON g.id = v.security_group_id
-WHERE v.vm_id = $1 AND g.project_id = $2
-ORDER BY g.is_default DESC, g.name`, vmID, projectID)
+FROM `+to.table+` a JOIN security_groups g ON g.id = a.security_group_id
+WHERE a.`+to.column+` = $1 AND g.project_id = $2
+ORDER BY g.is_default DESC, g.name`, id, projectID)
 }
 
 // SetVirtualMachineSecurityGroups replaces a VM's groups. No groups is allowed here only to roll back a VM
@@ -499,16 +510,16 @@ FROM virtual_machines vm WHERE vm.project_id = $1 AND vm.id = $2 FOR UPDATE`, pr
 	if err != nil {
 		return nil, err
 	}
-	refs, err := replaceVirtualMachineSecurityGroups(ctx, tx, projectID, vmID, networkID, groupIDs)
+	refs, err := replaceAttachedGroups(ctx, tx, vmGroups, projectID, vmID, networkID, groupIDs)
 	if err != nil {
 		return nil, err
 	}
 	return refs, tx.Commit(ctx)
 }
 
-// replaceVirtualMachineSecurityGroups saves groupIDs, which must all be in networkID, as the VM's groups.
-func replaceVirtualMachineSecurityGroups(ctx context.Context, tx pgx.Tx, projectID, vmID, networkID string, groupIDs []string) ([]domain.SecurityGroupRef, error) {
-	if _, err := tx.Exec(ctx, `DELETE FROM virtual_machine_security_groups WHERE vm_id = $1`, vmID); err != nil {
+// replaceAttachedGroups saves groupIDs, which must all be in networkID, as the groups of a resource.
+func replaceAttachedGroups(ctx context.Context, tx pgx.Tx, to groupAttachment, projectID, id, networkID string, groupIDs []string) ([]domain.SecurityGroupRef, error) {
+	if _, err := tx.Exec(ctx, `DELETE FROM `+to.table+` WHERE `+to.column+` = $1`, id); err != nil {
 		return nil, err
 	}
 	wanted := map[string]bool{}
@@ -517,9 +528,9 @@ func replaceVirtualMachineSecurityGroups(ctx context.Context, tx pgx.Tx, project
 	}
 	if len(wanted) > 0 {
 		tag, err := tx.Exec(ctx, `
-INSERT INTO virtual_machine_security_groups (vm_id, security_group_id)
-SELECT $1, id FROM security_groups WHERE id = ANY($2) AND network_id = $3`, vmID, groupIDs, networkID)
-		if violatesForeignKey(err, "virtual_machine_security_groups_group") { // deleted at the same moment
+INSERT INTO `+to.table+` (`+to.column+`, security_group_id)
+SELECT $1, id FROM security_groups WHERE id = ANY($2) AND network_id = $3`, id, groupIDs, networkID)
+		if violatesForeignKey(err, to.groupKey) { // deleted at the same moment
 			return nil, ErrSecurityGroupUnknown
 		}
 		if err != nil {
@@ -529,7 +540,7 @@ SELECT $1, id FROM security_groups WHERE id = ANY($2) AND network_id = $3`, vmID
 			return nil, ErrSecurityGroupUnknown
 		}
 	}
-	return listVirtualMachineSecurityGroups(ctx, tx, projectID, vmID)
+	return listAttachedGroups(ctx, tx, to, projectID, id)
 }
 
 // defaultSecurityGroupID returns the VPC's default group.

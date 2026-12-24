@@ -26,8 +26,8 @@ func (p *NetworkProvisioner) UseLoadBalancers(image string, ips func(ctx context
 	p.loadBalancerImage, p.loadBalancerIPs = image, ips
 }
 
-// lookUpLoadBalancerIPs lists the addresses to reserve in a subnet for its load balancers.
-func (p *NetworkProvisioner) lookUpLoadBalancerIPs(ctx context.Context, subnet domain.Subnet) ([]string, error) {
+// lookUpReservedIPs lists the addresses to reserve in a subnet for its load balancers.
+func (p *NetworkProvisioner) lookUpReservedIPs(ctx context.Context, subnet domain.Subnet) ([]string, error) {
 	if p.loadBalancerIPs == nil {
 		return nil, nil
 	}
@@ -178,7 +178,7 @@ func (p *NetworkProvisioner) ApplyLoadBalancer(ctx context.Context, lb domain.Lo
 	if addr, err := netip.ParseAddr(lb.PrivateIP); err != nil || !addr.Is4() {
 		return fmt.Errorf("load balancer %s has invalid address %q", lb.ID, lb.PrivateIP)
 	}
-	reserved, err := p.lookUpLoadBalancerIPs(ctx, subnet)
+	reserved, err := p.lookUpReservedIPs(ctx, subnet)
 	if err != nil {
 		return err
 	}
@@ -223,7 +223,7 @@ func (p *NetworkProvisioner) DeleteLoadBalancer(ctx context.Context, lb domain.L
 	if err := p.applier.Delete(ctx, securityGroupReference(lb.OVNName)); err != nil {
 		return fmt.Errorf("delete security group: %w", err)
 	}
-	reserved, err := p.lookUpLoadBalancerIPs(ctx, subnet)
+	reserved, err := p.lookUpReservedIPs(ctx, subnet)
 	if err != nil {
 		return err
 	}

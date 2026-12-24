@@ -38,7 +38,7 @@ func (s *fakeCatalogStore) read(lb domain.LoadBalancer) domain.LoadBalancer {
 				for _, subnet := range s.subnets {
 					if vm.ID == t.VMID && subnet.ID == vm.SubnetID {
 						t.Subnet = subnet
-						t.ReservedIPs, _ = s.ListSubnetLoadBalancerIPs(context.Background(), subnet.ID)
+						t.ReservedIPs, _ = s.ListSubnetReservedIPs(context.Background(), subnet.ID)
 					}
 				}
 			}
@@ -93,7 +93,7 @@ func (s *fakeCatalogStore) ListAllLoadBalancers(context.Context) ([]domain.LoadB
 	return all, nil
 }
 
-func (s *fakeCatalogStore) ListSubnetLoadBalancerIPs(_ context.Context, subnetID string) ([]string, error) {
+func (s *fakeCatalogStore) ListSubnetReservedIPs(_ context.Context, subnetID string) ([]string, error) {
 	var ips []string
 	for _, lb := range s.loadBalancers {
 		if lb.SubnetID == subnetID {

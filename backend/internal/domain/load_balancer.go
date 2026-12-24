@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 )
@@ -30,7 +31,8 @@ const (
 // ErrInvalidListeners is returned for a malformed listener list; the wrapping error says what is wrong.
 var ErrInvalidListeners = errors.New("invalid load balancer listeners")
 
-// LoadBalancer spreads TCP connections to its listener ports over VMs of its VPC. It lives on one subnet and
+// LoadBalancer spreads TCP connections to its listener ports over VMs and
+// containers of its VPC. It lives on one subnet and
 // keeps its private IP until it is deleted.
 type LoadBalancer struct {
 	ID          string                 `json:"id"`
@@ -58,9 +60,12 @@ type LoadBalancerListener struct {
 	Targets      []LoadBalancerTarget `json:"targets"`
 }
 
+// LoadBalancerTarget is a VM or a container; the other one's ID and name are empty.
 type LoadBalancerTarget struct {
-	VMID   string `json:"vmId"`
-	VMName string `json:"vmName"`
+	VMID          string `json:"vmId"`
+	VMName        string `json:"vmName"`
+	ContainerID   string `json:"containerId"`
+	ContainerName string `json:"containerName"`
 	// PrivateIP is empty while the VM is off or its address cannot be read.
 	PrivateIP string `json:"privateIp"`
 	Status    string `json:"status"` // healthy | unhealthy | unknown
@@ -72,17 +77,26 @@ type LoadBalancerTarget struct {
 	ReservedIPs []string `json:"-"`
 }
 
-// LoadBalancerListenerInput is a listener as a caller gives it, with its targets as VM IDs.
+// ID is that of the VM or container.
+func (t LoadBalancerTarget) ID() string {
+	if t.ContainerID != "" {
+		return t.ContainerID
+	}
+	return t.VMID
+}
+
+// LoadBalancerListenerInput is a listener as a caller gives it, with its targets as VM and container IDs.
 type LoadBalancerListenerInput struct {
 	Port         int      `json:"port"`
 	TargetPort   int      `json:"targetPort"`
 	Algorithm    string   `json:"algorithm"`
 	AllowedCIDRs []string `json:"allowedCidrs"`
 	VMIDs        []string `json:"vmIds"`
+	ContainerIDs []string `json:"containerIds"`
 }
 
 // NormalizeListeners validates listeners and fills their defaults: round robin, any source address, host bits
-// of CIDRs cleared, repeated VMs dropped. It returns a new list.
+// of CIDRs cleared, repeated targets dropped. It returns a new list.
 func NormalizeListeners(in []LoadBalancerListenerInput) ([]LoadBalancerListenerInput, error) {
 	invalid := func(format string, args ...any) ([]LoadBalancerListenerInput, error) {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidListeners, fmt.Sprintf(format, args...))
@@ -131,24 +145,27 @@ func NormalizeListeners(in []LoadBalancerListenerInput) ([]LoadBalancerListenerI
 			cidrs = []string{"0.0.0.0/0"}
 		}
 		l.AllowedCIDRs = cidrs
-		vms := []string{}
-		seen = map[string]bool{}
-		for _, id := range l.VMIDs {
-			if id == "" {
-				return invalid("vmIds must not hold an empty id")
-			}
-			if !seen[id] {
-				seen[id] = true
-				vms = append(vms, id)
-			}
+		if slices.Contains(l.VMIDs, "") || slices.Contains(l.ContainerIDs, "") {
+			return invalid("vmIds and containerIds must not hold an empty id")
 		}
-		if len(vms) > MaxListenerTargets {
+		l.VMIDs, l.ContainerIDs = withoutRepeats(l.VMIDs), withoutRepeats(l.ContainerIDs)
+		if len(l.VMIDs)+len(l.ContainerIDs) > MaxListenerTargets {
 			return invalid("a listener takes at most %d targets", MaxListenerTargets)
 		}
-		l.VMIDs = vms
 		out = append(out, l)
 	}
 	return out, nil
+}
+
+// withoutRepeats returns ids in their order, each once.
+func withoutRepeats(ids []string) []string {
+	out := []string{}
+	for _, id := range ids {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // SecurityGroup is the group that guards the load balancer: its listener ports from their allowed CIDRs in,
@@ -177,7 +194,7 @@ func (lb LoadBalancer) SecurityGroup() SecurityGroupDetail {
 	return g
 }
 
-// InboundAllowed reports whether a VM with these groups takes a TCP connection from source to port. A VM
+// InboundAllowed reports whether a VM or container with these groups takes a TCP connection from source to port. A VM
 // without groups is open. Rules that name a peer group are not counted: they match by the peer's VMs, which
 // a load balancer is not.
 func InboundAllowed(groups []SecurityGroupDetail, source netip.Addr, port int) bool {

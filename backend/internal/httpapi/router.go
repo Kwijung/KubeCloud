@@ -89,7 +89,7 @@ type Store interface {
 	GetLoadBalancer(ctx context.Context, projectID, id string) (domain.LoadBalancer, error)
 	ListLoadBalancersOfVM(ctx context.Context, projectID, vmID string) ([]domain.LoadBalancer, error)
 	ListAllLoadBalancers(ctx context.Context) ([]domain.LoadBalancer, error)
-	ListSubnetLoadBalancerIPs(ctx context.Context, subnetID string) ([]string, error)
+	ListSubnetReservedIPs(ctx context.Context, subnetID string) ([]string, error)
 	CreateLoadBalancer(ctx context.Context, projectID, subnetID, name, privateIP string, listeners []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error)
 	ReplaceLoadBalancerListeners(ctx context.Context, projectID, id string, listeners []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error)
 	// MarkLoadBalancerDeleting comes before DeleteLoadBalancer, which only removes the record.

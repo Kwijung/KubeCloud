@@ -430,7 +430,7 @@ func (s loadBalancerRoutes) pickAddress(ctx context.Context, subnet domain.Subne
 			used[ip] = true
 		}
 	}
-	saved, err := s.store.ListSubnetLoadBalancerIPs(ctx, subnet.ID)
+	saved, err := s.store.ListSubnetReservedIPs(ctx, subnet.ID)
 	if err != nil {
 		return "", loadBalancerError("list load balancer addresses of "+subnet.ID, err)
 	}

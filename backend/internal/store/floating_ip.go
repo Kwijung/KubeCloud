@@ -40,11 +40,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS floating_ips_one_per_target ON floating_ips (t
 
 const floatingIPSelect = `
 SELECT f.id, f.project_id, host(f.address), f.created_at,
-  f.target_type, f.target_id, COALESCE(vm.name, lb.name, f.target_id), f.network_id, n.name, f.private_ip, f.ovn_name
+  f.target_type, f.target_id, COALESCE(vm.name, lb.name, c.name, f.target_id), f.network_id, n.name, f.private_ip, f.ovn_name
 FROM floating_ips f
 LEFT JOIN networks n ON n.id = f.network_id
 LEFT JOIN virtual_machines vm ON f.target_type = 'vm' AND vm.id = f.target_id
 LEFT JOIN load_balancers lb ON f.target_type = 'load_balancer' AND lb.id = f.target_id
+LEFT JOIN containers c ON f.target_type = 'container' AND c.id = f.target_id
 `
 
 func scanFloatingIP(row pgx.CollectableRow) (domain.FloatingIP, error) {
@@ -189,7 +190,7 @@ func (p *Postgres) ReleaseFloatingIP(ctx context.Context, projectID, id string) 
 	return ErrFloatingIPAttached
 }
 
-// AttachFloatingIP saves a floating IP's target. A VM or load balancer must still exist.
+// AttachFloatingIP saves a floating IP's target. A VM, load balancer or container must still exist.
 func (p *Postgres) AttachFloatingIP(ctx context.Context, projectID, id string, target domain.FloatingIPTarget) (domain.FloatingIP, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
@@ -205,9 +206,16 @@ func (p *Postgres) AttachFloatingIP(ctx context.Context, projectID, id string, t
 	}
 	target.OVNName = "kloudia-fip-" + strings.ReplaceAll(before.Address, ".", "-")
 	// Locked, so the target cannot be deleted before the attachment is saved.
-	table := map[string]string{domain.FloatingIPTargetVM: "virtual_machines", domain.FloatingIPTargetLoadBalancer: "load_balancers"}[target.Type]
+	table := map[string]string{
+		domain.FloatingIPTargetVM: "virtual_machines", domain.FloatingIPTargetLoadBalancer: "load_balancers", domain.FloatingIPTargetContainer: "containers",
+	}[target.Type]
 	if table != "" {
-		tag, err := tx.Exec(ctx, `SELECT 1 FROM `+table+` WHERE project_id = $1 AND id = $2 FOR SHARE`, projectID, target.ID)
+		// Its deletion takes it off its floating IP before it is marked, and not again.
+		alive := ""
+		if table == "containers" {
+			alive = " AND NOT deleting"
+		}
+		tag, err := tx.Exec(ctx, `SELECT 1 FROM `+table+` WHERE project_id = $1 AND id = $2`+alive+` FOR SHARE`, projectID, target.ID)
 		if err != nil {
 			return domain.FloatingIP{}, err
 		}

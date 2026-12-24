@@ -88,7 +88,7 @@ func main() {
 			deps.NetworkProvisioner = networkProvisioner
 			deps.NetworkStatusReader = statusReader
 			// Before anything writes a subnet's reserved addresses, which would otherwise lose the load balancers'.
-			networkProvisioner.UseLoadBalancers(cfg.LoadBalancerImage, db.ListSubnetLoadBalancerIPs)
+			networkProvisioner.UseLoadBalancers(cfg.LoadBalancerImage, db.ListSubnetReservedIPs)
 			// Before serving, so VPCs from before security groups have their default group in the cluster when a
 			// VM is attached to it. A failure leaves the groups as they were; the API is still useful.
 			syncCtx, cancelSync := context.WithTimeout(context.Background(), time.Minute)

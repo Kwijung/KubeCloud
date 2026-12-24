@@ -376,6 +376,9 @@ FOR UPDATE`, projectID, subnetID).
 	if violatesForeignKey(err, "load_balancers_subnet") {
 		return domain.Subnet{}, ErrSubnetHasLoadBalancers
 	}
+	if violatesForeignKey(err, "containers_subnet") {
+		return domain.Subnet{}, ErrSubnetHasContainers
+	}
 	// Something else refers to it: a VM added at this moment, or what a newer version that was rolled back keeps
 	// in subnets.
 	var pgErr *pgconn.PgError

@@ -81,7 +81,7 @@ func (p *NetworkProvisioner) CreateSubnet(ctx context.Context, ovnVPCName string
 	if p == nil || p.applier == nil {
 		return errors.New("kubevirt applier is not configured")
 	}
-	reserved, err := p.lookUpLoadBalancerIPs(ctx, subnet)
+	reserved, err := p.lookUpReservedIPs(ctx, subnet)
 	if err != nil {
 		return err
 	}
