@@ -25,6 +25,10 @@ type Applier interface {
 	PatchVPCRoutes(ctx context.Context, patch map[string]any) error
 	// ReserveSubnetIPs adds addresses to those kube-ovn does not hand out in a Subnet, keeping the ones there.
 	ReserveSubnetIPs(ctx context.Context, name string, ips []string) error
+	// ReleaseSubnetIP takes one of them away.
+	ReleaseSubnetIP(ctx context.Context, name string, ip string) error
+	// SubnetIPState says whether kube-ovn may still hand out an address of a Subnet, and whether it has.
+	SubnetIPState(ctx context.Context, name string, ip string) (available, used bool, err error)
 	// PatchPods merge-patches every unfinished pod that matches selector; matching none is not an error.
 	PatchPods(ctx context.Context, namespace string, selector string, patch map[string]any) error
 	// ListSecurityGroups names the kube-ovn SecurityGroups Kloudia manages, load balancers' included.

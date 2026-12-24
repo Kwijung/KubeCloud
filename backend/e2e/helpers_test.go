@@ -211,12 +211,21 @@ type vmView struct {
 // The name must be lower case letters, digits and dashes, which makes the ID known beforehand.
 func (e *env) createVM(t *testing.T, project, name, subnetID string) string {
 	t.Helper()
+	return e.createVMAt(t, project, name, subnetID, "")
+}
+
+// createVMAt is createVM with a private IP to have, any when it is empty.
+func (e *env) createVMAt(t *testing.T, project, name, subnetID, privateIP string) string {
+	t.Helper()
 	body := map[string]any{
 		"name": name, "imageId": "platform-cirros", "machineTypeId": "small",
 		"cloudInit": map[string]string{"username": "cirros", "password": "gocubsgo"},
 	}
 	if subnetID != "" {
 		body["subnetId"] = subnetID
+	}
+	if privateIP != "" {
+		body["privateIp"] = privateIP
 	}
 	var resp struct {
 		Data vmView `json:"data"`

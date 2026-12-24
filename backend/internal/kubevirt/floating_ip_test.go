@@ -251,6 +251,33 @@ func TestDynamicFloatingIPs(t *testing.T) {
 	}
 }
 
+// kube-ovn can make an EIP again right after a detach; attaching the address again must get past it.
+func TestAttachReplacesLeftoverEIP(t *testing.T) {
+	ctx := context.Background()
+	f := domain.FloatingIP{ID: "f", Address: "172.31.50.104", Target: &domain.FloatingIPTarget{OVNName: "kloudia-fip-a", PrivateIP: "10.0.0.2"}}
+	eip, rule := BuildFloatingIPResources("gw", "external", f)
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{ovnIptablesEIPs: "IptablesEIPList", ovnIptablesFIPRules: "IptablesFIPRuleList"},
+		&unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "kubeovn.io/v1", "kind": "IptablesEIP",
+			"metadata": map[string]any{"name": "kloudia-fip-a", "finalizers": []any{"kubeovn.io/kube-ovn-controller"}},
+			"spec":     map[string]any{"natGwDp": "gw", "v4ip": f.Address},
+		}})
+	if err := NewNetworkProvisioner("vms", "external", &DynamicApplier{client: client}).ensureAll(ctx, eip, rule); err != nil {
+		t.Fatal(err)
+	}
+	got, err := client.Resource(ovnIptablesEIPs).Get(ctx, "kloudia-fip-a", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if network, _, _ := unstructured.NestedString(got.Object, "spec", "externalSubnet"); network != "external" {
+		t.Errorf("the earlier eip is still there: %v", got.Object)
+	}
+	if _, err := client.Resource(ovnIptablesFIPRules).Get(ctx, "kloudia-fip-a", metav1.GetOptions{}); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestReservingSubnetIPsKeepsTheOthers(t *testing.T) {
 	ctx := context.Background()
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),

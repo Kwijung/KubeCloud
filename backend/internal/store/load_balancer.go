@@ -208,11 +208,13 @@ func (p *Postgres) ListAllLoadBalancers(ctx context.Context) ([]domain.LoadBalan
 	return p.readLoadBalancers(ctx, `ORDER BY lb.id`)
 }
 
-// ListSubnetReservedIPs lists the private IPs the subnet's load balancers and the VPC's DNS server hold.
+// ListSubnetReservedIPs lists the private IPs of a subnet that kube-ovn must not hand out: its load balancers',
+// the VPC's DNS server's and the ones users chose for VMs.
 func (p *Postgres) ListSubnetReservedIPs(ctx context.Context, subnetID string) ([]string, error) {
 	return queryAll(ctx, p.pool, pgx.RowTo[string], `
 SELECT private_ip FROM load_balancers WHERE subnet_id = $1
 UNION SELECT private_ip FROM vpc_dns WHERE subnet_id = $1
+UNION SELECT private_ip FROM vm_private_ips WHERE subnet_id = $1
 ORDER BY 1`, subnetID)
 }
 

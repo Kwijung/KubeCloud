@@ -104,6 +104,8 @@ type Store interface {
 	DeleteLoadBalancer(ctx context.Context, projectID, id string) error
 	// RemoveLoadBalancerTarget takes a VM out of every load balancer.
 	RemoveLoadBalancerTarget(ctx context.Context, projectID, vmID string) error
+	// GetChosenPrivateIP returns the private IP the user chose for a VM, empty when they left it to the network.
+	GetChosenPrivateIP(ctx context.Context, vmID string) (string, error)
 	ListVPCDNS(ctx context.Context) ([]domain.VPCDNS, error)
 	// GetVPCDNS returns a VPC's DNS server, or ErrNotFound when it has none.
 	GetVPCDNS(ctx context.Context, networkID string) (domain.VPCDNS, error)
@@ -275,6 +277,10 @@ type NetworkProvisioner interface {
 	ApplyLoadBalancer(ctx context.Context, lb domain.LoadBalancer, subnet domain.Subnet, ovnVPCName string) error
 	// DeleteLoadBalancer returns once the load balancer is gone. It can be repeated after a failure.
 	DeleteLoadBalancer(ctx context.Context, lb domain.LoadBalancer, subnet domain.Subnet, ovnVPCName string) error
+	// ReserveAddress keeps the network from giving an address a user chose for a VM to anything else. It returns
+	// kubevirt.ErrAddressInUse when that has happened already; the caller releases the address after any error.
+	ReserveAddress(ctx context.Context, subnet domain.Subnet, ip string) error
+	ReleaseAddress(ctx context.Context, subnet domain.Subnet, ip string) error
 	// ApplyVPCDNS writes a VPC's DNS server, which the store must have already, with these records.
 	ApplyVPCDNS(ctx context.Context, d domain.VPCDNS, records []domain.DNSRecord) error
 	// DeleteVPCDNS returns once the server is gone. ReleaseVPCDNS frees its address after the store forgot it.
@@ -305,6 +311,12 @@ func (noopNetworkProvisioner) ApplyLoadBalancer(context.Context, domain.LoadBala
 	return nil
 }
 func (noopNetworkProvisioner) DeleteLoadBalancer(context.Context, domain.LoadBalancer, domain.Subnet, string) error {
+	return nil
+}
+func (noopNetworkProvisioner) ReserveAddress(context.Context, domain.Subnet, string) error {
+	return nil
+}
+func (noopNetworkProvisioner) ReleaseAddress(context.Context, domain.Subnet, string) error {
 	return nil
 }
 func (noopNetworkProvisioner) ApplyVPCDNS(context.Context, domain.VPCDNS, []domain.DNSRecord) error {
@@ -649,6 +661,8 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			MachineTypeID string              `json:"machineTypeId"`
 			Custom        *domain.MachineSize `json:"custom"`
 			SubnetID      string              `json:"subnetId"`
+			// PrivateIP is an address in the subnet; empty leaves it to the network.
+			PrivateIP string `json:"privateIp"`
 			// SecurityGroupIDs are groups in the subnet's VPC; empty attaches its default group.
 			SecurityGroupIDs []string                   `json:"securityGroupIds"`
 			CloudInit        *domain.CloudInitConfig    `json:"cloudInit"`
@@ -679,23 +693,43 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			writeError(w, http.StatusConflict, "VPC_NETWORKING_UNAVAILABLE", "this cluster has no VPC networking; create the VM on the default network")
 			return
 		}
+		request.PrivateIP = strings.TrimSpace(request.PrivateIP)
+		if request.PrivateIP != "" && request.SubnetID == "" {
+			writeError(w, http.StatusBadRequest, "INVALID_PRIVATE_IP", "privateIp needs a subnetId")
+			return
+		}
 		projectID := chi.URLParam(r, "projectID")
+		releaseIP := func() {} // for when there will be no VM record
 		if request.SubnetID != "" {
 			// Hold the VPC lock until the VM is in the cluster, so a change to its security groups cannot come
 			// in between and be overwritten. The store answers for a subnet that does not exist.
-			if subnet, err := store.GetSubnet(r.Context(), projectID, request.SubnetID); err == nil {
+			subnet, err := store.GetSubnet(r.Context(), projectID, request.SubnetID)
+			if err != nil && !errors.Is(err, storepkg.ErrNotFound) {
+				log.Printf("create virtual machine: read subnet %s: %v", request.SubnetID, err)
+				writeError(w, http.StatusInternalServerError, "VM_CREATE_FAILED", "failed to create virtual machine")
+				return
+			}
+			if err == nil {
 				unlock, err := locks.lock(r.Context(), subnet.NetworkID)
 				if err != nil {
 					writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again")
 					return
 				}
 				defer unlock()
+				if request.PrivateIP != "" {
+					if apiErr := reservePrivateIP(r.Context(), deps, store, networkProvisioner, subnet, request.PrivateIP); apiErr != nil {
+						apiErr.write(w)
+						return
+					}
+					releaseIP = func() { releasePrivateIP(r.Context(), networkProvisioner, subnet, request.PrivateIP) }
+				}
 			}
 		}
 		// The VM's new volumes exist before the VM so it can be created with them attached. Any failure
 		// below removes them again; the VM record stays as it always has.
 		newVolumes, code, err := createVolumes(r.Context(), store, provisioner, projectID, request.Volumes)
 		if err != nil {
+			releaseIP()
 			writeVolumeError(w, code, err)
 			return
 		}
@@ -705,14 +739,20 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			MachineTypeID:    request.MachineTypeID,
 			Custom:           request.Custom,
 			SubnetID:         request.SubnetID,
+			PrivateIP:        request.PrivateIP,
 			SecurityGroupIDs: request.SecurityGroupIDs,
 			CloudInit:        request.CloudInit,
 		})
 		if err != nil {
 			removeVolumes(r.Context(), store, provisioner, newVolumes)
+			if !errors.Is(err, storepkg.ErrPrivateIPTaken) { // then it is another VM's
+				releaseIP()
+			}
 			switch {
 			case errors.Is(err, storepkg.ErrNotFound):
 				writeError(w, http.StatusBadRequest, "INVALID_SUBNET", "subnetId not found in this project")
+			case errors.Is(err, storepkg.ErrPrivateIPTaken):
+				errPrivateIPInUse.write(w)
 			case errors.Is(err, storepkg.ErrSecurityGroupUnknown):
 				writeError(w, http.StatusBadRequest, "INVALID_SECURITY_GROUP", "securityGroupIds must be security groups in the vpc of subnetId")
 			case errors.Is(err, storepkg.ErrVirtualMachineNameTaken):
@@ -795,10 +835,12 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 				return
 			}
 		}
+		release := chosenAddressRelease(ctx, store, networkProvisioner, vm)
 		if err := store.DeleteVirtualMachine(ctx, projectID, vmID); err != nil {
 			writeError(w, http.StatusInternalServerError, "VM_RECORD_DELETE_FAILED", "failed to delete virtual machine record")
 			return
 		}
+		release()
 		w.WriteHeader(http.StatusNoContent)
 	})
 

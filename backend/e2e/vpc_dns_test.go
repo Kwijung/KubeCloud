@@ -17,7 +17,7 @@ func TestVPCDNS(t *testing.T) {
 	e := newEnv(t)
 	e.requireVPCNetworking(t)
 	const project = "platform"
-	octet := 90 + rand.Intn(9)
+	octet := 50 + rand.Intn(10)
 	name := fmt.Sprintf("e2edns%d", time.Now().Unix()%100000)
 	networkID := project + "-" + name
 	base := "/projects/" + project

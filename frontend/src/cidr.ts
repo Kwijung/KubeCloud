@@ -52,3 +52,9 @@ export function nextFreeBlock(vpc: Range | undefined, taken: Array<Range | undef
   }
   return "";
 }
+
+// isHostOf says whether text is an address a host in the range can have: not its first or last one.
+export function isHostOf(text: string, range: Range | undefined): boolean {
+  const address = parseCidr(`${text}/32`);
+  return address !== undefined && range !== undefined && address.start > range.start && address.start < range.end;
+}

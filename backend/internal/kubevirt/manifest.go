@@ -3,6 +3,7 @@ package kubevirt
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
@@ -85,9 +86,15 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 
 	if plan.Subnet != nil {
 		applyMultusNetwork(vm, namespace, *plan.Subnet)
+		annotations := map[string]any{}
 		if len(plan.SecurityGroups) > 0 {
-			templateMetadata := vm["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)
-			templateMetadata["annotations"] = securityGroupAnnotations(namespace, *plan.Subnet, plan.SecurityGroups)["annotations"]
+			maps.Copy(annotations, securityGroupAnnotations(namespace, *plan.Subnet, plan.SecurityGroups)["annotations"].(map[string]any))
+		}
+		if plan.PrivateIP != "" {
+			maps.Copy(annotations, chosenIPAnnotations(namespace, *plan.Subnet, plan.PrivateIP))
+		}
+		if len(annotations) > 0 {
+			vm["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)["annotations"] = annotations
 		}
 	}
 	if plan.CloudInit != nil {
