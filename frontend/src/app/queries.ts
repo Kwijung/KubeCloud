@@ -30,7 +30,7 @@ export const keys = {
   adminImages: ["admin", "images"] as const,
 };
 
-const busyVMStatuses = new Set(["Provisioning", "Importing", "Starting", "Stopping"]);
+const busyVMStatuses = new Set(["Provisioning", "Importing", "Starting", "Stopping", "Reverting"]);
 
 export function isVMBusy(status: string) {
   return busyVMStatuses.has(status);

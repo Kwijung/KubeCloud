@@ -7,12 +7,22 @@ import { projectPath, useProject } from "../app/Layout";
 import { BUSY_REFRESH_MS, keys, LIST_REFRESH_MS, useVMs, useVolumes } from "../app/queries";
 import { fill, formatBytes, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
-import { RestoreSnapshotDialog, revertBlockReason, RevertDialog, SnapshotStatus, snapshotStatusText, storedText, useSnapshotRefresh } from "./snapshotParts";
+import {
+  RestoreSnapshotDialog,
+  revertBlockReason,
+  RevertDialog,
+  rootSnapshotBlockReason,
+  SnapshotSource,
+  SnapshotStatus,
+  snapshotStatusText,
+  storedText,
+  useSnapshotRefresh,
+} from "./snapshotParts";
 import { VolumeStatus } from "./volumeParts";
 import { Alert, Button, Card, DescriptionList, Empty, PageHeader, Spinner, useConfirm } from "../ui";
 
 export function SnapshotDetail() {
-  const { t, language, errorText } = useI18n();
+  const { t, language, statusText, errorText } = useI18n();
   const { projectId, projectName } = useProject();
   const snapshotId = useParams().snapshotId ?? "";
   const navigate = useNavigate();
@@ -51,15 +61,21 @@ export function SnapshotDetail() {
     );
   }
   const snapshot = detail.data;
-  const source = volumes.data?.find((v) => v.id === snapshot.volumeId);
+  const root = snapshot.source === "rootdisk";
+  const source = root ? undefined : volumes.data?.find((v) => v.id === snapshot.volumeId);
+  const sourceVM = root && snapshot.vmId ? vms.data?.find((vm) => vm.id === snapshot.vmId) : undefined;
   const made = (volumes.data ?? []).filter((v) => v.sourceSnapshotId === snapshot.id);
   const restoringNow = made.some((v) => v.status === "Creating");
-  const revertingNow = (volumes.data ?? []).some((v) => v.revertingTo === snapshot.id);
-  const revertBlocked = !source
-    ? undefined
-    : snapshot.status !== "Ready"
-      ? t.revertSnapshotNotReady
-      : revertBlockReason(t, source, [snapshot]);
+  const revertingNow = [...(volumes.data ?? []), ...(vms.data ?? [])].some((x) => x.revertingTo === snapshot.id);
+  const revertBlocked =
+    !source && !sourceVM
+      ? undefined
+      : snapshot.status !== "Ready"
+        ? t.revertSnapshotNotReady
+        : sourceVM
+          ? rootSnapshotBlockReason(t, statusText, sourceVM.status)
+          : source && revertBlockReason(t, source, [snapshot]);
+  const revertLabel = sourceVM ? t.vmRevertFromSnapshot : t.revertFromSnapshot;
 
   async function onDelete() {
     const ok = await confirm({
@@ -96,9 +112,9 @@ export function SnapshotDetail() {
             >
               {t.snapRestore}
             </Button>
-            {source && (
+            {(source || sourceVM) && (
               <Button icon={History} disabled={Boolean(revertBlocked)} title={revertBlocked} onClick={() => setReverting(true)}>
-                {t.revertFromSnapshot}
+                {revertLabel}
               </Button>
             )}
             <Button
@@ -116,7 +132,7 @@ export function SnapshotDetail() {
       />
       {revertBlocked && (
         <p className="muted small" style={{ margin: "-8px 0 0", textAlign: "right" }}>
-          {t.revertFromSnapshot}: {revertBlocked}
+          {revertLabel}: {revertBlocked}
         </p>
       )}
       {remove.isError && <Alert tone="error">{errorText(remove.error)}</Alert>}
@@ -126,12 +142,8 @@ export function SnapshotDetail() {
           <DescriptionList
             items={[
               {
-                label: t.snapSourceVolume,
-                value: source ? (
-                  <Link to={projectPath(projectId, `volumes/${source.id}`)}>{snapshot.volumeName}</Link>
-                ) : (
-                  <span className="muted">{fill(t.snapVolumeGone, { name: snapshot.volumeName })}</span>
-                ),
+                label: root ? t.snapSourceVM : t.snapSourceVolume,
+                value: <SnapshotSource projectId={projectId} snapshot={snapshot} volumes={volumes.data ?? []} vms={vms.data ?? []} />,
               },
               { label: t.volSize, value: formatBytes(snapshot.sizeBytes) },
               { label: t.snapStored, value: snapshot.storedBytes ? `${storedText(snapshot)} ${t.snapStoredCompressed}` : "—" },
@@ -161,8 +173,8 @@ export function SnapshotDetail() {
         </Card>
       </div>
 
-      {reverting && source && (
-        <RevertDialog projectId={projectId} volume={source} snapshots={[snapshot]} initial={snapshot.id} onClose={() => setReverting(false)} />
+      {reverting && (source || sourceVM) && (
+        <RevertDialog projectId={projectId} volume={source} vm={sourceVM} snapshots={[snapshot]} initial={snapshot.id} onClose={() => setReverting(false)} />
       )}
       {restoring && (
         <RestoreSnapshotDialog

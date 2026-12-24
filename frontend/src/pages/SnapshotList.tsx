@@ -3,11 +3,11 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { useSnapshots, useSnapshotsOn, useVolumes } from "../app/queries";
+import { useSnapshots, useSnapshotsOn, useVMs, useVolumes } from "../app/queries";
 import { fill, formatBytes, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
-import { SnapshotStatus, snapshotStatusText, storedText, useSnapshotRefresh } from "./snapshotParts";
+import { SnapshotSource, SnapshotStatus, snapshotStatusText, sourceName, storedText, useSnapshotRefresh } from "./snapshotParts";
 import { Alert, Breadcrumbs, Button, Empty, Input, ListCard, Select, Spinner, useSelection } from "../ui";
 
 const statuses = ["Ready", "Creating", "Failed", "Missing"];
@@ -20,6 +20,7 @@ export function SnapshotList() {
   const failureText = useDeleteFailureText();
   const snapshots = useSnapshots(projectId, on);
   const volumes = useVolumes(projectId);
+  const vms = useVMs(projectId);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [deleting, setDeleting] = useState(false);
@@ -27,11 +28,12 @@ export function SnapshotList() {
 
   const all = snapshots.data ?? [];
   const query = search.trim().toLowerCase();
-  const visible = all.filter((s) => (status === "all" || s.status === status) && (!query || `${s.name} ${s.volumeName}`.toLowerCase().includes(query)));
+  const visible = all.filter((s) => (status === "all" || s.status === status) && (!query || `${s.name} ${sourceName(t, s)}`.toLowerCase().includes(query)));
   const selection = useSelection(visible, (s) => s.id);
-  const liveVolumes = new Set((volumes.data ?? []).map((v) => v.id));
-  // A snapshot a volume is still being made from cannot be deleted; the API refuses it too.
+  // A snapshot a volume is still being made from, or something is reverting to, cannot be deleted; the API
+  // refuses it too.
   const restoring = new Set((volumes.data ?? []).filter((v) => v.sourceSnapshotId && v.status === "Creating").map((v) => v.sourceSnapshotId));
+  const reverting = new Set([...(volumes.data ?? []), ...(vms.data ?? [])].map((x) => x.revertingTo).filter(Boolean));
 
   return (
     <>
@@ -101,7 +103,7 @@ export function SnapshotList() {
                   </th>
                   <th>{t.name}</th>
                   <th>{t.status}</th>
-                  <th>{t.snapSourceVolume}</th>
+                  <th>{t.snapSourceColumn}</th>
                   <th className="num">{t.volSize}</th>
                   <th className="num">{t.snapStored}</th>
                   <th>{t.created}</th>
@@ -120,11 +122,7 @@ export function SnapshotList() {
                       <SnapshotStatus snapshot={s} />
                     </td>
                     <td>
-                      {liveVolumes.has(s.volumeId) ? (
-                        <Link to={projectPath(projectId, `volumes/${s.volumeId}`)}>{s.volumeName}</Link>
-                      ) : (
-                        <span className="muted">{fill(t.snapVolumeGone, { name: s.volumeName })}</span>
-                      )}
+                      <SnapshotSource projectId={projectId} snapshot={s} volumes={volumes.data ?? []} vms={vms.data ?? []} />
                     </td>
                     <td className="num">{formatBytes(s.sizeBytes)}</td>
                     <td className="num">{storedText(s)}</td>
@@ -145,7 +143,7 @@ export function SnapshotList() {
             id: s.id,
             name: s.name,
             detail: storedText(s),
-            skip: restoring.has(s.id) ? t.snapSkipRestoring : undefined,
+            skip: restoring.has(s.id) ? t.snapSkipRestoring : reverting.has(s.id) ? t.snapSkipReverting : undefined,
           }))}
           skipTitle={t.snapSkipTitle}
           skipBody={t.snapSkipBody}

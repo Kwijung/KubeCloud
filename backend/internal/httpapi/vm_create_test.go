@@ -22,6 +22,7 @@ type recordingProvisioner struct {
 	volumes      volumeCalls
 	snaps        snapshotCalls
 	reverts      revertCalls
+	roots        rootCalls
 }
 
 func (p *recordingProvisioner) CreateVirtualMachine(_ context.Context, plan domain.VirtualMachineProvisioningPlan) error {
