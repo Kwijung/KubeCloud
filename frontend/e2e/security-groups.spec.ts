@@ -226,7 +226,7 @@ test("security groups and floating IPs", async ({ page, request }) => {
   await page.getByRole("checkbox", { name: `${vpcName} ${groupName} 선택` }).check();
   await shot(page, "sg-list");
   await page.getByRole("button", { name: "삭제", exact: true }).click();
-  await expect(dialog.getByText(/가상 머신 1대가 사용/)).toBeVisible();
+  await expect(dialog.getByText(/가상 머신 1대에서 사용/)).toBeVisible();
   await shot(page, "sg-delete");
   await dialog.getByRole("button", { name: "취소" }).click();
 

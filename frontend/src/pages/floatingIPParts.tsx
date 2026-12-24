@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../api";
 import type { FloatingIP, FloatingIPTargetType } from "../api";
-import { keys, useAllSubnets, useFloatingIPs, useLoadBalancers, useNetworks, useVMs } from "../app/queries";
+import { keys, useAllSubnets, useContainers, useContainersOn, useFloatingIPs, useLoadBalancers, useNetworks, useVMs } from "../app/queries";
 import { fill } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Field, Modal, Select, useConfirm } from "../ui";
@@ -17,13 +17,25 @@ export function FloatingIPStatus({ status }: { status: string }) {
   );
 }
 
-// useRefreshFloatingIPs reloads the floating IPs and the VMs and load balancers that show them.
+// AttachedAddress shows the floating IP of a load balancer or container, and that it does not work yet while it does not.
+export function AttachedAddress({ projectId, ip }: { projectId: string; ip: { id: string; address: string } }) {
+  const status = useFloatingIPs(projectId).data?.find((item) => item.id === ip.id)?.status;
+  return (
+    <>
+      <span className="mono">{ip.address}</span>
+      {status === "Provisioning" && <FloatingIPStatus status={status} />}
+    </>
+  );
+}
+
+// useRefreshFloatingIPs reloads the floating IPs and the VMs, containers and load balancers that show them.
 function useRefreshFloatingIPs(projectId: string) {
   const queryClient = useQueryClient();
   return () => {
     void queryClient.invalidateQueries({ queryKey: keys.floatingIps(projectId) });
     void queryClient.invalidateQueries({ queryKey: ["vm", projectId] });
     void queryClient.invalidateQueries({ queryKey: keys.loadBalancers(projectId) });
+    void queryClient.invalidateQueries({ queryKey: keys.containers(projectId) });
   };
 }
 
@@ -48,12 +60,14 @@ export function useDetachFloatingIP(projectId: string) {
   return { ask, detach };
 }
 
-// AttachDialog attaches a floating IP to what the user picks: a running VM or a load balancer that is on a public
-// subnet and has none.
+// AttachDialog attaches a floating IP to what the user picks: a running VM, a container or a load balancer that is on a
+// public subnet and has none.
 export function AttachDialog({ projectId, ip, onClose }: { projectId: string; ip: FloatingIP; onClose: () => void }) {
   const { t, errorText } = useI18n();
   const vms = useVMs(projectId);
   const loadBalancers = useLoadBalancers(projectId);
+  const containersOn = useContainersOn();
+  const containers = useContainers(projectId);
   const networks = useNetworks(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
   const ips = useFloatingIPs(projectId);
@@ -67,10 +81,15 @@ export function AttachDialog({ projectId, ip, onClose }: { projectId: string; ip
   };
   const vmTargets = (vms.data ?? []).filter((vm) => vm.status === "Running" && free(vm));
   const lbTargets = (loadBalancers.data ?? []).filter((lb) => lb.status !== "Deleting" && free(lb));
-  const targets = [...vmTargets, ...lbTargets];
+  const containerTargets = (containers.data ?? []).filter((c) => c.status !== "Deleting" && free(c));
+  const targets = [...vmTargets, ...containerTargets, ...lbTargets];
   // A picked target that can no longer be attached to clears the choice: another one must not take its place.
   const targetId = targets.some((target) => target.id === (picked ?? targets[0]?.id)) ? picked ?? targets[0].id : "";
-  const type: FloatingIPTargetType = lbTargets.some((lb) => lb.id === targetId) ? "load_balancer" : "vm";
+  const type: FloatingIPTargetType = lbTargets.some((lb) => lb.id === targetId)
+    ? "load_balancer"
+    : containerTargets.some((c) => c.id === targetId)
+      ? "container"
+      : "vm";
   const attach = useMutation({
     mutationFn: () => api.attachFloatingIp(projectId, ip.id, { type, id: targetId }),
     onSuccess: onClose,
@@ -96,7 +115,7 @@ export function AttachDialog({ projectId, ip, onClose }: { projectId: string; ip
       <div className="stack">
         {loadError ? (
           <Alert tone="error">{errorText(loadError)}</Alert>
-        ) : !loading && loadBalancers.isSuccess && targets.length === 0 ? (
+        ) : !loading && loadBalancers.isSuccess && (!containersOn || containers.isSuccess) && targets.length === 0 ? (
           <Alert tone="warning">{t.fipNoTargets}</Alert>
         ) : (
           <>
@@ -106,6 +125,7 @@ export function AttachDialog({ projectId, ip, onClose }: { projectId: string; ip
                   {targetId === "" && <option value="">{t.createNotChosen}</option>}
                   {[
                     { label: t.vpcVms, items: vmTargets },
+                    { label: t.navContainers, items: containerTargets },
                     { label: t.navLoadBalancers, items: lbTargets },
                   ].map(
                     (group) =>
@@ -123,8 +143,8 @@ export function AttachDialog({ projectId, ip, onClose }: { projectId: string; ip
               )}
             </Field>
             {/* Attaching to a VM works all the same. */}
-            {loadBalancers.isError && <Alert tone="error">{errorText(loadBalancers.error)}</Alert>}
-            {type === "vm" && targetId !== "" && <Alert tone="warning">{t.fipFirstWarning}</Alert>}
+            {(loadBalancers.isError || containers.isError) && <Alert tone="error">{errorText(loadBalancers.error ?? containers.error)}</Alert>}
+            {type !== "load_balancer" && targetId !== "" && <Alert tone="warning">{t.fipFirstWarning}</Alert>}
           </>
         )}
         {attach.isError && <Alert tone="error">{errorText(attach.error)}</Alert>}
@@ -133,7 +153,7 @@ export function AttachDialog({ projectId, ip, onClose }: { projectId: string; ip
   );
 }
 
-// AttachToThisDialog attaches a free floating IP, or a new one, to the VM or load balancer whose page it is on.
+// AttachToThisDialog attaches a free floating IP, or a new one, to the VM, container or load balancer whose page it is on.
 export function AttachToThisDialog({
   projectId,
   target,
@@ -195,7 +215,7 @@ export function AttachToThisDialog({
             </Select>
           )}
         </Field>
-        {target.type === "vm" && <Alert tone="warning">{t.fipFirstWarning}</Alert>}
+        {target.type !== "load_balancer" && <Alert tone="warning">{t.fipFirstWarning}</Alert>}
         {ips.isError && <Alert tone="error">{errorText(ips.error)}</Alert>}
         {attach.isError && <Alert tone="error">{errorText(attach.error)}</Alert>}
       </div>

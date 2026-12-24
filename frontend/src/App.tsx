@@ -5,6 +5,10 @@ import { useI18n } from "./i18n";
 import { Cluster } from "./pages/admin/Cluster";
 import { MachineTypes } from "./pages/admin/MachineTypes";
 import { PublicImages } from "./pages/admin/PublicImages";
+import { ContainerCreate } from "./pages/ContainerCreate";
+import { ContainerDetail } from "./pages/ContainerDetail";
+import { ContainerConsoleWindow } from "./pages/ContainerConsole";
+import { Containers } from "./pages/Containers";
 import { Dashboard } from "./pages/Dashboard";
 import { FloatingIPs } from "./pages/FloatingIPs";
 import { Images } from "./pages/Images";
@@ -35,12 +39,17 @@ export function App() {
       <Route path="/" element={<Home />} />
       {/* The console in its own window, outside the project layout. */}
       <Route path="/console/:projectId/:vmId" element={<ConsoleWindow />} />
+      <Route path="/container-console/:projectId/:containerId" element={<ContainerConsoleWindow />} />
       <Route path="/projects/:projectId" element={<Layout />}>
         <Route index element={<Dashboard />} />
         <Route path="vms" element={<VMList />} />
         <Route path="vms/new" element={<VMCreate />} />
         <Route path="vms/:vmId" element={<VMDetail />} />
         <Route path="vms/:vmId/:tab" element={<VMDetail />} />
+        <Route path="containers" element={<Containers />} />
+        <Route path="containers/new" element={<ContainerCreate />} />
+        <Route path="containers/:containerId" element={<ContainerDetail />} />
+        <Route path="containers/:containerId/:tab" element={<ContainerDetail />} />
         <Route path="images" element={<Images />} />
         <Route path="vpcs" element={<VPCList />} />
         <Route path="vpcs/new" element={<VPCCreate />} />

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useAllSubnets, useNetworks, useSecurityGroups, useVMs, useVPCNetworking } from "../app/queries";
+import { keys, useAllSubnets, useContainers, useContainersOn, useNetworks, useSecurityGroups, useVMs, useVPCNetworking } from "../app/queries";
 import { fill, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
 import { NetworkingOffNotice } from "./networkingOff";
@@ -23,6 +23,8 @@ export function VPCList() {
   const groups = useSecurityGroups(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
   const vms = useVMs(projectId);
+  const containersOn = useContainersOn();
+  const containers = useContainers(projectId);
   const [search, setSearch] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -100,6 +102,7 @@ export function VPCList() {
                   <th>{t.vpcCidr}</th>
                   <th className="num">{t.vpcSubnets}</th>
                   <th className="num">{t.vpcVms}</th>
+                  {containersOn && <th className="num">{t.navContainers}</th>}
                   <th>{t.created}</th>
                 </tr>
               </thead>
@@ -123,6 +126,7 @@ export function VPCList() {
                     <td className="mono">{network.cidr || "—"}</td>
                     <td className="num">{subnets.byNetwork.get(network.id)?.length ?? "–"}</td>
                     <td className="num">{vmCount(network.id)}</td>
+                    {containersOn && <td className="num">{(containers.data ?? []).filter((c) => c.networkId === network.id).length}</td>}
                     <td className="muted">{formatDateTime(network.createdAt, language)}</td>
                   </tr>
                 ))}

@@ -1,7 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
-import "@xterm/xterm/css/xterm.css";
 import { ArrowLeftRight, ClipboardPaste, Download, ExternalLink, FileText, Plug, RefreshCw, Unplug } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
@@ -9,22 +6,9 @@ import { api, CONSOLE_REPLACED_CLOSE_CODE, consoleStreamURL } from "../api";
 import { lastProjectId } from "../app/Layout";
 import { useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, Empty, Spinner } from "../ui";
+import { stripAnsi, useTerminal } from "./terminal";
 
 type ConsoleState = "checking" | "busy" | "connecting" | "connected" | "closed" | "replaced" | "unavailable";
-
-// controlKey maps Ctrl+letter to the terminal control character using the physical key. With a Korean or
-// other IME active, the browser reports Ctrl+C as event.key "ㅊ" or "Process", which xterm cannot translate.
-export function controlKey(event: KeyboardEvent): string {
-  if (!event.ctrlKey || event.metaKey || event.altKey) {
-    return "";
-  }
-  const letter = /^Key([A-Z])$/.exec(event.code);
-  if (letter) {
-    return String.fromCharCode(letter[1].charCodeAt(0) - 64);
-  }
-  const symbols: Record<string, string> = { BracketLeft: "\x1b", Backslash: "\x1c", BracketRight: "\x1d", Space: "\x00" };
-  return symbols[event.code] ?? "";
-}
 
 const specialKeys: Array<{ label: string; value: string }> = [
   { label: "Ctrl+C", value: "\x03" },
@@ -48,8 +32,6 @@ export function SerialConsole({
   standalone?: boolean;
 }) {
   const { t } = useI18n();
-  const hostRef = useRef<HTMLDivElement>(null);
-  const termRef = useRef<Terminal | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const [state, setState] = useState<ConsoleState>("checking");
   const [pasteError, setPasteError] = useState(false);
@@ -61,48 +43,7 @@ export function SerialConsole({
     }
   }, []);
 
-  // One terminal per mounted console; the socket comes and goes with connect/disconnect.
-  useEffect(() => {
-    if (!hostRef.current) {
-      return;
-    }
-    const term = new Terminal({
-      convertEol: false,
-      cursorBlink: true,
-      fontFamily: '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace',
-      fontSize: 13,
-      scrollback: 5000,
-      theme: { background: "#0f1720", foreground: "#d7e0ea" },
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(hostRef.current);
-    term.attachCustomKeyEventHandler((event) => {
-      const control = event.type === "keydown" ? controlKey(event) : "";
-      if (control) {
-        event.preventDefault();
-        send(control);
-        return false;
-      }
-      return true;
-    });
-    const input = term.onData((value) => send(value));
-    termRef.current = term;
-    const resize = new ResizeObserver(() => {
-      try {
-        fit.fit();
-      } catch {
-        // The host is hidden (e.g. a collapsed tab); fit again when it is shown.
-      }
-    });
-    resize.observe(hostRef.current);
-    return () => {
-      resize.disconnect();
-      input.dispose();
-      term.dispose();
-      termRef.current = null;
-    };
-  }, [send]);
+  const { hostRef, termRef } = useTerminal(send);
 
   const disconnect = useCallback(() => {
     const socket = socketRef.current;
@@ -142,7 +83,7 @@ export function SerialConsole({
       socketRef.current = null;
       setState(event.code === CONSOLE_REPLACED_CLOSE_CODE ? "replaced" : "closed");
     };
-  }, [projectId, vmId, send]);
+  }, [projectId, vmId, send, termRef]);
 
   // On open, connect right away unless someone else holds the console: taking it over must be deliberate.
   const capability = useQuery({
@@ -354,12 +295,6 @@ export function BootLog({ projectId, vmId, running }: { projectId: string; vmId:
       )}
     </Card>
   );
-}
-
-// stripAnsi removes terminal escape sequences and carriage returns so the boot log reads as plain text.
-function stripAnsi(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  return text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\r/g, "");
 }
 
 // ConsoleWindow is the console opened in its own browser window, without the console chrome.

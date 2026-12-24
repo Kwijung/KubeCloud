@@ -5,13 +5,13 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import type { LoadBalancer, LoadBalancerTarget } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useAllSubnets, useFloatingIPsOn, useLoadBalancer, useNetworks, useVMs } from "../app/queries";
+import { keys, useAllSubnets, useContainers, useFloatingIPsOn, useLoadBalancer, useNetworks, useVMs } from "../app/queries";
 import { fill, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
 import type { Messages } from "../i18n";
 import { Alert, Badge, Button, Card, DescriptionList, Empty, PageHeader, Select, Spinner, useSelection } from "../ui";
 import type { Tone } from "../ui";
-import { AttachToThisDialog, useDetachFloatingIP } from "./floatingIPParts";
+import { AttachedAddress, AttachToThisDialog, useDetachFloatingIP } from "./floatingIPParts";
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
 import type { DeletePick } from "./listParts";
 import { algorithmText, currentLoadBalancer, HealthCount, listenerInput, LoadBalancerStatus, MAX_LISTENERS } from "./loadBalancerParts";
@@ -98,7 +98,7 @@ function LoadBalancerPage({ id }: { id: string }) {
               label: t.navFloatingIps,
               value: (
                 <span className="row">
-                  <span className="mono">{ip?.address ?? "—"}</span>
+                  {ip ? <AttachedAddress projectId={projectId} ip={ip} /> : "—"}
                   {ip ? (
                     <Button size="sm" loading={detach.isPending} onClick={() => ask(ip, lb.name)}>
                       {t.fipDetach}
@@ -159,21 +159,21 @@ function LoadBalancerPage({ id }: { id: string }) {
 // as each port needs its own rule.
 function BlockedTargets({ projectId, lb }: { projectId: string; lb: LoadBalancer }) {
   const { t } = useI18n();
-  const byPort = new Map<number, Map<string, string>>();
+  const byPort = new Map<number, Map<string, LoadBalancerTarget>>();
   for (const listener of lb.listeners) {
     for (const target of listener.targets.filter((item) => item.blockedBySecurityGroup)) {
-      byPort.set(listener.targetPort, (byPort.get(listener.targetPort) ?? new Map()).set(target.vmId, target.vmName));
+      byPort.set(listener.targetPort, (byPort.get(listener.targetPort) ?? new Map()).set(target.vmId || target.containerId, target));
     }
   }
   return (
     <>
-      {[...byPort].map(([port, vms]) => (
-        <Alert key={port} tone="warning" title={fill(t.lbBlockedTitle, { names: [...vms.values()].join(", ") })}>
+      {[...byPort].map(([port, targets]) => (
+        <Alert key={port} tone="warning" title={fill(t.lbBlockedTitle, { names: [...targets.values()].map(targetName).join(", ") })}>
           {fill(t.lbBlockedBody, { source: `${lb.privateIp}/32`, port })}{" "}
-          {[...vms].map(([id, name], index) => (
+          {[...targets].map(([id, target], index) => (
             <Fragment key={id}>
               {index > 0 && ", "}
-              <Link to={projectPath(projectId, `vms/${id}/network`)}>{fill(t.lbVmGroups, { name })}</Link>
+              <Link to={projectPath(projectId, target.vmId ? `vms/${id}/network` : `containers/${id}`)}>{fill(t.lbVmGroups, { name: targetName(target) })}</Link>
             </Fragment>
           ))}
         </Alert>
@@ -307,9 +307,15 @@ function Listeners({ projectId, lb }: { projectId: string; lb: LoadBalancer }) {
 
 const targetTone: Record<string, Tone> = { healthy: "success", unhealthy: "error" };
 
-function targetReason(t: Messages, target: LoadBalancerTarget, vmStatus: string | undefined) {
+const targetName = (target: LoadBalancerTarget) => target.vmName || target.containerName;
+
+function targetReason(t: Messages, target: LoadBalancerTarget, status: string | undefined) {
+  // A container that is starting or stopping has no server yet, or not any more.
+  if (target.containerId && status !== undefined && status !== "Running") {
+    return t.lbContainerOff;
+  }
   // Not told from an empty address: a VM that runs has none either while it cannot be read.
-  if (vmStatus === "Stopped") {
+  if (target.vmId && status === "Stopped") {
     return t.lbVmOff;
   }
   return target.blockedBySecurityGroup ? t.lbBlocked : "—";
@@ -318,6 +324,9 @@ function targetReason(t: Messages, target: LoadBalancerTarget, vmStatus: string 
 function Targets({ projectId, lb }: { projectId: string; lb: LoadBalancer }) {
   const { t } = useI18n();
   const vms = useVMs(projectId);
+  const containers = useContainers(projectId);
+  const statusOf = ({ vmId, containerId }: LoadBalancerTarget) =>
+    vmId ? vms.data?.find((vm) => vm.id === vmId)?.status : containers.data?.find((c) => c.id === containerId)?.status;
   const [picked, setPort] = useState("");
   const route = (listener: { port: number; targetPort: number }) => `${listener.port} → ${listener.targetPort}`;
   // The listener filtered by can be deleted meanwhile.
@@ -347,7 +356,8 @@ function Targets({ projectId, lb }: { projectId: string; lb: LoadBalancer }) {
           <table className="table">
             <thead>
               <tr>
-                <th>{t.vpcVms}</th>
+                <th>{t.name}</th>
+                <th>{t.kind}</th>
                 <th>{t.detailIp}</th>
                 <th>{t.lbListeners}</th>
                 <th>{t.status}</th>
@@ -356,10 +366,11 @@ function Targets({ projectId, lb }: { projectId: string; lb: LoadBalancer }) {
             </thead>
             <tbody>
               {rows.map(({ listener, target }) => (
-                <tr key={`${listener.port}/${target.vmId}`}>
+                <tr key={`${listener.port}/${target.vmId || target.containerId}`}>
                   <td>
-                    <Link to={projectPath(projectId, `vms/${target.vmId}`)}>{target.vmName}</Link>
+                    <Link to={projectPath(projectId, target.vmId ? `vms/${target.vmId}` : `containers/${target.containerId}`)}>{targetName(target)}</Link>
                   </td>
+                  <td>{target.vmId ? t.vpcVms : t.navContainers}</td>
                   <td className="mono">{target.privateIp || "—"}</td>
                   <td className="mono">{route(listener)}</td>
                   <td>
@@ -367,7 +378,7 @@ function Targets({ projectId, lb }: { projectId: string; lb: LoadBalancer }) {
                       {{ healthy: t.lbHealthy, unhealthy: t.lbUnhealthy }[target.status] ?? t.lbUnchecked}
                     </Badge>
                   </td>
-                  <td className="muted">{targetReason(t, target, vms.data?.find((vm) => vm.id === target.vmId)?.status)}</td>
+                  <td className="muted">{targetReason(t, target, statusOf(target))}</td>
                 </tr>
               ))}
             </tbody>

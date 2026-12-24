@@ -3,15 +3,16 @@ import type { Page } from "@playwright/test";
 
 // What the load balancer pages send to the API, with the API answered here: that saving one listener keeps the
 // targets of all, and what happens when things change under an open page.
-type Listener = { port: number; targetPort: number; algorithm: string; allowedCidrs: string[]; vmIds: string[] };
+type Listener = { port: number; targetPort: number; algorithm: string; allowedCidrs: string[]; vmIds: string[]; containerIds: string[] };
 
 const createdAt = "2026-12-24T00:00:00Z";
-const listener = (port: number, vmIds: string[]): Listener => ({
+const listener = (port: number, vmIds: string[], containerIds: string[] = []): Listener => ({
   port,
   targetPort: port + 8000,
   algorithm: "round_robin",
   allowedCidrs: ["0.0.0.0/0"],
   vmIds,
+  containerIds,
 });
 const vm = (id: string) => ({ id, projectId: "p", name: id, imageId: "i", subnetId: "s1", status: "Running", createdAt, cpu: 1, memoryBytes: 1, rootDiskBytes: 1 });
 
@@ -20,9 +21,11 @@ async function serve(page: Page) {
   const state = {
     listeners: [listener(80, ["vm-a", "vm-b"]), listener(443, ["vm-a", "vm-b"])],
     vms: ["vm-a", "vm-b"],
+    containers: [] as string[],
     networks: ["net-1"],
     ips: [{ id: "ip-1", address: "203.0.113.9" }],
     attached: "",
+    ipStatus: "Ready",
     attachFails: false,
     gone: false,
     slowReads: 0, // how long a read of the load balancer takes
@@ -33,9 +36,12 @@ async function serve(page: Page) {
     id: "lb-1", projectId: "p", networkId: "net-1", networkName: "net-1", subnetId: "s1", subnetName: "s1", name: "web",
     privateIp: "10.0.1.250", status: "Ready", createdAt,
     floatingIp: state.attached ? { id: state.attached, address: "203.0.113.9" } : null,
-    listeners: state.listeners.map(({ vmIds, ...rest }) => ({
+    listeners: state.listeners.map(({ vmIds, containerIds, ...rest }) => ({
       ...rest,
-      targets: vmIds.map((id) => ({ vmId: id, vmName: id, privateIp: "", status: "unknown", blockedBySecurityGroup: false })),
+      targets: [
+        ...vmIds.map((id) => ({ vmId: id, vmName: id, containerId: "", containerName: "" })),
+        ...containerIds.map((id) => ({ vmId: "", vmName: "", containerId: id, containerName: id })),
+      ].map((target) => ({ ...target, privateIp: "", status: "unknown", blockedBySecurityGroup: target.containerId === "ctr-blocked" })),
     })),
   });
   await page.addInitScript(() => window.localStorage.setItem("kloudia-language", "ko"));
@@ -46,13 +52,16 @@ async function serve(page: Page) {
     const reply = (data: unknown, status = 200) => route.fulfill({ status, json: { data } });
     const refuse = (status: number, code: string) => route.fulfill({ status, json: { error: { code, message: code } } });
     if (path === "/health") {
-      return route.fulfill({ json: { status: "ok", vpcNetworking: true, publicSubnets: true, floatingIps: true } });
+      return route.fulfill({ json: { status: "ok", vpcNetworking: true, publicSubnets: true, floatingIps: true, containers: true } });
     }
     if (path === "/projects") {
       return reply([{ id: "p", name: "p" }]);
     }
     if (path === "vms") {
       return reply(state.vms.map(vm));
+    }
+    if (path === "containers") {
+      return reply(state.containers.map((id) => ({ id, name: id, networkId: "net-1", subnetId: "s1", privateIp: "10.0.1.9", status: "Running" })));
     }
     if (path === "networks") {
       return reply(state.networks.map((id) => ({ id, projectId: "p", name: id, cidr: "10.0.0.0/16", status: "Ready", createdAt })));
@@ -64,7 +73,7 @@ async function serve(page: Page) {
     }
     if (path === "floating-ips") {
       const target = { type: "load_balancer", id: "lb-1", name: "web", networkId: "net-1", networkName: "net-1", privateIp: "10.0.1.250" };
-      return reply(state.ips.map((ip) => ({ ...ip, projectId: "p", createdAt, status: "Available", target: state.attached === ip.id ? target : null })));
+      return reply(state.ips.map((ip) => ({ ...ip, projectId: "p", createdAt, status: state.attached === ip.id ? state.ipStatus : "Available", target: state.attached === ip.id ? target : null })));
     }
     if (path.endsWith("/target")) {
       if (method === "PUT" && state.attachFails) {
@@ -191,4 +200,31 @@ test("the create page keeps its picks when a VPC appears, and tells of a floatin
   await page.reload();
   await expect(page.getByRole("button", { name: "연결", exact: true })).toBeVisible();
   await expect(warning).toBeHidden();
+});
+
+test("containers are targets next to VMs, and one that is refused leads to its own page", async ({ page }) => {
+  const state = await serve(page);
+  state.containers = ["ctr-a", "ctr-blocked"];
+  state.listeners = [listener(80, ["vm-a"], ["ctr-blocked"])];
+  await page.goto("/projects/p/load-balancers/lb-1");
+  await expect(page.getByRole("link", { name: "ctr-blocked 보안 그룹" })).toHaveAttribute("href", "/projects/p/containers/ctr-blocked");
+  await expect(page.getByRole("link", { name: "ctr-blocked", exact: true })).toHaveAttribute("href", "/projects/p/containers/ctr-blocked");
+  await page.getByRole("button", { name: "리스너 80 수정" }).click();
+  await expect(page.getByRole("checkbox", { name: "리스너 ctr-blocked" })).toBeChecked();
+  await page.getByRole("checkbox", { name: "리스너 ctr-a" }).check();
+  await page.getByRole("checkbox", { name: "리스너 vm-a" }).uncheck();
+  await save(page).click();
+  await expect(page.getByRole("heading", { name: "web", exact: true })).toBeVisible();
+  expect(state.puts[0][0].vmIds).toEqual([]);
+  expect([...state.puts[0][0].containerIds].sort()).toEqual(["ctr-a", "ctr-blocked"]);
+});
+
+test("a floating IP that is not in place yet is said to be", async ({ page }) => {
+  const state = await serve(page);
+  state.attached = "ip-1";
+  state.ipStatus = "Provisioning";
+  await page.goto("/projects/p/load-balancers/lb-1");
+  await expect(page.getByText("연결 중")).toBeVisible();
+  state.ipStatus = "Ready";
+  await expect(page.getByText("연결 중")).toBeHidden();
 });

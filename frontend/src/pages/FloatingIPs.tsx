@@ -12,7 +12,8 @@ import { Alert, Breadcrumbs, Button, Empty, Input, ListCard, Spinner, useSelecti
 import { AttachDialog, FloatingIPStatus, useDetachFloatingIP } from "./floatingIPParts";
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
 
-// FloatingIPs lists the project's floating IPs, allocates and releases them, and attaches them to VMs and load balancers.
+// FloatingIPs lists the project's floating IPs, allocates and releases them, and attaches them to VMs, containers and load
+// balancers.
 export function FloatingIPs() {
   const { t, language, errorText } = useI18n();
   const { projectId, projectName } = useProject();
@@ -116,7 +117,14 @@ export function FloatingIPs() {
                     <td>
                       {ip.target ? (
                         <Link
-                          to={projectPath(projectId, ip.target.type === "load_balancer" ? `load-balancers/${ip.target.id}` : `vms/${ip.target.id}/network`)}
+                          to={projectPath(
+                            projectId,
+                            ip.target.type === "load_balancer"
+                              ? `load-balancers/${ip.target.id}`
+                              : ip.target.type === "container"
+                                ? `containers/${ip.target.id}`
+                                : `vms/${ip.target.id}/network`,
+                          )}
                         >
                           {ip.target.name}
                         </Link>

@@ -4,12 +4,13 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useAllSubnets, useNetworks, useVMs, useVPCNetworking } from "../app/queries";
+import { keys, useAllSubnets, useContainers, useContainersOn, useNetworks, useVMs, useVPCNetworking } from "../app/queries";
 import { fill, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
 import { Alert, Badge, Breadcrumbs, Button, Empty, Input, ListCard, Select, Spinner, useSelection } from "../ui";
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
 import { NetworkingOffNotice } from "./networkingOff";
+import { usedBy } from "./securityGroupParts";
 import { NetworkStatus, SubnetAddDialog } from "./subnetParts";
 
 // Subnets lists the subnets of every VPC of the project in one table, adds a subnet to a VPC the user picks
@@ -21,6 +22,8 @@ export function Subnets() {
   const networks = useNetworks(projectId);
   const subnets = useAllSubnets(projectId, networks.data);
   const vms = useVMs(projectId);
+  const containersOn = useContainersOn();
+  const containers = useContainers(projectId);
   const [search, setSearch] = useState("");
   const [vpc, setVpc] = useState("");
   const [adding, setAdding] = useState(false);
@@ -37,6 +40,7 @@ export function Subnets() {
   );
   const selection = useSelection(visible, ({ subnet }) => subnet.id);
   const vmCount = (subnetId: string) => (vms.data ?? []).filter((vm) => vm.subnetId === subnetId).length;
+  const containerCount = (subnetId: string) => (containers.data ?? []).filter((c) => c.subnetId === subnetId).length;
   const loaded = networks.isSuccess && !subnets.loading && subnets.error === undefined;
 
   return (
@@ -50,10 +54,10 @@ export function Subnets() {
         description={t.subnetListSubtitle}
         actions={
           <>
-            {/* Whether a subnet has VMs is only known once the VM list is in. */}
+            {/* Whether a subnet is in use is only known once the lists of VMs and containers are in. */}
             <Button
               icon={Trash2}
-              disabled={selection.picked.length === 0 || !vms.isSuccess || !loaded}
+              disabled={selection.picked.length === 0 || !vms.isSuccess || (containersOn && !containers.isSuccess) || !loaded}
               onClick={() => {
                 setDeleteError("");
                 setDeleting(true);
@@ -123,6 +127,7 @@ export function Subnets() {
                   <th>CIDR</th>
                   <th>{t.subnetGateway}</th>
                   <th className="num">{t.vpcVms}</th>
+                  {containersOn && <th className="num">{t.navContainers}</th>}
                   <th>{t.status}</th>
                   <th>{t.created}</th>
                 </tr>
@@ -152,6 +157,7 @@ export function Subnets() {
                       <td className="mono">{subnet.cidr}</td>
                       <td className="mono">{subnet.gateway}</td>
                       <td className="num">{vmCount(subnet.id)}</td>
+                      {containersOn && <td className="num">{containerCount(subnet.id)}</td>}
                       <td>
                         <NetworkStatus status={subnet.status} message={subnet.statusMessage} />
                       </td>
@@ -182,12 +188,12 @@ export function Subnets() {
           noun={t.nounSubnet}
           message={t.subnetDeleteMessage}
           picks={selection.picked.map(({ subnet, network }) => {
-            const attached = vmCount(subnet.id);
+            const [n, m] = [vmCount(subnet.id), containerCount(subnet.id)];
             return {
               id: subnet.id,
               name: subnet.name,
               detail: `${network.name} · ${subnet.cidr}`,
-              skip: attached > 0 ? fill(t.subnetSkipVms, { n: attached }) : undefined,
+              skip: n + m > 0 ? fill(t.subnetSkipUsed, { what: usedBy(t, n, m) }) : undefined,
             };
           })}
           skipTitle={t.subnetSkipTitle}

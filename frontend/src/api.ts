@@ -11,6 +11,8 @@ export type HealthResponse = {
   floatingIps?: boolean;
   // True when the cluster serves volume snapshots. Absent from older APIs, which means false.
   snapshots?: boolean;
+  // True when the cluster can run containers. Absent from older APIs, which means false.
+  containers?: boolean;
 };
 
 export type Project = {
@@ -148,6 +150,7 @@ export type SecurityGroup = {
   inboundRuleCount: number;
   outboundRuleCount: number;
   vmCount: number;
+  containerCount: number;
   createdAt: string;
 };
 
@@ -178,16 +181,17 @@ export type SecurityGroupRule = {
   createdAt: string;
 };
 
+// SecurityGroupVM is a VM or a container that uses a group.
 export type SecurityGroupVM = {
   id: string;
   name: string;
   subnetId: string;
   subnetName: string;
-  privateIp: string; // empty when the VM is off
+  privateIp: string; // empty when a VM is off
   securityGroups: SecurityGroupRef[];
 };
 
-export type SecurityGroupDetail = SecurityGroup & { rules: SecurityGroupRule[]; vms: SecurityGroupVM[] };
+export type SecurityGroupDetail = SecurityGroup & { rules: SecurityGroupRule[]; vms: SecurityGroupVM[]; containers: SecurityGroupVM[] };
 
 export type FloatingIP = {
   id: string;
@@ -198,14 +202,17 @@ export type FloatingIP = {
   target: { type: string; id: string; name: string; networkId: string; networkName: string; privateIp: string } | null;
 };
 
-export type FloatingIPTargetType = "vm" | "load_balancer";
+export type FloatingIPTargetType = "vm" | "load_balancer" | "container";
 
 export type BalancingAlgorithm = "round_robin" | "least_connections" | "source_ip";
 
 export type LoadBalancerTarget = {
+  // Either the VM or the container is set; the other two are empty.
   vmId: string;
   vmName: string;
-  privateIp: string; // empty while the VM is off
+  containerId: string;
+  containerName: string;
+  privateIp: string; // empty while a VM is off
   status: string; // healthy | unhealthy | unknown
   blockedBySecurityGroup: boolean;
 };
@@ -218,7 +225,7 @@ export type LoadBalancerListener = {
   targets: LoadBalancerTarget[];
 };
 
-export type LoadBalancerListenerInput = Omit<LoadBalancerListener, "targets"> & { vmIds: string[] };
+export type LoadBalancerListenerInput = Omit<LoadBalancerListener, "targets"> & { vmIds: string[]; containerIds: string[] };
 
 export type LoadBalancer = {
   id: string;
@@ -233,6 +240,41 @@ export type LoadBalancer = {
   listeners: LoadBalancerListener[];
   floatingIp: { id: string; address: string } | null;
   createdAt: string;
+};
+
+export type RestartPolicy = "always" | "on_failure" | "never";
+
+export type ContainerInput = {
+  name: string;
+  image: string;
+  cpuMillis: number;
+  memoryBytes: number;
+  subnetId: string;
+  securityGroupIds: string[];
+  restartPolicy: RestartPolicy;
+  command: string[]; // empty for the image's own
+  env: { name: string; value: string }[];
+};
+
+export type Container = Omit<ContainerInput, "securityGroupIds"> & {
+  id: string;
+  projectId: string;
+  networkId: string;
+  networkName: string;
+  subnetName: string;
+  subnetType: "private" | "public";
+  diskBytes: number;
+  privateIp: string;
+  securityGroups: SecurityGroupRef[];
+  floatingIp: { id: string; address: string } | null;
+  createdAt: string;
+  status: string; // Creating | Running | Restarting | Exited | Stopping | Stopped | Error | Deleting
+  reason: string; // why the status is Error, such as IMAGE_PULL_FAILED
+  message: string; // the cluster's own wording
+  exitCode: number | null; // of the last run that ended
+  restartCount: number;
+  startedAt: string | null;
+  finishedAt: string | null;
 };
 
 export type ConsoleCapability = {
@@ -321,13 +363,15 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+// send answers with a response that is not an error.
+async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`${apiBaseUrl}/api/v1${path}`, {
       method,
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
     });
   } catch (error) {
     throw new ApiError("NETWORK_ERROR", 0, error instanceof Error ? error.message : "network error");
@@ -344,6 +388,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     }
     throw new ApiError(code, response.status, message);
   }
+  return response;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await send(method, path, body);
   if (response.status === 204 || response.status === 202) {
     return undefined as T;
   }
@@ -357,6 +406,7 @@ async function data<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 const vmPath = (projectId: string, vmId: string) => `/projects/${projectId}/vms/${vmId}`;
+const containerPath = (projectId: string, id: string) => `/projects/${projectId}/containers/${id}`;
 
 export const api = {
   health: () => request<HealthResponse>("GET", "/health"),
@@ -408,6 +458,20 @@ export const api = {
   setVMSecurityGroups: (projectId: string, vmId: string, securityGroupIds: string[]) =>
     data<SecurityGroupRef[]>("PUT", `${vmPath(projectId, vmId)}/security-groups`, { securityGroupIds }),
 
+  containers: (projectId: string) => data<Container[]>("GET", `/projects/${projectId}/containers`),
+  container: (projectId: string, id: string) => data<Container>("GET", containerPath(projectId, id)),
+  createContainer: (projectId: string, container: ContainerInput) => data<Container>("POST", `/projects/${projectId}/containers`, container),
+  deleteContainer: (projectId: string, id: string) => request<void>("DELETE", containerPath(projectId, id)),
+  startContainer: (projectId: string, id: string) => request<void>("POST", `${containerPath(projectId, id)}/start`),
+  stopContainer: (projectId: string, id: string) => request<void>("POST", `${containerPath(projectId, id)}/stop`),
+  restartContainer: (projectId: string, id: string) => request<void>("POST", `${containerPath(projectId, id)}/restart`),
+  setContainerImage: (projectId: string, id: string, image: string) => request<void>("PUT", `${containerPath(projectId, id)}/image`, { image }),
+  setContainerSecurityGroups: (projectId: string, id: string, securityGroupIds: string[]) =>
+    data<Container>("PUT", `${containerPath(projectId, id)}/security-groups`, { securityGroupIds }),
+  // The response goes on until the current run ends or signal cancels it.
+  containerLogs: (projectId: string, id: string, signal: AbortSignal) =>
+    send("GET", `${containerPath(projectId, id)}/logs?follow=1`, undefined, signal),
+
   loadBalancers: (projectId: string) => data<LoadBalancer[]>("GET", `/projects/${projectId}/load-balancers`),
   loadBalancer: (projectId: string, id: string) => data<LoadBalancer>("GET", `/projects/${projectId}/load-balancers/${id}`),
   createLoadBalancer: (projectId: string, body: { name: string; subnetId: string; listeners: LoadBalancerListenerInput[] }) =>
@@ -457,14 +521,19 @@ export const api = {
   },
 };
 
-export function consoleStreamURL(projectId: string, vmId: string): string {
+function streamURL(path: string): string {
   const base = new URL(apiBaseUrl || window.location.origin, window.location.origin);
   base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
-  base.pathname = `/api/v1${vmPath(projectId, vmId)}/console/stream`;
+  base.pathname = `/api/v1${path}`;
   base.search = "";
   base.hash = "";
   return base.toString();
 }
 
+export const consoleStreamURL = (projectId: string, vmId: string) => streamURL(`${vmPath(projectId, vmId)}/console/stream`);
+export const containerConsoleURL = (projectId: string, id: string) => streamURL(`${containerPath(projectId, id)}/console/stream`);
+
 // The API closes a console session with this code when another session takes the console over.
 export const CONSOLE_REPLACED_CLOSE_CODE = 4001;
+// The API closes a container's console with this code when its image has no shell.
+export const CONSOLE_NO_SHELL_CLOSE_CODE = 4404;

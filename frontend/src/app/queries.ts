@@ -24,6 +24,8 @@ export const keys = {
   floatingIps: (projectId: string) => ["floating-ips", projectId] as const,
   loadBalancers: (projectId: string) => ["load-balancers", projectId] as const,
   loadBalancer: (projectId: string, id: string) => ["load-balancers", projectId, id] as const,
+  containers: (projectId: string) => ["containers", projectId] as const,
+  container: (projectId: string, id: string) => ["containers", projectId, id] as const,
   volumes: (projectId: string) => ["volumes", projectId] as const,
   snapshots: (projectId: string) => ["snapshots", projectId] as const,
   adminMachineTypes: ["admin", "machine-types"] as const,
@@ -183,6 +185,29 @@ export function useLoadBalancers(projectId: string) {
     enabled: projectId !== "",
     refetchInterval: (query) => ((query.state.data ?? []).some((lb) => lb.status !== "Ready") ? BUSY_REFRESH_MS : LIST_REFRESH_MS),
   });
+}
+
+// useContainersOn says whether this cluster can run containers, undefined until the API answers.
+export function useContainersOn() {
+  const health = useHealth().data;
+  return health && health.containers === true;
+}
+
+const changingContainerStatuses = new Set(["Creating", "Restarting", "Stopping", "Deleting"]);
+
+export function useContainers(projectId: string) {
+  const on = useContainersOn() === true;
+  return useQuery({
+    queryKey: keys.containers(projectId),
+    queryFn: () => api.containers(projectId),
+    enabled: projectId !== "" && on,
+    refetchInterval: (query) => ((query.state.data ?? []).some((c) => changingContainerStatuses.has(c.status)) ? BUSY_REFRESH_MS : LIST_REFRESH_MS),
+  });
+}
+
+// useContainer refreshes often: a container that ends and starts again changes within seconds.
+export function useContainer(projectId: string, id: string) {
+  return useQuery({ queryKey: keys.container(projectId, id), queryFn: () => api.container(projectId, id), refetchInterval: BUSY_REFRESH_MS });
 }
 
 // useLoadBalancer refreshes often: a target's state changes within seconds.

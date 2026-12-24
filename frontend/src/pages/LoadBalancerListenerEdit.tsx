@@ -105,7 +105,7 @@ function ListenerForm({ lb, listener }: { lb: LoadBalancer; listener?: LoadBalan
           name={t.nounListener}
           draft={draft}
           errors={errors}
-          vms={choices.vms}
+          targets={choices.targets}
           subnets={choices.subnets.byId}
           loading={!choices.ready && !choices.error}
           onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}

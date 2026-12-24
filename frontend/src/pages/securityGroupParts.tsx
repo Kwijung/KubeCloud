@@ -153,6 +153,12 @@ export function SecurityGroupCreateDialog({
   );
 }
 
+// usedBy counts the VMs and containers that use something, as in "가상 머신 2대, 컨테이너 1개".
+export function usedBy(t: Messages, vms: number, containers: number) {
+  const parts = [vms > 0 && fill(t.countVms, { n: vms }), containers > 0 && fill(t.countContainers, { n: containers })].filter(Boolean);
+  return parts.join(", ") || fill(t.countVms, { n: 0 });
+}
+
 // SecurityGroupPicker is a list of checkboxes, the default group first.
 export function SecurityGroupPicker({ groups, picked, onChange }: { groups: SecurityGroup[]; picked: string[]; onChange: (ids: string[]) => void }) {
   const { t } = useI18n();
@@ -176,30 +182,28 @@ export function SecurityGroupPicker({ groups, picked, onChange }: { groups: Secu
   );
 }
 
-// VMSecurityGroupsDialog replaces the groups of a VM.
-export function VMSecurityGroupsDialog({
-  projectId,
-  vmId,
+// SecurityGroupsDialog replaces the groups of a VM or a container.
+export function SecurityGroupsDialog({
   groups,
   current,
+  save: saveGroups,
+  onSaved,
   onClose,
 }: {
-  projectId: string;
-  vmId: string;
-  groups: SecurityGroup[]; // of the VM's VPC
+  groups: SecurityGroup[]; // of its VPC
   current: string[];
+  save: (ids: string[]) => Promise<unknown>;
+  onSaved: () => void;
   onClose: () => void;
 }) {
   const { t, errorText } = useI18n();
-  const queryClient = useQueryClient();
   const [picked, setPicked] = useState(current);
   // A group deleted while the dialog is open cannot be saved.
   const ids = picked.filter((id) => groups.some((group) => group.id === id));
   const save = useMutation({
-    mutationFn: () => api.setVMSecurityGroups(projectId, vmId, ids),
+    mutationFn: () => saveGroups(ids),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: keys.vm(projectId, vmId) });
-      void queryClient.invalidateQueries({ queryKey: keys.securityGroups(projectId) });
+      onSaved();
       onClose();
     },
   });

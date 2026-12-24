@@ -4,18 +4,19 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useNetworks, useSecurityGroups, useVPCNetworking } from "../app/queries";
+import { keys, useContainersOn, useNetworks, useSecurityGroups, useVPCNetworking } from "../app/queries";
 import { fill, formatDateTime } from "../format";
 import { useI18n } from "../i18n";
 import { Alert, Badge, Breadcrumbs, Button, Empty, Input, ListCard, Select, Spinner, useSelection } from "../ui";
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
 import { NetworkingOffNotice } from "./networkingOff";
-import { SecurityGroupCreateDialog } from "./securityGroupParts";
+import { SecurityGroupCreateDialog, usedBy } from "./securityGroupParts";
 
 // SecurityGroups lists the security groups of every VPC of the project.
 export function SecurityGroups() {
   const { t, language, errorText } = useI18n();
   const { projectId, projectName } = useProject();
+  const containersOn = useContainersOn();
   const networking = useVPCNetworking();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -115,6 +116,7 @@ export function SecurityGroups() {
                   <th className="num">{t.sgInboundRules}</th>
                   <th className="num">{t.sgOutboundRules}</th>
                   <th className="num">{t.vpcVms}</th>
+                  {containersOn && <th className="num">{t.navContainers}</th>}
                   <th>{t.created}</th>
                 </tr>
               </thead>
@@ -146,6 +148,7 @@ export function SecurityGroups() {
                     <td className="num">{group.inboundRuleCount}</td>
                     <td className="num">{group.outboundRuleCount}</td>
                     <td className="num">{group.vmCount}</td>
+                    {containersOn && <td className="num">{group.containerCount}</td>}
                     <td className="muted">{formatDateTime(group.createdAt, language)}</td>
                   </tr>
                 ))}
@@ -173,7 +176,7 @@ export function SecurityGroups() {
             id: group.id,
             name: group.name,
             detail: `VPC ${group.networkName}`,
-            skip: group.vmCount > 0 ? fill(t.sgSkipVms, { n: group.vmCount }) : undefined,
+            skip: group.vmCount + group.containerCount > 0 ? fill(t.sgSkipUsed, { what: usedBy(t, group.vmCount, group.containerCount) }) : undefined,
           }))}
           skipTitle={t.sgSkipTitle}
           skipBody={t.sgSkipBody}

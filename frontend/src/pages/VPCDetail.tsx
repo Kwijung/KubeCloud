@@ -4,11 +4,13 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, useNetworks, useSecurityGroups, useVMs, useVPCNetworking, whileSettingUp } from "../app/queries";
+import { keys, useContainers, useContainersOn, useNetworks, useSecurityGroups, useVMs, useVPCNetworking, whileSettingUp } from "../app/queries";
 import { fill } from "../format";
 import { statusTone, useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, Empty, PageHeader, Spinner, useConfirm, useSelection } from "../ui";
+import { ContainerStatus } from "./containerParts";
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
+import { usedBy } from "./securityGroupParts";
 import { NetworkStatus, SubnetAddDialog } from "./subnetParts";
 
 export function VPCDetail() {
@@ -22,6 +24,8 @@ export function VPCDetail() {
   const networks = useNetworks(projectId);
   const groups = useSecurityGroups(projectId);
   const vms = useVMs(projectId);
+  const containersOn = useContainersOn();
+  const allContainers = useContainers(projectId);
   const subnets = useQuery({
     queryKey: keys.subnets(projectId, networkId),
     queryFn: () => api.subnets(projectId, networkId),
@@ -58,6 +62,8 @@ export function VPCDetail() {
   const subnetById = new Map(subnetList.map((subnet) => [subnet.id, subnet]));
   const attached = (vms.data ?? []).filter((vm) => vm.subnetId && subnetById.has(vm.subnetId));
   const vmCount = (subnetId: string) => attached.filter((vm) => vm.subnetId === subnetId).length;
+  const containers = (allContainers.data ?? []).filter((c) => c.networkId === networkId);
+  const containerCount = (subnetId: string) => containers.filter((c) => c.subnetId === subnetId).length;
   const publicCount = subnetList.filter((subnet) => subnet.type === "public").length;
 
   async function removeVPC() {
@@ -112,6 +118,12 @@ export function VPCDetail() {
           <span className="muted small">{t.vpcAttachedVms}</span>
           <strong>{attached.length}</strong>
         </div>
+        {containersOn && (
+          <div>
+            <span className="muted small">{t.navContainers}</span>
+            <strong>{containers.length}</strong>
+          </div>
+        )}
       </div>
 
       <Card
@@ -120,10 +132,10 @@ export function VPCDetail() {
         actions={
           <>
             {selection.picked.length > 0 && <span className="muted small">{fill(t.selectedCount, { n: selection.picked.length })}</span>}
-            {/* Whether a subnet has VMs is only known once the VM list is in. */}
+            {/* Whether a subnet is in use is only known once the lists of VMs and containers are in. */}
             <Button
               icon={Trash2}
-              disabled={selection.picked.length === 0 || !vms.isSuccess}
+              disabled={selection.picked.length === 0 || !vms.isSuccess || (containersOn && !allContainers.isSuccess)}
               onClick={() => {
                 setDeleteError("");
                 setDeleting(true);
@@ -169,6 +181,7 @@ export function VPCDetail() {
                   <th>{t.subnetGateway}</th>
                   <th>{t.subnetEgress}</th>
                   <th>{t.vpcVms}</th>
+                  {containersOn && <th>{t.navContainers}</th>}
                 </tr>
               </thead>
               <tbody>
@@ -197,6 +210,7 @@ export function VPCDetail() {
                     <td className="mono">{subnet.gateway}</td>
                     <td>{subnet.type === "public" ? t.subnetEgressPublic : t.subnetEgressPrivate}</td>
                     <td>{vmCount(subnet.id)}</td>
+                    {containersOn && <td>{containerCount(subnet.id)}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -243,13 +257,46 @@ export function VPCDetail() {
         )}
       </Card>
 
+      {containersOn && (
+        <Card title={t.navContainers} flush>
+          {containers.length === 0 ? (
+            <Empty title={t.vpcNoContainers} />
+          ) : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>{t.name}</th>
+                    <th>{t.status}</th>
+                    <th>{t.detailSubnet}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {containers.map((c) => (
+                    <tr key={c.id}>
+                      <td>
+                        <Link to={projectPath(projectId, `containers/${c.id}`)}>{c.name}</Link>
+                      </td>
+                      <td>
+                        <ContainerStatus status={c.status} />
+                      </td>
+                      <td>{c.subnetName}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
       {deleting && (
         <BulkDeleteDialog
           noun={t.nounSubnet}
           message={t.subnetDeleteMessage}
           picks={selection.picked.map((subnet) => {
-            const n = vmCount(subnet.id);
-            return { id: subnet.id, name: subnet.name, detail: subnet.cidr, skip: n > 0 ? fill(t.subnetSkipVms, { n }) : undefined };
+            const [n, m] = [vmCount(subnet.id), containerCount(subnet.id)];
+            return { id: subnet.id, name: subnet.name, detail: subnet.cidr, skip: n + m > 0 ? fill(t.subnetSkipUsed, { what: usedBy(t, n, m) }) : undefined };
           })}
           skipTitle={t.subnetSkipTitle}
           skipBody={t.subnetSkipBody}

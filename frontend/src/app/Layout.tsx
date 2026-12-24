@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   Archive,
+  Box,
   Camera,
   Gauge,
   Globe,
@@ -26,7 +27,7 @@ import { api } from "../api";
 import { languageOptions, useI18n } from "../i18n";
 import type { Language } from "../i18n";
 import { Badge, Select, Switch } from "../ui";
-import { keys, useProjects, useSnapshotsOn } from "./queries";
+import { keys, useContainersOn, useProjects, useSnapshotsOn } from "./queries";
 
 const LAST_PROJECT_KEY = "kloudia-project";
 const ADMIN_MODE_KEY = "kloudia-admin-mode";
@@ -66,6 +67,7 @@ export function projectPath(projectId: string, path = "") {
 export function Layout() {
   const { t, language, setLanguage } = useI18n();
   const snapshotsOn = useSnapshotsOn();
+  const containersOn = useContainersOn();
   const params = useParams();
   const location = useLocation();
   const navigate = useNavigate();
@@ -168,6 +170,11 @@ export function Layout() {
                 <NavItem to={projectPath(projectId, "vms")} icon={Server}>
                   {t.navVMs}
                 </NavItem>
+                {containersOn && (
+                  <NavItem to={projectPath(projectId, "containers")} icon={Box}>
+                    {t.navContainers}
+                  </NavItem>
+                )}
                 <NavItem to={projectPath(projectId, "images")} icon={ImageIcon}>
                   {t.navImages}
                 </NavItem>
