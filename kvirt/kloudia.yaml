@@ -28,6 +28,17 @@ rules:
   - pods
   verbs:
   - patch
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - list
+  - create
+  - update
+  - patch
+  - delete
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -104,6 +115,13 @@ rules:
   - update
   - patch
   - delete
+- apiGroups:
+  - kubeovn.io
+  resources:
+  - ips
+  verbs:
+  - get
+  - list
 - apiGroups:
   - k8s.cni.cncf.io
   resources:
@@ -289,7 +307,7 @@ spec:
           value: "true"
         - name: KLOUDIA_OVN_EXTERNAL_NETWORK
           value: ovn-vpc-external-network
-        image: ghcr.io/kwijung/kloudia-api:b9d1282c1baf788e5e8c4afc888f33b160b38435
+        image: ghcr.io/kwijung/kloudia-api:fe0f37486debe7d6dabfbd7212026829a12eb885
         imagePullPolicy: IfNotPresent
         name: api
         ports:
@@ -353,7 +371,7 @@ spec:
         app.kubernetes.io/name: kloudia-web
     spec:
       containers:
-      - image: ghcr.io/kwijung/kloudia-web:b9d1282c1baf788e5e8c4afc888f33b160b38435
+      - image: ghcr.io/kwijung/kloudia-web:fe0f37486debe7d6dabfbd7212026829a12eb885
         imagePullPolicy: IfNotPresent
         name: web
         ports:
