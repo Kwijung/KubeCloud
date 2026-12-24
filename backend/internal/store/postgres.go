@@ -265,7 +265,7 @@ VALUES
   ('platform-cirros', NULL, 'CirrOS 0.6.2', 'linux', 'https://download.cirros-cloud.net/0.6.2/cirros-0.6.2-x86_64-disk.img', 'Ready', 'public'),
   ('data-ubuntu-22', 'data', 'Ubuntu 22.04', 'linux', 'https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img', 'Ready', 'project')
 ON CONFLICT (id) DO NOTHING;
-`+securityGroupSchema+seedDefaultSecurityGroups+floatingIPSchema+loadBalancerSchema+vpcDNSSchema+containerSchema)
+`+securityGroupSchema+seedDefaultSecurityGroups+floatingIPSchema+loadBalancerSchema+vpcDNSSchema+vmAddressSchema+containerSchema)
 	return err
 }
 
@@ -497,6 +497,14 @@ RETURNING `+vmSelectColumns, vmID, projectID, name, imageID, nullableString(mach
 	if err != nil {
 		return domain.VirtualMachineProvisioningPlan{}, err
 	}
+	if input.PrivateIP != "" {
+		if subnet == nil {
+			return domain.VirtualMachineProvisioningPlan{}, errors.New("a private IP needs a subnet")
+		}
+		if err := saveChosenIP(ctx, tx, vm.ID, subnet.ID, input.PrivateIP); err != nil {
+			return domain.VirtualMachineProvisioningPlan{}, err
+		}
+	}
 	var networkID string
 	groupIDs := input.SecurityGroupIDs
 	if subnet != nil {
@@ -520,6 +528,7 @@ RETURNING `+vmSelectColumns, vmID, projectID, name, imageID, nullableString(mach
 		VirtualMachine: vm,
 		Image:          image,
 		Subnet:         subnet,
+		PrivateIP:      input.PrivateIP,
 		SecurityGroups: groups,
 		CloudInit:      normalizeCloudInit(input.CloudInit),
 	}, nil

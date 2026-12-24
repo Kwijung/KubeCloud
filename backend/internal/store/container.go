@@ -17,8 +17,6 @@ var (
 	ErrContainerStopped = errors.New("the container is stopped; start it instead")
 	// ErrSubnetHasContainers is returned when deleting a subnet that holds a container.
 	ErrSubnetHasContainers = errors.New("subnet still has containers")
-	// ErrPrivateIPTaken is returned when another container or load balancer of the subnet has this private IP.
-	ErrPrivateIPTaken = errors.New("the private ip is already taken in the subnet")
 )
 
 // containerSchema comes after the tables of load balancers. The targets have a table of their own, so that a
@@ -354,7 +352,8 @@ WHERE t.load_balancer_id = lb.id AND lb.project_id = $1 AND t.container_id = $2`
 	return err
 }
 
-// ListSubnetReservedIPs lists the private IPs that load balancers, containers and the VPC's DNS server hold in a subnet.
+// ListSubnetReservedIPs lists the private IPs of a subnet that kube-ovn must not hand out: those of its load
+// balancers and containers, of the VPC's DNS server, and the ones users chose for VMs.
 func (p *Postgres) ListSubnetReservedIPs(ctx context.Context, subnetID string) ([]string, error) {
 	return subnetReservedIPs(ctx, p.pool, subnetID)
 }
@@ -367,5 +366,7 @@ SELECT private_ip FROM (
   SELECT 2, id, private_ip FROM containers WHERE subnet_id = $1
   UNION ALL
   SELECT 3, network_id, private_ip FROM vpc_dns WHERE subnet_id = $1
+  UNION ALL
+  SELECT 4, vm_id, private_ip FROM vm_private_ips WHERE subnet_id = $1
 ) held ORDER BY kind, id`, subnetID)
 }

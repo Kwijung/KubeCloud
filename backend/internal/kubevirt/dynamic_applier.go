@@ -97,6 +97,9 @@ func (a *DynamicApplier) Apply(ctx context.Context, resource map[string]any) err
 	})
 }
 
+// errLeftover is in the error of Ensure when an object of the same name is in the way.
+var errLeftover = errors.New("left from earlier")
+
 func (a *DynamicApplier) Ensure(ctx context.Context, resource map[string]any) error {
 	if a == nil || a.client == nil {
 		return fmt.Errorf("dynamic client is not configured")
@@ -119,7 +122,7 @@ func (a *DynamicApplier) Ensure(ctx context.Context, resource map[string]any) er
 		return err
 	}
 	if current.GetDeletionTimestamp() != nil {
-		return fmt.Errorf("%s %s is still being deleted", gvr.Resource, obj.GetName())
+		return fmt.Errorf("%s %s is still being deleted: %w", gvr.Resource, obj.GetName(), errLeftover)
 	}
 	// An EIP or rule left from an earlier attachment has the same name but leads elsewhere.
 	if gvr == ovnIptablesEIPs || gvr == ovnIptablesFIPRules {
@@ -127,7 +130,7 @@ func (a *DynamicApplier) Ensure(ctx context.Context, resource map[string]any) er
 		wanted, _ := resource["spec"].(map[string]any)
 		for key, value := range wanted {
 			if spec[key] != value {
-				return fmt.Errorf("%s %s exists with %s %v, not %v", gvr.Resource, obj.GetName(), key, spec[key], value)
+				return fmt.Errorf("%s %s exists with %s %v, not %v: %w", gvr.Resource, obj.GetName(), key, spec[key], value, errLeftover)
 			}
 		}
 	}
@@ -330,6 +333,36 @@ func (a *DynamicApplier) PatchVPCRoutes(ctx context.Context, patch map[string]an
 }
 
 func (a *DynamicApplier) ReserveSubnetIPs(ctx context.Context, name string, ips []string) error {
+	return a.editExcludedIPs(ctx, name, func(reserved []string) []string {
+		for _, ip := range ips {
+			if !slices.Contains(reserved, ip) {
+				reserved = append(reserved, ip)
+			}
+		}
+		return reserved
+	})
+}
+
+func (a *DynamicApplier) ReleaseSubnetIP(ctx context.Context, name string, ip string) error {
+	return a.editExcludedIPs(ctx, name, func(reserved []string) []string {
+		return slices.DeleteFunc(reserved, func(r string) bool { return r == ip })
+	})
+}
+
+func (a *DynamicApplier) SubnetIPState(ctx context.Context, name string, ip string) (available, used bool, err error) {
+	if a == nil || a.client == nil {
+		return false, false, fmt.Errorf("dynamic client is not configured")
+	}
+	subnet, err := a.client.Resource(ovnSubnets).Get(ctx, name, v1.GetOptions{})
+	if err != nil {
+		return false, false, err
+	}
+	return inIPRanges(statusField(subnet, "v4availableIPrange"), ip), inIPRanges(statusField(subnet, "v4usingIPrange"), ip), nil
+}
+
+// editExcludedIPs changes the addresses kube-ovn does not hand out in a Subnet, starting over when someone else
+// writes the Subnet in between. edit only adds or only removes.
+func (a *DynamicApplier) editExcludedIPs(ctx context.Context, name string, edit func([]string) []string) error {
 	if a == nil || a.client == nil {
 		return fmt.Errorf("dynamic client is not configured")
 	}
@@ -344,12 +377,7 @@ func (a *DynamicApplier) ReserveSubnetIPs(ctx context.Context, name string, ips 
 			return err
 		}
 		before := len(reserved)
-		for _, ip := range ips {
-			if !slices.Contains(reserved, ip) {
-				reserved = append(reserved, ip)
-			}
-		}
-		if len(reserved) == before {
+		if reserved = edit(reserved); len(reserved) == before {
 			return nil
 		}
 		if err := unstructured.SetNestedStringSlice(subnet.Object, reserved, "spec", "excludeIps"); err != nil {

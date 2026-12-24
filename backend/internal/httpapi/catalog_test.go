@@ -37,6 +37,7 @@ type fakeCatalogStore struct {
 	onAddRule       func()
 	floatingIPs     []domain.FloatingIP
 	loadBalancers   []domain.LoadBalancer
+	chosenIPs       map[string]string        // by VM ID
 	dns             map[string]domain.VPCDNS // by VPC ID, with Network, Subnet and PrivateIP
 	onListAll       func()                   // runs after ListAllLoadBalancers has read
 	vmGroupsErr     error
@@ -147,6 +148,9 @@ func (s *fakeCatalogStore) CreateVirtualMachine(_ context.Context, projectID str
 	s.createInputs = append(s.createInputs, input)
 	if input.SubnetID == "missing" {
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrNotFound
+	}
+	if input.PrivateIP == "10.0.0.66" {
+		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrPrivateIPTaken
 	}
 	if len(input.SecurityGroupIDs) > 0 && input.SecurityGroupIDs[0] == "unknown" {
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrSecurityGroupUnknown

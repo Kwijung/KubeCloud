@@ -81,9 +81,11 @@ type recordingNetworkProvisioner struct {
 	onLoadBalancer       func(call string) error // decides whether a load balancer call fails
 	onAddress            func(call string) error // sees "reserve <ip>" and "release <ip>"
 
-	dnsCalls   []string
-	dnsErr     error // fails applying and deleting a DNS server
-	releaseErr error
+	addressCalls []string
+	reserveErr   error
+	dnsCalls     []string
+	dnsErr       error // fails applying and deleting a DNS server
+	releaseErr   error
 }
 
 func (p *recordingNetworkProvisioner) CreateNetwork(_ context.Context, n domain.Network) error {

@@ -138,15 +138,29 @@ func (p *NetworkProvisioner) AttachFloatingIP(ctx context.Context, ovnVPCName st
 	return p.patchEgressRoutes(ctx, ovnVPCName, publicSubnets)
 }
 
+// ensureAll makes an attachment's EIP and rule. Their names come from the address, which the database gives to one
+// target at a time, so one that differs is left from an earlier attachment: kube-ovn can make an EIP again that was
+// deleted right after it was made. It is deleted first.
 func (p *NetworkProvisioner) ensureAll(ctx context.Context, resources ...map[string]any) error {
-	p.leftovers.Lock()
-	defer p.leftovers.Unlock()
 	for _, resource := range resources {
-		if err := p.applier.Ensure(ctx, resource); err != nil {
+		err := p.ensureFloatingIP(ctx, resource)
+		if errors.Is(err, errLeftover) {
+			if err := p.applier.DeleteAndWait(ctx, resource, eipSettleTime); err != nil {
+				return fmt.Errorf("delete the earlier %v: %w", resource["kind"], err)
+			}
+			err = p.ensureFloatingIP(ctx, resource)
+		}
+		if err != nil {
 			return fmt.Errorf("create %v: %w", resource["kind"], err)
 		}
 	}
 	return nil
+}
+
+func (p *NetworkProvisioner) ensureFloatingIP(ctx context.Context, resource map[string]any) error {
+	p.leftovers.Lock()
+	defer p.leftovers.Unlock()
+	return p.applier.Ensure(ctx, resource)
 }
 
 // eipSettleTime is how long to wait for kube-ovn to finish setting up an EIP before deleting it. One deleted

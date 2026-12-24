@@ -6,6 +6,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import type { Image, MachineSize, MachineType } from "../api";
 import { projectPath, useProject } from "../app/Layout";
+import { isHostOf, parseCidr } from "../cidr";
 import { keys, useAllSubnets, useCustomMachineType, useImages, useMachineTypes, useNetworks, useVPCNetworking, useSecurityGroups } from "../app/queries";
 import { bytesToGib, fill, formatBytes, gibToBytes } from "../format";
 import { statusTone, useI18n } from "../i18n";
@@ -39,6 +40,7 @@ export function VMCreate() {
   const [customDiskEdited, setCustomDiskEdited] = useState(false);
   const [networkId, setNetworkId] = useState("");
   const [subnetId, setSubnetId] = useState("");
+  const [privateIp, setPrivateIp] = useState("");
   // Undefined until the user changes the groups: the VPC's default group.
   const [groupIds, setGroupIds] = useState<string[]>();
   const [username, setUsername] = useState("");
@@ -111,6 +113,7 @@ export function VMCreate() {
         imageId,
         ...(useCustom ? { custom: customSize } : { machineTypeId }),
         subnetId: subnet?.id,
+        privateIp: subnet ? privateIp.trim() || undefined : undefined,
         securityGroupIds: subnet && groupIds ? pickedGroups.map((group) => group.id) : undefined,
         cloudInit: {
           username: username.trim() || undefined,
@@ -127,13 +130,15 @@ export function VMCreate() {
   });
 
   const subnetMissing = network !== undefined && !subnet;
+  const privateIpInvalid =
+    subnet !== undefined && privateIp.trim() !== "" && (privateIp.trim() === subnet.gateway || !isHostOf(privateIp.trim(), parseCidr(subnet.cidr)));
   const groupsMissing = network !== undefined && groupIds !== undefined && pickedGroups.length === 0;
   const volumeNames = newVolumes.map((v) => v.name.trim());
   const volumesValid = newVolumes.every(
     (v, i) => v.name.trim() !== "" && !volumeNameError(t, v.name) && !volumeSizeError(t, v.size) && volumeNames.indexOf(v.name.trim()) === i,
   );
   const volumeGiB = newVolumes.reduce((sum, v) => sum + (Number(v.size) || 0), 0);
-  const canCreate = name.trim() !== "" && Boolean(image) && Boolean(size) && !subnetMissing && !groupsMissing && volumesValid;
+  const canCreate = name.trim() !== "" && Boolean(image) && Boolean(size) && !subnetMissing && !privateIpInvalid && !groupsMissing && volumesValid;
   const setVolume = (key: number, change: Partial<{ name: string; size: string }>) =>
     setNewVolumes(newVolumes.map((v) => (v.key === key ? { ...v, ...change } : v)));
 
@@ -358,6 +363,13 @@ export function VMCreate() {
                         </div>
                       )}
                     </div>
+                  )}
+                  {subnet && (
+                    <Field label={t.detailIp} error={privateIpInvalid ? fill(t.createPrivateIpInvalid, { cidr: subnet.cidr }) : undefined}>
+                      {(id) => (
+                        <Input id={id} className="input mono" value={privateIp} placeholder={t.createPrivateIpAuto} onChange={(event) => setPrivateIp(event.target.value)} />
+                      )}
+                    </Field>
                   )}
                   {vpcGroups.length > 0 && (
                     <div>

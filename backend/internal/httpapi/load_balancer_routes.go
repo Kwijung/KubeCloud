@@ -439,14 +439,24 @@ func (s loadBalancerRoutes) pickAddress(ctx context.Context, subnet domain.Subne
 // errSubnetAddresses is returned when the cluster does not say which addresses are in use.
 var errSubnetAddresses = errors.New("read addresses in use")
 
-// pickSubnetAddress picks a free private IP. What load balancers, DNS servers and containers hold is
-// known only to the database while their pods are not up.
+// pickSubnetAddress picks a free private IP.
 func pickSubnetAddress(ctx context.Context, deps Dependencies, store Store, subnet domain.Subnet) (string, error) {
+	used, err := usedAddresses(ctx, deps, store, subnet)
+	if err != nil {
+		return "", err
+	}
+	return kubevirt.PickSubnetIP(subnet, used)
+}
+
+// usedAddresses returns the private IPs of a subnet that are taken. What load balancers, DNS
+// servers and containers hold is known only to the database while their pods are not up, as is the chosen address
+// of a VM that never started.
+func usedAddresses(ctx context.Context, deps Dependencies, store Store, subnet domain.Subnet) (map[string]bool, error) {
 	used := map[string]bool{}
 	if deps.NetworkStatusReader != nil {
 		inCluster, err := deps.NetworkStatusReader.SubnetAddresses(ctx, subnet)
 		if err != nil {
-			return "", fmt.Errorf("%w in subnet %s: %v", errSubnetAddresses, subnet.ID, err)
+			return nil, fmt.Errorf("%w in subnet %s: %v", errSubnetAddresses, subnet.ID, err)
 		}
 		for ip := range inCluster {
 			used[ip] = true
@@ -454,12 +464,12 @@ func pickSubnetAddress(ctx context.Context, deps Dependencies, store Store, subn
 	}
 	saved, err := store.ListSubnetReservedIPs(ctx, subnet.ID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	for _, ip := range saved {
 		used[ip] = true
 	}
-	return kubevirt.PickSubnetIP(subnet, used)
+	return used, nil
 }
 
 // lock takes the lock of the VPC of the request's load balancer and returns the load balancer as it is then.
