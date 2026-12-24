@@ -1,19 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Search } from "lucide-react";
+import { Plus, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "../../api";
 import type { CreateImageRequest, Image } from "../../api";
 import { BUSY_REFRESH_MS, keys } from "../../app/queries";
 import { fill } from "../../format";
 import { useI18n } from "../../i18n";
-import { Alert, Button, Card, Input, PageHeader } from "../../ui";
+import { Alert, Button, Input, ListCard, useSelection } from "../../ui";
 import { ImageRegisterDialog, ImageTable } from "../imageParts";
+import { BulkDeleteDialog, useDeleteFailureText } from "../listParts";
 
 export function PublicImages() {
   const { t, errorText } = useI18n();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [registering, setRegistering] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const failureText = useDeleteFailureText();
   const images = useQuery({
     queryKey: keys.adminImages,
     queryFn: api.admin.images,
@@ -31,29 +35,38 @@ export function PublicImages() {
       invalidate();
     },
   });
-  const remove = useMutation({
-    mutationFn: (image: Image) => api.admin.deleteImage(image.id),
-    onSettled: invalidate,
-  });
 
   const all = images.data ?? [];
   const query = search.trim().toLowerCase();
   const visible = all.filter((image) => !query || image.name.toLowerCase().includes(query));
+  const selection = useSelection(visible, (image) => image.id);
 
   return (
     <>
-      <PageHeader
-        title={t.adminPublicTitle}
-        subtitle={t.adminPublicSubtitle}
-        actions={
-          <Button variant="primary" icon={Plus} onClick={() => setRegistering(true)}>
-            {t.imgRegisterPublic}
-          </Button>
-        }
-      />
       {images.isError && <Alert tone="error">{errorText(images.error)}</Alert>}
-      <Card flush>
-        <div className="toolbar">
+      {deleteError && <Alert tone="error">{deleteError}</Alert>}
+      <ListCard
+        title={t.adminPublicTitle}
+        count={images.isSuccess ? all.length : undefined}
+        description={t.adminPublicSubtitle}
+        actions={
+          <>
+            <Button
+              icon={Trash2}
+              disabled={selection.picked.length === 0}
+              onClick={() => {
+                setDeleteError("");
+                setDeleting(true);
+              }}
+            >
+              {t.delete}
+            </Button>
+            <Button variant="primary" icon={Plus} onClick={() => setRegistering(true)}>
+              {t.imgRegisterPublic}
+            </Button>
+          </>
+        }
+        filters={
           <div className="toolbar-search row" style={{ flexWrap: "nowrap" }}>
             <Search size={16} className="muted" aria-hidden />
             <Input
@@ -64,24 +77,18 @@ export function PublicImages() {
               onChange={(event) => setSearch(event.target.value)}
             />
           </div>
-          <span className="toolbar-spacer" />
-          <span className="muted small">{fill(t.totalCount, { n: all.length })}</span>
-        </div>
-        {remove.isError && (
-          <div style={{ padding: "12px 16px 0" }}>
-            <Alert tone="error">{errorText(remove.error)}</Alert>
-          </div>
-        )}
+        }
+        selected={selection.picked.length > 0 ? fill(t.selectedCount, { n: selection.picked.length }) : undefined}
+      >
         <ImageTable
           images={visible}
           loading={images.isLoading}
-          empty={t.imgPublicEmpty}
+          empty={query ? t.noMatch : t.imgPublicEmpty}
           usageLabel={t.adminPublicInUse}
           usage={(image) => image.vmCount ?? 0}
-          onDelete={(image) => remove.mutate(image)}
-          deleting={remove.isPending ? remove.variables?.id : undefined}
+          selection={selection}
         />
-      </Card>
+      </ListCard>
       {registering && (
         <ImageRegisterDialog
           title={t.imgRegisterPublic}
@@ -96,6 +103,26 @@ export function PublicImages() {
               create.reset();
               setRegistering(false);
             }
+          }}
+        />
+      )}
+      {deleting && (
+        <BulkDeleteDialog
+          noun={t.nounImage}
+          message={t.imgDeleteMessage}
+          picks={selection.picked.map((image) => {
+            const n = image.vmCount ?? 0;
+            return { id: image.id, name: image.name, detail: image.osType, skip: n > 0 ? fill(t.imgSkipVms, { n }) : undefined };
+          })}
+          skipTitle={t.imgSkipTitle}
+          skipBody={t.imgSkipBody}
+          remove={(pick) => api.admin.deleteImage(pick.id)}
+          onClose={() => setDeleting(false)}
+          onDone={(failures) => {
+            setDeleting(false);
+            setDeleteError(failureText(failures));
+            selection.clear();
+            invalidate();
           }}
         />
       )}

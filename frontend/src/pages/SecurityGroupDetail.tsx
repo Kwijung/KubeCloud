@@ -1,16 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import type { RuleDirection, SecurityGroupDetail as Group } from "../api";
 import { projectPath, useProject } from "../app/Layout";
-import { keys, LIST_REFRESH_MS, useSecurityGroups, useVPCNetworking } from "../app/queries";
+import { keys, LIST_REFRESH_MS, useVPCNetworking } from "../app/queries";
 import { fill } from "../format";
 import { useI18n } from "../i18n";
 import { Alert, Badge, Button, Card, Empty, PageHeader, Spinner, Tabs, useConfirm, useSelection } from "../ui";
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
-import { protocolText, RuleAddDialog, rulePeer, rulePort, ruleService } from "./securityGroupParts";
+import { protocolText, rulePeer, rulePort, ruleService } from "./securityGroupParts";
 
 // SecurityGroupDetail starts afresh for each group: a rule links to another group's page.
 export function SecurityGroupDetail() {
@@ -24,7 +24,7 @@ function GroupPage({ groupId }: { groupId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
-  const [tab, setTab] = useState<RuleDirection | "vms">("inbound");
+  const [tab, setTab] = useState<RuleDirection | "vms">(useLocation().state?.tab === "outbound" ? "outbound" : "inbound");
   const detail = useQuery({
     queryKey: keys.securityGroup(projectId, groupId),
     queryFn: () => api.securityGroup(projectId, groupId),
@@ -149,8 +149,7 @@ function Rules({ projectId, group, direction }: { projectId: string; group: Grou
   const networking = useVPCNetworking();
   const queryClient = useQueryClient();
   const failureText = useDeleteFailureText();
-  const groups = useSecurityGroups(projectId);
-  const [adding, setAdding] = useState(false);
+  const navigate = useNavigate();
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const rules = group.rules.filter((rule) => rule.direction === direction);
@@ -175,7 +174,13 @@ function Rules({ projectId, group, direction }: { projectId: string; group: Grou
             >
               {t.delete}
             </Button>
-            <Button variant="primary" icon={Plus} disabled={!networking} title={networking ? undefined : t.networkingOffTitle} onClick={() => setAdding(true)}>
+            <Button
+              variant="primary"
+              icon={Plus}
+              disabled={!networking}
+              title={networking ? undefined : t.networkingOffTitle}
+              onClick={() => navigate(projectPath(projectId, `security-groups/${group.id}/rules/new?direction=${direction}`))}
+            >
               {t.sgRuleAdd}
             </Button>
           </>
@@ -234,9 +239,6 @@ function Rules({ projectId, group, direction }: { projectId: string; group: Grou
           </div>
         )}
       </Card>
-      {adding && (
-        <RuleAddDialog projectId={projectId} group={group} direction={direction} groups={groups.data ?? []} onClose={() => setAdding(false)} />
-      )}
       {deleting && (
         <BulkDeleteDialog
           noun={t.nounRule}
