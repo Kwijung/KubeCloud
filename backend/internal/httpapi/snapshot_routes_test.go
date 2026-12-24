@@ -452,3 +452,62 @@ func (e *volumeEnv) get(t *testing.T, path string) (int, map[string]any) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return rec.Code, out
 }
+
+// A failed snapshot may still have its archive running in the driver, which a retry can turn Ready: the VM
+// stays held until the user deletes the failed snapshot.
+func TestFailedSnapshotHoldsVMUntilDeleted(t *testing.T) {
+	e := newSnapEnv()
+	vol := e.volume(t, "data-01")
+	if code, _ := e.do(t, http.MethodPost, "/volumes/"+vol+"/attach", `{"vmId":"platform-web-01"}`); code != http.StatusNoContent {
+		t.Fatal("attach")
+	}
+	e.states[vol] = kubevirt.VolumeState{Status: kubevirt.VolumeInUse}
+	e.snaps.halted["platform-web-01"] = true
+	id := e.snapshot(t, "snap-01", vol)
+	e.snaps.states[id] = kubevirt.SnapshotState{Status: kubevirt.SnapshotFailed, Message: "timed out"}
+	code, body := e.do(t, http.MethodPost, "/vms/platform-web-01/start", "")
+	if code != http.StatusConflict || errCode(body) != "SNAPSHOT_FAILED" || len(e.prov.startedVMs) != 0 {
+		t.Fatalf("start with a failed snapshot: %d %v", code, body)
+	}
+	if code, body = e.do(t, http.MethodDelete, "/snapshots/"+id, ""); code != http.StatusNoContent {
+		t.Fatalf("delete failed snapshot: %d %v", code, body)
+	}
+	if code, body = e.do(t, http.MethodPost, "/vms/platform-web-01/start", ""); code != http.StatusAccepted {
+		t.Fatalf("start after deleting it: %d %v", code, body)
+	}
+}
+
+// A missing snapshot holds nothing: there is no archive left to finish.
+func TestMissingSnapshotDoesNotHoldVolume(t *testing.T) {
+	e := newSnapEnv()
+	vol := e.volume(t, "data-01")
+	id := e.snapshot(t, "snap-01", vol)
+	e.snaps.states[id] = kubevirt.SnapshotState{Status: kubevirt.SnapshotMissing}
+	if code, body := e.do(t, http.MethodPost, "/volumes/"+vol+"/attach", `{"vmId":"platform-web-01"}`); code != http.StatusNoContent {
+		t.Fatalf("attach with a missing snapshot: %d %v", code, body)
+	}
+}
+
+// Restoring reads the cluster even for a snapshot once seen ready: one deleted behind kloudia's back would
+// leave a volume stuck creating that neither it nor the snapshot could be deleted past.
+func TestRestoreRechecksSnapshotInCluster(t *testing.T) {
+	e := newSnapEnv()
+	vol := e.volume(t, "data-01")
+	id := e.snapshot(t, "snap-01", vol)
+	e.ready(id)
+	if code, _ := e.do(t, http.MethodGet, "/snapshots/"+id, ""); code != http.StatusOK {
+		t.Fatal("get")
+	}
+	if got, _ := e.store.GetSnapshot(context.Background(), "platform", id); got.ReadyAt == nil {
+		t.Fatal("expected ready_at")
+	}
+	e.snaps.states[id] = kubevirt.SnapshotState{Status: kubevirt.SnapshotMissing}
+	code, body := e.do(t, http.MethodPost, "/volumes", `{"name":"restored","snapshotId":"`+id+`"}`)
+	if code != http.StatusConflict || errCode(body) != "SNAPSHOT_NOT_READY" || len(e.prov.volumes.created) != 1 {
+		t.Fatalf("restore from a missing snapshot: %d %v (created %v)", code, body, e.prov.volumes.created)
+	}
+	e.snaps.err = errors.New("api server down")
+	if code, body = e.do(t, http.MethodPost, "/volumes", `{"name":"restored","snapshotId":"`+id+`"}`); code != http.StatusServiceUnavailable || errCode(body) != "SNAPSHOT_STATE_UNKNOWN" {
+		t.Fatalf("restore with the cluster down: %d %v", code, body)
+	}
+}

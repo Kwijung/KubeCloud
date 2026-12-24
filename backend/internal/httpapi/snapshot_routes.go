@@ -62,22 +62,24 @@ func withSnapshotState(ctx context.Context, store Store, reader SnapshotStateRea
 	return snapshots
 }
 
-// snapshotBusy says whether any of these volumes has a snapshot still copying it. Only snapshots never seen
-// ready are looked up in the cluster, so volumes whose snapshots are done do not depend on reading it; a
-// failed read of a pending one is an error, so the caller refuses rather than guesses.
-func snapshotBusy(ctx context.Context, store Store, reader SnapshotStateReader, projectID string, volumeIDs []string) (bool, error) {
+// snapshotHold says whether a snapshot of any of these volumes holds them: SnapshotCreating while one is
+// copying, SnapshotFailed when one failed, or "" when none holds them. A failed snapshot holds the volume
+// until it is deleted, as the driver's archive may still be running and a retry can turn it ready. Only
+// snapshots never seen ready are looked up in the cluster, so volumes whose snapshots are done do not depend
+// on reading it; a failed read of a pending one is an error, so the caller refuses rather than guesses.
+func snapshotHold(ctx context.Context, store Store, reader SnapshotStateReader, projectID string, volumeIDs []string) (string, error) {
 	if reader == nil || len(volumeIDs) == 0 {
-		return false, nil
+		return "", nil
 	}
 	pending, err := store.ListUnreadySnapshotsOfVolumes(ctx, projectID, volumeIDs)
 	if err != nil || len(pending) == 0 {
-		return false, err
+		return "", err
 	}
 	states, err := reader.SnapshotStates(ctx, pending)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	busy := false
+	hold := ""
 	for _, s := range pending {
 		switch states[s.ID].Status {
 		case kubevirt.SnapshotReady:
@@ -85,23 +87,31 @@ func snapshotBusy(ctx context.Context, store Store, reader SnapshotStateReader, 
 				log.Printf("mark snapshot %s ready: %v", s.ID, err)
 			}
 		case kubevirt.SnapshotCreating:
-			busy = true
+			hold = kubevirt.SnapshotCreating
+		case kubevirt.SnapshotFailed:
+			if hold == "" {
+				hold = kubevirt.SnapshotFailed
+			}
 		}
 	}
-	return busy, nil
+	return hold, nil
 }
 
 // refuseWhileSnapshotting answers the request and returns false when a snapshot of one of these volumes is
 // still being taken, or that cannot be known.
 func refuseWhileSnapshotting(w http.ResponseWriter, r *http.Request, store Store, reader SnapshotStateReader, projectID string, volumeIDs []string) bool {
-	busy, err := snapshotBusy(r.Context(), store, reader, projectID, volumeIDs)
+	hold, err := snapshotHold(r.Context(), store, reader, projectID, volumeIDs)
 	if err != nil {
 		log.Printf("check snapshots of %v: %v", volumeIDs, err)
 		writeError(w, http.StatusServiceUnavailable, "SNAPSHOT_STATE_UNKNOWN", "could not tell whether a snapshot is still being taken; try again")
 		return false
 	}
-	if busy {
+	switch hold {
+	case kubevirt.SnapshotCreating:
 		writeError(w, http.StatusConflict, "SNAPSHOT_IN_PROGRESS", "a snapshot of the volume is still being taken; try again once it is ready")
+		return false
+	case kubevirt.SnapshotFailed:
+		writeError(w, http.StatusConflict, "SNAPSHOT_FAILED", "a snapshot of the volume failed and may still be copying it; delete that snapshot first")
 		return false
 	}
 	return true
@@ -134,12 +144,9 @@ func writeSnapshotError(w http.ResponseWriter, err error) {
 	}
 }
 
-// snapshotReady says whether a snapshot can be restored from, reading the cluster only if it was never seen
-// ready.
+// snapshotReady says whether a snapshot can be restored from. It always reads the cluster: a snapshot once
+// ready may have been deleted there since, and a volume restored from it would never finish.
 func snapshotReady(ctx context.Context, store Store, reader SnapshotStateReader, s domain.Snapshot) (bool, error) {
-	if s.ReadyAt != nil {
-		return true, nil
-	}
 	states, err := reader.SnapshotStates(ctx, []domain.Snapshot{s})
 	if err != nil {
 		return false, err
@@ -147,8 +154,10 @@ func snapshotReady(ctx context.Context, store Store, reader SnapshotStateReader,
 	if states[s.ID].Status != kubevirt.SnapshotReady {
 		return false, nil
 	}
-	if err := store.MarkSnapshotReady(ctx, s.ID); err != nil {
-		log.Printf("mark snapshot %s ready: %v", s.ID, err)
+	if s.ReadyAt == nil {
+		if err := store.MarkSnapshotReady(ctx, s.ID); err != nil {
+			log.Printf("mark snapshot %s ready: %v", s.ID, err)
+		}
 	}
 	return true, nil
 }
