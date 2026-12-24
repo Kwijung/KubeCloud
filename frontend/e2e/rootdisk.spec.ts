@@ -34,6 +34,15 @@ test.afterAll(async ({ request }) => {
   }
 });
 
+// stopped waits until the VM is stopped and its VMI is gone: the list says Stopped a moment before, and a
+// snapshot or revert is refused until then.
+async function stopped(request: APIRequestContext) {
+  await expect.poll(async () => (await vm(request))?.status, { timeout: 3 * 60 * 1000 }).toBe("Stopped");
+  await expect
+    .poll(async () => (await (await request.get(`/api/v1/projects/${project}/vms/${vmId}`)).json()).data.vmiPhase ?? "", { timeout: 2 * 60 * 1000 })
+    .toBe("");
+}
+
 async function vm(request: APIRequestContext) {
   return (await (await request.get(`/api/v1/projects/${project}/vms`)).json()).data.find((v: { id: string }) => v.id === vmId);
 }
@@ -57,7 +66,7 @@ test("snapshot a VM's root disk, revert to it and make a volume from it", async 
   await expect(page.getByText("가상 머신을 중지한 뒤 할 수 있습니다").first()).toBeVisible();
 
   expect((await request.post(`/api/v1/projects/${project}/vms/${vmId}/stop`)).ok()).toBeTruthy();
-  await expect.poll(async () => (await vm(request))?.status, { timeout: 3 * 60 * 1000 }).toBe("Stopped");
+  await stopped(request);
 
   // Take the snapshot from the tab.
   await page.reload();
@@ -82,7 +91,7 @@ test("snapshot a VM's root disk, revert to it and make a volume from it", async 
   if (early.status() === 202) {
     // The copy was already done; stop it again for the revert.
     await request.post(`/api/v1/projects/${project}/vms/${vmId}/stop`);
-    await expect.poll(async () => (await vm(request))?.status, { timeout: 3 * 60 * 1000 }).toBe("Stopped");
+    await stopped(request);
   }
 
   // The snapshot list names the VM as the source.
@@ -116,5 +125,10 @@ test("snapshot a VM's root disk, revert to it and make a volume from it", async 
   await restore.getByLabel("이름").fill(restoreName);
   await restore.getByRole("button", { name: "만들기", exact: true }).click();
   await expect(page.getByRole("heading", { name: restoreName })).toBeVisible();
-  await expect(page.getByText("사용 가능").first()).toBeVisible({ timeout: 8 * 60 * 1000 });
+  const restoredId = new URL(page.url()).pathname.split("/").pop();
+  await expect
+    .poll(async () => (await (await request.get(`/api/v1/projects/${project}/volumes/${restoredId}`)).json()).data.status, { timeout: 8 * 60 * 1000 })
+    .toBe("Available");
+  const restored = (await (await request.get(`/api/v1/projects/${project}/volumes/${restoredId}`)).json()).data;
+  expect(restored.sizeBytes).toBe(snap.sizeBytes);
 });
