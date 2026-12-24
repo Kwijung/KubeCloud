@@ -134,7 +134,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # The push is refused when another commit was published meanwhile; then look at the branch again.
-          for attempt in 1 2 3; do
+          for _ in 1 2 3; do
             ./scripts/publish-manifests.sh "$GITHUB_SHA" && exit 0
             sleep 5
           done

@@ -24,10 +24,13 @@ data:
     set -eu
     umask 077
     file=/backup/$1-$(date -u +%Y%m%dT%H%M%SZ).sql.gz
+    # Make room first: on a full volume the write below fails, and the API would stay down.
+    trap 'rm -f "$file.part"' EXIT
+    find /backup -name '*.part' -mmin +60 -exec rm -f {} +
+    ls -1 /backup | grep "^$1-.*\.sql\.gz\$" | sort -r | tail -n +30 | sed 's|^|/backup/|' | xargs -r rm -f --
     pg_dump --no-password > /tmp/dump.sql
     gzip -c /tmp/dump.sql > "$file.part"
     mv "$file.part" "$file"
-    ls -1 /backup/"$1"-*.sql.gz | sort -r | tail -n +31 | xargs -r rm --
     echo "wrote $file"
 ---
 apiVersion: batch/v1

@@ -30,7 +30,7 @@ if [ -n "$(git -C "$root" ls-remote origin refs/heads/deploy)" ]; then
   fi
 else
   git -C "$root" worktree add -q --detach "$work/branch" "$commit"
-  git -C "$work/branch" checkout -q --orphan deploy-new
+  git -C "$work/branch" checkout -q --orphan "deploy-$(basename "$work")"
   git -C "$work/branch" rm -rfq .
 fi
 
