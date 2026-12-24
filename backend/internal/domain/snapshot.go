@@ -2,14 +2,28 @@ package domain
 
 import "time"
 
-// Snapshot is a copy of a volume at one moment. It outlives the volume, so it keeps the volume's name and
-// size, and a new volume can be made from it.
+// Where a snapshot was taken from.
+const (
+	SnapshotSourceVolume   = "volume"
+	SnapshotSourceRootDisk = "rootdisk"
+)
+
+// Snapshot is a copy of a volume, or of a virtual machine's root disk, at one moment. It outlives what it
+// was taken of, so it keeps its name and size, and a new volume can be made from it.
 type Snapshot struct {
-	ID         string `json:"id"`
-	ProjectID  string `json:"projectId"`
-	Name       string `json:"name"`
+	ID        string `json:"id"`
+	ProjectID string `json:"projectId"`
+	Name      string `json:"name"`
+	Source    string `json:"source"`
+	// VolumeID and VolumeName name the volume of a volume snapshot.
 	VolumeID   string `json:"volumeId"`
 	VolumeName string `json:"volumeName"`
+	// VMID and VMName name the VM of a root disk snapshot. VMID is cleared when the VM is deleted, as a VM
+	// created again under the same name gets the same ID.
+	VMID   string `json:"vmId,omitempty"`
+	VMName string `json:"vmName,omitempty"`
+	// VMDiskGeneration is the root disk the snapshot is taken from; only creating it uses it.
+	VMDiskGeneration int `json:"-"`
 	// VolumeDiskGeneration is the disk of the volume the snapshot is taken from; only creating it uses it.
 	VolumeDiskGeneration int `json:"-"`
 	// SizeBytes is the volume's size, which a volume made from the snapshot also gets.

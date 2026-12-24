@@ -16,7 +16,7 @@ type Resources struct {
 
 func BuildResources(namespace string, storageClassName string, plan domain.VirtualMachineProvisioningPlan) Resources {
 	vmName := plan.VirtualMachine.ID
-	dataVolumeName := fmt.Sprintf("%s-rootdisk", vmName)
+	dataVolumeName := RootDiskName(vmName, plan.VirtualMachine.RootDiskGeneration)
 
 	dataVolume := map[string]any{
 		"apiVersion": "cdi.kubevirt.io/v1beta1",
@@ -243,7 +243,7 @@ func BuildDeleteResources(namespace string, vm domain.VirtualMachine) Resources 
 			"apiVersion": "cdi.kubevirt.io/v1beta1",
 			"kind":       "DataVolume",
 			"metadata": map[string]any{
-				"name":      fmt.Sprintf("%s-rootdisk", vm.ID),
+				"name":      RootDiskName(vm.ID, vm.RootDiskGeneration),
 				"namespace": namespace,
 			},
 		},

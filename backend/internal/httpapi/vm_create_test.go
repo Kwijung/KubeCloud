@@ -23,6 +23,7 @@ type recordingProvisioner struct {
 	snaps        snapshotCalls
 	reverts      revertCalls
 	dnsCalls     []string
+	roots        rootCalls
 }
 
 func (p *recordingProvisioner) CreateVirtualMachine(_ context.Context, plan domain.VirtualMachineProvisioningPlan) error {
