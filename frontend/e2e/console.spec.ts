@@ -186,6 +186,20 @@ test("VPC and subnet lifecycle", async ({ page, request }) => {
   const name = `ui${suffix}`;
   // 172.20-29/16: private, and clear of the cluster ranges in KLOUDIA_RESERVED_CIDRS and the API e2e VPCs (10.60-89).
   const octet = 20 + (Number(suffix) % 10);
+  // The first VPC list is read before the VPC exists but arrives after it is created: the new VPC must still show.
+  const created = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/networks"), { timeout: 0 });
+  created.catch(() => {});
+  let held = false;
+  await page.route(`**/projects/${project}/networks`, async (route) => {
+    if (held || route.request().method() !== "GET") {
+      return route.continue();
+    }
+    held = true;
+    const response = await route.fetch();
+    await created;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.fulfill({ response });
+  });
   await page.goto(`/projects/${project}/vpcs`);
   await page.getByRole("button", { name: "VPC 만들기" }).click();
   await expect(page).toHaveURL(new RegExp(`/projects/${project}/vpcs/new$`));

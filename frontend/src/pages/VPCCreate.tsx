@@ -74,7 +74,9 @@ export function VPCCreate() {
         cidr: cidr.trim(),
         subnets: rows.map((row) => ({ name: row.name.trim(), cidr: row.cidr.trim(), type: row.type })),
       }),
-    onSuccess: (network) => {
+    onSuccess: async (network) => {
+      // Invalidating does not restart a first load that is still running, and its answer may lack the new VPC.
+      await queryClient.cancelQueries({ queryKey: keys.networks(projectId) });
       void queryClient.invalidateQueries({ queryKey: keys.networks(projectId) });
       navigate(projectPath(projectId, `vpcs/${network.id}`));
     },
