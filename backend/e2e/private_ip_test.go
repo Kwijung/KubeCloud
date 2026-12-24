@@ -17,7 +17,7 @@ func TestChosenPrivateIP(t *testing.T) {
 	e := newEnv(t)
 	e.requireVPCNetworking(t)
 	const project = "platform"
-	octet := 100 + rand.Intn(9)
+	octet := 40 + rand.Intn(10)
 	name := fmt.Sprintf("e2eip%d", time.Now().Unix()%100000)
 	networkID := project + "-" + name
 	base := "/projects/" + project
