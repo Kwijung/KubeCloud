@@ -139,7 +139,7 @@ func buildLoadBalancerDeployment(namespace, image string, lb domain.LoadBalancer
 					},
 					"resources": map[string]any{
 						"requests": map[string]any{"cpu": "10m", "memory": "32Mi"},
-						"limits":   map[string]any{"memory": "128Mi"},
+						"limits":   map[string]any{"memory": "512Mi"},
 					},
 					"volumeMounts": []any{map[string]any{"name": "config", "mountPath": "/cfg"}},
 				}},

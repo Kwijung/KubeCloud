@@ -20,13 +20,13 @@ import (
 
 func TestParseLoadBalancerState(t *testing.T) {
 	got := parseLoadBalancerState(strings.Join([]string{
-		"KLB 80/vm-a UP", "KLB 80/vm-b DOWN", "KLB 443/vm-a UP", "KLB 80/vm-c no check",
+		"KLB 80/vm-a UP", "KLB 80/vm-b DOWN", "KLB 443/vm-a UP", "KLB 80/vm-c no check", "KLB 80/vm-e INI",
 		"[WARNING]  (12) : Server l80-8080/vm-a is DOWN",
 		"reloaded",
 		"KLB 80/vm-a DOWN 1/2", "KLB 80/vm-b UP 2/3", // after the reload
 		"KLB 80/vm-d", "KLB", "KLB 443/vm-", // the last line is cut off
 	}, "\n"))
-	want := map[string]string{"80/vm-a": "unhealthy", "80/vm-b": "healthy", "443/vm-a": "healthy", "80/vm-c": "unknown"}
+	want := map[string]string{"80/vm-a": "unhealthy", "80/vm-b": "healthy", "443/vm-a": "healthy", "80/vm-c": "unknown", "80/vm-e": "unknown"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}

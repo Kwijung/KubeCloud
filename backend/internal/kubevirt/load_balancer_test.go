@@ -83,6 +83,10 @@ func TestLoadBalancerDeploymentIsConfined(t *testing.T) {
 	}; !reflect.DeepEqual(container["securityContext"], want) {
 		t.Errorf("container security context %v", container["securityContext"])
 	}
+	// What maxconn and the socket buffers in the config were measured with.
+	if want := map[string]any{"memory": "512Mi"}; !reflect.DeepEqual(container["resources"].(map[string]any)["limits"], want) {
+		t.Errorf("limits %v", container["resources"])
+	}
 	if container["image"] != "haproxy:test" {
 		t.Errorf("image %v", container["image"])
 	}

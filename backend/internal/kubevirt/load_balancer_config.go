@@ -11,14 +11,28 @@ import (
 
 // loadBalancerConfigHeader is the part every load balancer shares. The stats socket is on TCP because the
 // image has no tool for a unix socket, and at the lowest level, which can only read. A reload reads the old
-// process's target states from the state file: without them it would take a dead target for a live one.
-// After a reload the old process stays until its last connection ends, so two limits keep the pod within its
-// memory: maxconn, without which HAProxy makes room for every file it may open (measured 47 MB a process, 15 MB
-// with it), and mworker-max-reloads, which ends a process, with its connections, that is older than 4 reloads.
+// process's target states from the state file: without them every target would start as not checked yet.
 // Connections are not logged: the API reads the target states from the last lines of the pod's log.
+//
+// The numbers belong together with the pod's memory limit of 512Mi. Most of the memory of a connection whose
+// receiver has stopped reading is in kernel socket buffers, which count toward that limit: about 100 KB for a
+// download, 140 KB for an upload. Measured with 512 MB: 2000 stalled downloads 223 MB, uploads 280 MB, both ways
+// at once 362 MB, and 414 MB at most when 2000 new downloads stalled after each of 4 reloads. Downloads are held
+// down by notsent-lowat, which leaves a fast one its window. Uploads have only the receive buffer for that, which
+// limits one connection to about 1.2 MB/s at a round trip of 30 ms. Each thread takes memory too, and HAProxy
+// would start one for every core of the node.
+//
+// An idle connection may stay for an hour. The kernel's own keepalive starts after two, so it is set lower, to
+// find peers that are gone. A connection one side has closed gets a minute: the other side may be a hung server.
 const loadBalancerConfigHeader = `global
-  maxconn 10000
+  maxconn 2000
+  nbthread 4
   mworker-max-reloads 4
+  max-spread-checks 1000
+  tune.notsent-lowat.client 16384
+  tune.notsent-lowat.server 16384
+  tune.rcvbuf.client 32768
+  tune.rcvbuf.server 16384
   stats socket ipv4@127.0.0.1:9999 level user
   server-state-file /tmp/server-state
 
@@ -27,12 +41,26 @@ defaults
   timeout connect 5s
   timeout client 1m
   timeout server 1m
+  timeout tunnel 1h
+  timeout client-fin 1m
+  timeout server-fin 1m
+  option clitcpka
+  option srvtcpka
+  clitcpka-idle 2m
+  srvtcpka-idle 2m
   load-server-state-from-file global
 `
 
 // loadBalancerScript runs HAProxy, reloads it when the mounted config changes, and prints every target's state
 // every 5 seconds as "KLB <port>/<vm id> <state>". A config HAProxy refuses is tried once and the running one
-// kept. A stop comes as USR1, the HAProxy image's stop signal, or as TERM. The state query prints servers only (type 4), with their status in column 18.
+// kept. A stop comes as USR1, the HAProxy image's stop signal, or as TERM.
+//
+// Old processes keep their connections after a reload, and each may have maxconn of them. With more than 2000 in
+// all (4000 sockets, one to the client and one to the target), only the last old process is kept, so there are
+// never more than 4000, which is what the pod's memory is enough for.
+//
+// The state query prints servers only (type 4): their status is in column 18, and column 37 has INI until the
+// first check.
 const loadBalancerScript = `query() { echo "$1" | nc -w 2 127.0.0.1 9999; }
 cp /cfg/haproxy.cfg /tmp/seen.cfg
 cp /tmp/seen.cfg /tmp/live.cfg
@@ -44,16 +72,22 @@ while kill -0 $pid 2>/dev/null; do
   if ! cmp -s /cfg/haproxy.cfg /tmp/seen.cfg; then
     cp /cfg/haproxy.cfg /tmp/seen.cfg
     if haproxy -c -q -f /tmp/seen.cfg; then
-      query "show servers state" > /tmp/server-state
-      cp /tmp/seen.cfg /tmp/live.cfg
+      query "show servers state" > /tmp/server-state.new
+      if [ -s /tmp/server-state.new ]; then mv /tmp/server-state.new /tmp/server-state; fi
+      sockets=$(awk '$4 != "0A" && $4 != "06"' /proc/net/tcp | wc -l)
+      if [ $sockets -gt 4000 ]; then
+        sed 's/^  mworker-max-reloads .*/  mworker-max-reloads 1/' /tmp/seen.cfg > /tmp/live.cfg
+      else
+        cp /tmp/seen.cfg /tmp/live.cfg
+      fi
       kill -USR2 $pid
-      echo "config reloaded"
+      echo "reload requested"
     else
       echo "config refused, keeping the last one"
     fi
   fi
   if [ $((tick % 5)) = 0 ]; then
-    query "show stat -1 4 -1" | awk -F, '/^l[0-9]/ { split(substr($1, 2), port, "-"); print "KLB " port[1] "/" $2 " " $18 }'
+    query "show stat -1 4 -1" | awk -F, '/^l[0-9]/ { split(substr($1, 2), port, "-"); print "KLB " port[1] "/" $2 " " ($37 ~ /INI/ ? "INI" : $18) }'
   fi
   tick=$((tick + 1))
   sleep 1
@@ -82,10 +116,12 @@ func BuildLoadBalancerConfig(lb domain.LoadBalancer) string {
 		for _, t := range l.Targets {
 			// A VM's address can come from its guest agent, so it must not lead back into the pod.
 			addr, err := netip.ParseAddr(t.PrivateIP)
-			if err != nil || !addr.Is4() || !addr.IsGlobalUnicast() || !haproxyServerName.MatchString(t.VMID) {
+			if err != nil || t.PrivateIP == lb.PrivateIP || !addr.Is4() || !addr.IsGlobalUnicast() || !haproxyServerName.MatchString(t.VMID) {
 				continue
 			}
-			fmt.Fprintf(&b, "  server %s %s:%d check inter 5s fall 3 rise 2\n", t.VMID, addr, l.TargetPort)
+			// It starts down until a first check succeeds. tcp-ut ends a connection whose target has taken no data
+			// for a minute: HAProxy does not notice when the client of such a connection leaves.
+			fmt.Fprintf(&b, "  server %s %s:%d check inter 5s fall 3 rise 2 init-state down tcp-ut 1m\n", t.VMID, addr, l.TargetPort)
 		}
 	}
 	return b.String()

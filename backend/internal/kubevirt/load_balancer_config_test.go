@@ -13,7 +13,7 @@ func TestLoadBalancerConfigAlgorithms(t *testing.T) {
 	} {
 		lb := testLoadBalancer()
 		lb.Listeners[0].Algorithm = algorithm
-		want := "\nlisten l80-8080\n  bind 10.0.0.252:80\n  balance " + balance + "\n  server data-vm-a 10.0.0.5:8080 check inter 5s fall 3 rise 2\n"
+		want := "\nlisten l80-8080\n  bind 10.0.0.252:80\n  balance " + balance + "\n  server data-vm-a 10.0.0.5:8080 check inter 5s fall 3 rise 2 init-state down tcp-ut 1m\n"
 		if got := BuildLoadBalancerConfig(lb); !strings.HasSuffix(got, want) {
 			t.Errorf("%s:\n%s\nwant the end to be%s", algorithm, got, want)
 		}
@@ -35,7 +35,12 @@ func TestLoadBalancerConfigWithoutTargets(t *testing.T) {
 // states out of the lines the API reads.
 func TestLoadBalancerConfigGlobals(t *testing.T) {
 	got := BuildLoadBalancerConfig(testLoadBalancer())
-	for _, line := range []string{"maxconn 10000", "mworker-max-reloads 4", "stats socket ipv4@127.0.0.1:9999 level user", "server-state-file /tmp/server-state", "load-server-state-from-file global"} {
+	for _, line := range []string{
+		"maxconn 2000", "nbthread 4", "mworker-max-reloads 4", "tune.notsent-lowat.client 16384", "tune.notsent-lowat.server 16384",
+		"tune.rcvbuf.client 32768", "tune.rcvbuf.server 16384",
+		"timeout tunnel 1h", "timeout client-fin 1m", "timeout server-fin 1m", "option clitcpka", "option srvtcpka",
+		"stats socket ipv4@127.0.0.1:9999 level user", "server-state-file /tmp/server-state", "load-server-state-from-file global",
+	} {
 		if !strings.Contains(got, "\n  "+line+"\n") {
 			t.Errorf("no line %q in\n%s", line, got)
 		}
@@ -55,6 +60,7 @@ func TestLoadBalancerConfigTakesNoForeignText(t *testing.T) {
 		domain.LoadBalancerTarget{VMID: "vm\n  server x 1.2.3.4:1", PrivateIP: "10.0.0.6"},
 		domain.LoadBalancerTarget{VMID: "$(id)", PrivateIP: "10.0.0.6"},
 		domain.LoadBalancerTarget{VMID: "data-vm-b", PrivateIP: "10.0.0.6\n  server x 1.2.3.4:1"},
+		domain.LoadBalancerTarget{VMID: "data-vm-g", PrivateIP: lb.PrivateIP}, // would connect to itself without end
 		// The guest agent reports a VM's address. These would lead to the pod itself or its neighbors.
 		domain.LoadBalancerTarget{VMID: "data-vm-c", PrivateIP: "127.0.0.1"},
 		domain.LoadBalancerTarget{VMID: "data-vm-d", PrivateIP: "0.0.0.0"},
