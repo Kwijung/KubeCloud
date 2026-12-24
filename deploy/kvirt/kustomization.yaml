@@ -14,10 +14,10 @@ resources:
 images:
   - name: localhost/kloudia-api
     newName: ghcr.io/kwijung/kloudia-api
-    newTag: c7ca911d5626cb735e76fc36853eae1fd5295a1e
+    newTag: f146eb4552b57d2fb8d652ed354550b4721e93ad
   - name: localhost/kloudia-web
     newName: ghcr.io/kwijung/kloudia-web
-    newTag: c7ca911d5626cb735e76fc36853eae1fd5295a1e
+    newTag: f146eb4552b57d2fb8d652ed354550b4721e93ad
 patches:
   - path: api.yaml
   - path: web.yaml
