@@ -1273,7 +1273,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 	securityGroupRoutes{deps, store, networkProvisioner, locks}.register(router)
 	floatingIPs.register(router)
 	loadBalancers.register(router)
-	containers := newContainerSync(store, networkProvisioner, deps.Containers, locks)
+	containers := newContainerSync(store, networkProvisioner, deps.Containers, locks, deps.VPCDNS)
 	containerRoutes{deps, store, networkProvisioner, locks, loadBalancers, containers}.register(router)
 
 	return router,

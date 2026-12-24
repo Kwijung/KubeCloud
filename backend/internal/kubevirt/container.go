@@ -41,7 +41,7 @@ type ContainerCluster struct {
 	networkNamespace string
 	runtimeClass     string
 	dnsServers       []string
-	dnsSearch        []string
+	vpcDNSAddress    string
 	client           kubernetes.Interface
 	exec             execFunc
 }
@@ -51,8 +51,8 @@ type ContainerConfig struct {
 	Namespace, NetworkNamespace, RuntimeClass string
 	// DNSServers are given to every container; none gives those of the node.
 	DNSServers []string
-	// DNSSearch is the domain to add to short names.
-	DNSSearch []string
+	// VPCDNSAddress is asked instead where the VPC has a DNS server.
+	VPCDNSAddress string
 }
 
 func NewContainerCluster(cfg ContainerConfig, kubeconfigPath string) (*ContainerCluster, error) {
@@ -73,7 +73,7 @@ func NewContainerCluster(cfg ContainerConfig, kubeconfigPath string) (*Container
 func newContainerCluster(cfg ContainerConfig, client kubernetes.Interface) *ContainerCluster {
 	return &ContainerCluster{
 		namespace: cfg.Namespace, networkNamespace: cfg.NetworkNamespace, runtimeClass: cfg.RuntimeClass,
-		dnsServers: cfg.DNSServers, dnsSearch: cfg.DNSSearch, client: client,
+		dnsServers: cfg.DNSServers, vpcDNSAddress: cfg.VPCDNSAddress, client: client,
 	}
 }
 
@@ -96,7 +96,7 @@ func containerPodName(id string) string { return "kloudia-" + id }
 // literal keeps Kubernetes from replacing $(NAME) and $$ in a command or environment value.
 func literal(s string) string { return strings.ReplaceAll(s, "$", "$$") }
 
-func (c *ContainerCluster) buildPod(container domain.Container, subnet domain.Subnet) *corev1.Pod {
+func (c *ContainerCluster) buildPod(container domain.Container, subnet domain.Subnet, vpcDNS bool) *corev1.Pod {
 	name := containerPodName(container.ID)
 	prefix := nadProvider(c.networkNamespace, subnet) + ".kubernetes.io/"
 	annotations := map[string]string{
@@ -146,8 +146,10 @@ func (c *ContainerCluster) buildPod(container domain.Container, subnet domain.Su
 			Containers: []corev1.Container{main},
 		},
 	}
-	if len(c.dnsServers) > 0 {
-		pod.Spec.DNSPolicy, pod.Spec.DNSConfig = corev1.DNSNone, &corev1.PodDNSConfig{Nameservers: c.dnsServers, Searches: c.dnsSearch}
+	if vpcDNS {
+		pod.Spec.DNSPolicy, pod.Spec.DNSConfig = corev1.DNSNone, &corev1.PodDNSConfig{Nameservers: []string{c.vpcDNSAddress}, Searches: []string{domain.VPCDomain}}
+	} else if len(c.dnsServers) > 0 {
+		pod.Spec.DNSPolicy, pod.Spec.DNSConfig = corev1.DNSNone, &corev1.PodDNSConfig{Nameservers: c.dnsServers}
 	}
 	return pod
 }
@@ -158,15 +160,15 @@ var kubernetesRestartPolicy = map[string]corev1.RestartPolicy{
 	domain.RestartNever:     corev1.RestartPolicyNever,
 }
 
-// CreatePod starts a container that has no pod.
-func (c *ContainerCluster) CreatePod(ctx context.Context, container domain.Container, subnet domain.Subnet) error {
+// CreatePod starts a container that has no pod. vpcDNS says whether its VPC has a DNS server.
+func (c *ContainerCluster) CreatePod(ctx context.Context, container domain.Container, subnet domain.Subnet, vpcDNS bool) error {
 	if addr, err := netip.ParseAddr(container.PrivateIP); err != nil || !addr.Is4() {
 		return fmt.Errorf("container %s has invalid address %q", container.ID, container.PrivateIP)
 	}
 	if len(container.SecurityGroups) == 0 { // it would be open to the whole VPC
 		return fmt.Errorf("container %s has no security group", container.ID)
 	}
-	_, err := c.client.CoreV1().Pods(c.namespace).Create(ctx, c.buildPod(container, subnet), metav1.CreateOptions{})
+	_, err := c.client.CoreV1().Pods(c.namespace).Create(ctx, c.buildPod(container, subnet, vpcDNS), metav1.CreateOptions{})
 	return err
 }
 

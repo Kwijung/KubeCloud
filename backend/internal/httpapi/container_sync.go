@@ -32,6 +32,7 @@ type ContainerSync struct {
 	provisioner NetworkProvisioner
 	cluster     ContainerCluster // nil when there are no containers
 	locks       *vpcLocks
+	vpcDNS      bool // whether VPCs get DNS servers
 	failures    failureLog
 
 	mu       sync.Mutex
@@ -49,9 +50,9 @@ type containerRetry struct {
 	replaced   time.Time // when the last one was made
 }
 
-func newContainerSync(store Store, provisioner NetworkProvisioner, cluster ContainerCluster, locks *vpcLocks) *ContainerSync {
+func newContainerSync(store Store, provisioner NetworkProvisioner, cluster ContainerCluster, locks *vpcLocks, vpcDNS bool) *ContainerSync {
 	return &ContainerSync{
-		store: store, provisioner: provisioner, cluster: cluster, locks: locks, failures: failureLog{"container sync", map[string]time.Time{}},
+		store: store, provisioner: provisioner, cluster: cluster, locks: locks, vpcDNS: vpcDNS, failures: failureLog{"container sync", map[string]time.Time{}},
 		followed: map[string]time.Time{}, retries: map[string]*containerRetry{}, now: time.Now, interval: containerStepInterval,
 	}
 }
@@ -276,7 +277,16 @@ func (s *ContainerSync) advance(ctx context.Context, c domain.Container) (settle
 		if err != nil {
 			return false, fmt.Errorf("read subnet: %w", err)
 		}
-		if err := s.cluster.CreatePod(ctx, c, subnet); err != nil {
+		// A VPC may be without a server, as when its subnets are full.
+		hasDNS := false
+		if s.vpcDNS {
+			if _, err := s.store.GetVPCDNS(ctx, c.NetworkID); err == nil {
+				hasDNS = true
+			} else if !errors.Is(err, storepkg.ErrNotFound) {
+				return false, fmt.Errorf("read dns server: %w", err)
+			}
+		}
+		if err := s.cluster.CreatePod(ctx, c, subnet, hasDNS); err != nil {
 			return false, fmt.Errorf("create pod: %w", err)
 		}
 		s.replaced(c)

@@ -95,6 +95,7 @@ KLOUDIA_VM_DNS_SERVERS=10.0.0.2
 # CoreDNS image of the DNS server each VPC gets, so its VMs find each other as <name>.vpc.internal. It passes other
 # names on to KLOUDIA_VM_DNS_SERVERS, or to the nodes' servers when that is empty. "none" removes the servers; VMs
 # then ask KLOUDIA_VM_DNS_SERVERS themselves from their next start on.
+# Containers take over a changed server or address when they are restarted from the console or the API.
 KLOUDIA_VPC_DNS_IMAGE=registry.k8s.io/coredns/coredns:v1.12.1
 # The address VMs ask, in every VPC. Not a private one, and nothing VMs need may use it.
 KLOUDIA_VPC_DNS_ADDRESS=198.18.0.53

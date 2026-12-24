@@ -134,13 +134,9 @@ func main() {
 			}
 			cancelSync()
 			// Containers need a VPC: the default pod network leads to the cluster.
-			containerDNS, search := vmDNSServers, []string(nil)
-			if deps.VPCDNS {
-				containerDNS, search = []string{dnsAddress}, []string{domain.VPCDomain}
-			}
 			containers, err := kubevirt.NewContainerCluster(kubevirt.ContainerConfig{
 				Namespace: cfg.ContainerNamespace, NetworkNamespace: cfg.KubeVirtNamespace, RuntimeClass: cfg.ContainerRuntimeClass,
-				DNSServers: containerDNS, DNSSearch: search,
+				DNSServers: vmDNSServers, VPCDNSAddress: dnsAddress,
 			}, cfg.KubeconfigPath)
 			if err != nil {
 				log.Fatalf("container setup failed: %v", err)

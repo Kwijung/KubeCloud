@@ -211,6 +211,7 @@ type fakeContainerCluster struct {
 	calls       []string       // changes of pods and addresses, in order
 	fail        map[string]int // how many more calls that begin so fail; negative for all
 	unsupported bool
+	vpcDNS      bool // of the last pod
 	doublePod   bool
 	logs        string
 }
@@ -254,7 +255,7 @@ func (f *fakeContainerCluster) Pods(context.Context, string) (map[string]*domain
 	return out, f.call("read")
 }
 
-func (f *fakeContainerCluster) CreatePod(_ context.Context, c domain.Container, _ domain.Subnet) error {
+func (f *fakeContainerCluster) CreatePod(_ context.Context, c domain.Container, _ domain.Subnet, vpcDNS bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.pods[c.ID] != nil {
@@ -263,6 +264,7 @@ func (f *fakeContainerCluster) CreatePod(_ context.Context, c domain.Container, 
 	if err := f.call(fmt.Sprintf("create %s %s #%d", c.Name, c.Image, c.Generation)); err != nil {
 		return err
 	}
+	f.vpcDNS = vpcDNS
 	f.pods[c.ID] = &domain.ContainerPod{Generation: c.Generation, Running: true}
 	return nil
 }
@@ -717,6 +719,30 @@ func TestContainerLoopNeverRunsTwice(t *testing.T) {
 	f.wantStatus("Error", "LOST")
 	f.expect("POST", apiPath+"/start", "", 202, "")
 	f.wantPodCalls("create api nginx:1.27 #2")
+}
+
+// A container asks the DNS server of its VPC only when there is one.
+func TestContainerDNS(t *testing.T) {
+	f := newContainerFixture(t).withAPI()
+	if f.cluster.vpcDNS {
+		t.Error("asks a server that is not there")
+	}
+	f.loop.vpcDNS = true
+	restart := func(want bool) {
+		t.Helper()
+		if _, err := f.store.RestartContainer(context.Background(), "platform", "ctr-api"); err != nil {
+			t.Fatal(err)
+		}
+		f.cluster.gone("ctr-api")
+		f.loop.round(context.Background())
+		if f.cluster.vpcDNS != want {
+			t.Errorf("vpc dns %v, want %v", f.cluster.vpcDNS, want)
+		}
+	}
+	restart(false) // the VPC has none, as when its subnets are full
+	c, _ := f.store.GetContainer(context.Background(), "platform", "ctr-api")
+	_ = f.store.SaveVPCDNS(context.Background(), c.NetworkID, c.SubnetID, "10.20.2.99")
+	restart(true)
 }
 
 // A job that is done stays done when its pod is removed, by hand or with its node.

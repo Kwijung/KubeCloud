@@ -21,7 +21,7 @@ type ContainerCluster interface {
 	// Pod returns nil when the container has none. Pods goes by container ID, for all projects when projectID is empty.
 	Pod(ctx context.Context, id string) (*domain.ContainerPod, error)
 	Pods(ctx context.Context, projectID string) (map[string]*domain.ContainerPod, error)
-	CreatePod(ctx context.Context, c domain.Container, subnet domain.Subnet) error
+	CreatePod(ctx context.Context, c domain.Container, subnet domain.Subnet, vpcDNS bool) error
 	DeletePod(ctx context.Context, id string) error
 	SetSecurityGroups(ctx context.Context, id string, subnet domain.Subnet, groups []domain.SecurityGroupRef) error
 	Logs(ctx context.Context, id string, follow bool) (io.ReadCloser, error)

@@ -3,6 +3,7 @@ package kubevirt
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -14,7 +15,7 @@ import (
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
 
-var testContainerConfig = ContainerConfig{Namespace: "kloudia-containers", NetworkNamespace: "kloudia-vms", RuntimeClass: "kata-qemu", DNSServers: []string{"172.31.0.2"}, DNSSearch: []string{"vpc.internal"}}
+var testContainerConfig = ContainerConfig{Namespace: "kloudia-containers", NetworkNamespace: "kloudia-vms", RuntimeClass: "kata-qemu", DNSServers: []string{"172.31.0.2"}, VPCDNSAddress: "198.18.0.53"}
 
 func testContainers(objects ...runtime.Object) (*ContainerCluster, *fake.Clientset) {
 	client := fake.NewSimpleClientset(objects...)
@@ -32,7 +33,7 @@ func webContainer() (domain.Container, domain.Subnet) {
 func TestContainerPodManifest(t *testing.T) {
 	cluster, client := testContainers()
 	container, subnet := webContainer()
-	if err := cluster.CreatePod(context.Background(), container, subnet); err != nil {
+	if err := cluster.CreatePod(context.Background(), container, subnet, false); err != nil {
 		t.Fatal(err)
 	}
 	pod, err := client.CoreV1().Pods("kloudia-containers").Get(context.Background(), "kloudia-ctr-1", metav1.GetOptions{})
@@ -54,7 +55,7 @@ func TestContainerPodManifest(t *testing.T) {
 	}
 	spec := pod.Spec
 	if *spec.RuntimeClassName != "kata-qemu" || *spec.AutomountServiceAccountToken || *spec.EnableServiceLinks || spec.HostNetwork ||
-		len(spec.Volumes) != 0 || spec.RestartPolicy != corev1.RestartPolicyOnFailure || spec.DNSPolicy != corev1.DNSNone || spec.DNSConfig.Nameservers[0] != "172.31.0.2" || spec.DNSConfig.Searches[0] != "vpc.internal" {
+		len(spec.Volumes) != 0 || spec.RestartPolicy != corev1.RestartPolicyOnFailure || spec.DNSPolicy != corev1.DNSNone || spec.DNSConfig.Nameservers[0] != "172.31.0.2" {
 		t.Errorf("spec %+v", spec)
 	}
 	main := spec.Containers[0]
@@ -74,16 +75,19 @@ func TestContainerPodManifest(t *testing.T) {
 
 	container.SecurityGroups = nil
 	container.ID = "ctr-2"
-	if err := cluster.CreatePod(context.Background(), container, subnet); err == nil {
+	if err := cluster.CreatePod(context.Background(), container, subnet, false); err == nil {
 		t.Error("made a pod that is open to everyone")
 	}
 }
 
-func TestContainerWithoutDNSServers(t *testing.T) {
+func TestContainerDNSServers(t *testing.T) {
 	cluster, _ := testContainers()
-	cluster.dnsServers = nil
 	container, subnet := webContainer()
-	if pod := cluster.buildPod(container, subnet); pod.Spec.DNSPolicy != corev1.DNSDefault || pod.Spec.DNSConfig != nil {
+	if dns := cluster.buildPod(container, subnet, true).Spec.DNSConfig; !slices.Equal(dns.Nameservers, []string{"198.18.0.53"}) || !slices.Equal(dns.Searches, []string{"vpc.internal"}) {
+		t.Errorf("with the vpc's server: %+v", dns)
+	}
+	cluster.dnsServers = nil
+	if pod := cluster.buildPod(container, subnet, false); pod.Spec.DNSPolicy != corev1.DNSDefault || pod.Spec.DNSConfig != nil {
 		t.Errorf("dns %v %v", pod.Spec.DNSPolicy, pod.Spec.DNSConfig)
 	}
 }
@@ -142,12 +146,12 @@ func TestContainerPodCalls(t *testing.T) {
 	if err := cluster.SetSecurityGroups(ctx, "ctr-1", subnet, container.SecurityGroups); err != nil {
 		t.Errorf("groups of a container that is off: %v", err)
 	}
-	if err := cluster.CreatePod(ctx, container, subnet); err != nil {
+	if err := cluster.CreatePod(ctx, container, subnet, false); err != nil {
 		t.Fatal(err)
 	}
 	other := container
 	other.ID, other.ProjectID = "ctr-2", "data"
-	if err := cluster.CreatePod(ctx, other, subnet); err != nil {
+	if err := cluster.CreatePod(ctx, other, subnet, false); err != nil {
 		t.Fatal(err)
 	}
 	if pods, err := cluster.Pods(ctx, "platform"); err != nil || len(pods) != 1 || pods["ctr-1"].Generation != 3 {
