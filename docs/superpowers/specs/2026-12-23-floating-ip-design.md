@@ -72,6 +72,7 @@ kube-ovn의 `VpcNatGateway` + `IptablesEIP` + `IptablesFIPRule`(1:1 DNAT·SNAT)�
 | `FLOATING_IP_ATTACHED` | 409 | 이미 연결돼 있다. 먼저 끊어야 한다 |
 | `INVALID_FLOATING_IP_TARGET` | 400 | 대상 종류나 ID가 잘못됐다 |
 | `VM_NOT_FOUND`, `LOAD_BALANCER_NOT_FOUND` | 404 | |
+| `LOAD_BALANCER_DELETING` | 409 | 대상 로드 밸런서를 삭제하는 중이다 |
 | `TARGET_HAS_FLOATING_IP` | 409 | 대상에 이미 플로팅 IP가 있다 |
 | `TARGET_NOT_PUBLIC` | 409 | 대상이 퍼블릭 서브넷에 있지 않다 |
 | `TARGET_ADDRESS_UNKNOWN` | 409 | 대상의 사설 IP를 모른다. VM을 켜고 다시 한다 |
