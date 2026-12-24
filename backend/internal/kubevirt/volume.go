@@ -7,7 +7,7 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 // ErrVirtualMachineNotFound is returned when the VirtualMachine does not exist in the cluster.
@@ -62,13 +62,13 @@ func BuildVolumeDataVolume(namespace string, storageClassName string, accessMode
 			"name":      VolumeClaimName(v.ID, v.DiskGeneration),
 			"namespace": namespace,
 			"labels": map[string]any{
-				"app.kubernetes.io/name":       "kloudia",
-				"app.kubernetes.io/managed-by": "kloudia",
-				"kloudia.io/project":           v.ProjectID,
+				"app.kubernetes.io/name":       "fjord",
+				"app.kubernetes.io/managed-by": "fjord",
+				"fjord-cloud.io/project":       v.ProjectID,
 				// Label values stop at 63 characters and volume IDs can be longer, so the label is a hash.
-				"kloudia.io/volume": volumeHash(v.ID),
+				"fjord-cloud.io/volume": volumeHash(v.ID),
 			},
-			"annotations": map[string]any{"kloudia.io/volume-id": v.ID},
+			"annotations": map[string]any{"fjord-cloud.io/volume-id": v.ID},
 		},
 		"spec": map[string]any{
 			"source": volumeSource(namespace, v),

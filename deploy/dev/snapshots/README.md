@@ -1,6 +1,6 @@
 # Volume snapshots
 
-kloudia takes volume snapshots as CSI `VolumeSnapshot`s and makes volumes from them with CDI
+Fjord Cloud takes volume snapshots as CSI `VolumeSnapshot`s and makes volumes from them with CDI
 DataVolumes whose source is the snapshot. The cluster needs the snapshot API, its controller and a
 snapshot class for the storage class volumes use. Without them `/api/v1/health` answers
 `"snapshots": false` and the console leaves Snapshots as "planned".
@@ -31,11 +31,11 @@ mirrored first.
 kubectl apply -f deploy/dev/snapshots/volumesnapshotclass.yaml
 ```
 
-To use another class, set `KLOUDIA_SNAPSHOT_CLASS` on the kloudia-api deployment.
+To use another class, set `FJORD_SNAPSHOT_CLASS` on the fjord-api deployment.
 
-## 3. kloudia-api permissions
+## 3. fjord-api permissions
 
-`deploy/dev/kloudia.yaml` grants the API `volumesnapshots` get/list/watch/create/delete in
+`deploy/dev/fjord.yaml` grants the API `volumesnapshots` get/list/watch/create/delete in
 `snapshot.storage.k8s.io`. Restoring uses the `datavolumes/source` permission it already has.
 
 ## What to expect
@@ -43,7 +43,7 @@ To use another class, set `KLOUDIA_SNAPSHOT_CLASS` on the kloudia-api deployment
 Measured on that cluster (2026-12-23, csi-driver-nfs v4.13.3):
 
 - The NFS driver archives the whole volume folder as `tar.gz` each time, without pausing the disk.
-  So kloudia snapshots only volumes that are detached or on a VM its user stopped.
+  So Fjord Cloud snapshots only volumes that are detached or on a VM its user stopped.
 - A 1 GiB empty volume took 6 seconds; a 10 GiB volume holding 1 GiB of random data took 1 min 39 s
   and stored 1,083,514,641 bytes.
 - A volume made from a snapshot is copied in full (about 2.5 minutes for 1 GiB) and uses its whole

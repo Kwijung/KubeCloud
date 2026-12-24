@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func TestCanBeVMAddress(t *testing.T) {
@@ -34,7 +34,7 @@ func TestCanBeVMAddress(t *testing.T) {
 }
 
 func TestChosenAddressInVMTemplate(t *testing.T) {
-	subnet := domain.Subnet{NADName: "kloudia-subnet-a", OVNSubnetName: "kloudia-subnet-a"}
+	subnet := domain.Subnet{NADName: "fjord-subnet-a", OVNSubnetName: "fjord-subnet-a"}
 	plan := domain.VirtualMachineProvisioningPlan{VirtualMachine: domain.VirtualMachine{ID: "p-web"}, Subnet: &subnet, PrivateIP: "10.0.0.7",
 		SecurityGroups: []domain.SecurityGroupRef{{OVNName: "sg-1"}}}
 	annotations := func() map[string]any {

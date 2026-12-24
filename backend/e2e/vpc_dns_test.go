@@ -80,7 +80,7 @@ func TestVPCDNS(t *testing.T) {
 	// The server's subnet can be deleted; the server moves first.
 	e.deleteUntilGone(t, subnetPath+"/"+networkID+"-first")
 	eventually(t, 90*time.Second, "dns server in another subnet", func() (bool, string) {
-		d, err := e.get(t, gvrDeployment, vmNamespace, "kloudia-vpc-"+networkID+"-dns")
+		d, err := e.get(t, gvrDeployment, vmNamespace, "fjord-vpc-"+networkID+"-dns")
 		if err != nil {
 			return false, err.Error()
 		}

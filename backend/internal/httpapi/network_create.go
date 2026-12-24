@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 // apiError is a failure to answer with: the HTTP status and the error code and message of writeError.

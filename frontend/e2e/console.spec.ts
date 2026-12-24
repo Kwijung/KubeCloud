@@ -8,8 +8,8 @@ const suffix = String(Date.now() % 100000);
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    window.localStorage.setItem("kloudia-language", "ko");
-    window.localStorage.setItem("kloudia-admin-mode", "false");
+    window.localStorage.setItem("fjord-language", "ko");
+    window.localStorage.setItem("fjord-admin-mode", "false");
   });
 });
 
@@ -185,7 +185,7 @@ test("VPC networking off", async ({ page, request }) => {
 test("VPC and subnet lifecycle", async ({ page, request }) => {
   test.skip(!(await vpcNetworking(request)), "the cluster has no VPC networking");
   const name = `ui${suffix}`;
-  // 172.20-29/16: private, and clear of the cluster ranges in KLOUDIA_RESERVED_CIDRS and the API e2e VPCs (10.60-89).
+  // 172.20-29/16: private, and clear of the cluster ranges in FJORD_RESERVED_CIDRS and the API e2e VPCs (10.60-89).
   const octet = 20 + (Number(suffix) % 10);
   // The first VPC list is read before the VPC exists but arrives after it is created: the new VPC must still show.
   const created = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/networks"), { timeout: 0 });
@@ -360,7 +360,7 @@ test("VM lifecycle with console and boot log", async ({ page, browser, request }
 
     // A second session sees the console is busy, and taking it over drops the first one.
     const otherContext = await browser.newContext({ baseURL: new URL(page.url()).origin, locale: "ko-KR" });
-    await otherContext.addInitScript(() => window.localStorage.setItem("kloudia-language", "ko"));
+    await otherContext.addInitScript(() => window.localStorage.setItem("fjord-language", "ko"));
     const other = await otherContext.newPage();
     await other.goto(`/projects/${project}/vms/${vmId}/console`);
     await expect(other.getByText("콘솔이 다른 곳에서 열려 있습니다")).toBeVisible();

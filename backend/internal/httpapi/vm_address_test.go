@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	"github.com/kloudia/kloudia/backend/internal/kubevirt"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/kubevirt"
 )
 
 func (s *fakeCatalogStore) GetChosenPrivateIP(_ context.Context, vmID string) (string, error) {

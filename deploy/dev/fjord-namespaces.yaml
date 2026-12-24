@@ -1,9 +1,9 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: kloudia-system
+  name: fjord-system
 ---
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: kloudia-vms
+  name: fjord-vms

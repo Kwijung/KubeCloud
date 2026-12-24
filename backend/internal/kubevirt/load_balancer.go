@@ -11,14 +11,14 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 // ErrNoSubnetAddress is returned when a subnet has no free address for a load balancer or container.
 var ErrNoSubnetAddress = errors.New("the subnet has no free address")
 
 // loadBalancerIDLabel is on a load balancer's objects and pod.
-const loadBalancerIDLabel = "kloudia.io/load-balancer-id"
+const loadBalancerIDLabel = "fjord-cloud.io/load-balancer-id"
 
 // UseLoadBalancers sets the HAProxy image and how to look up the private IPs that a subnet's load balancers and
 // containers and the VPC's DNS server hold: a subnet's reserved addresses are written as one list, so every writer
@@ -134,9 +134,9 @@ func loadBalancerRef(apiVersion, kind, namespace string, lb domain.LoadBalancer)
 
 func loadBalancerLabels(lb domain.LoadBalancer) map[string]any {
 	return map[string]any{
-		"app.kubernetes.io/managed-by": "kloudia",
+		"app.kubernetes.io/managed-by": "fjord",
 		"app.kubernetes.io/component":  "load-balancer",
-		"kloudia.io/project":           lb.ProjectID,
+		"fjord-cloud.io/project":       lb.ProjectID,
 		loadBalancerIDLabel:            lb.ID,
 	}
 }
@@ -231,7 +231,7 @@ func (p *NetworkProvisioner) ApplyLoadBalancer(ctx context.Context, lb domain.Lo
 	// The kubelet updates a mounted ConfigMap about once a minute, but at once when the pod changes.
 	sum := sha256.Sum256([]byte(config))
 	if err := p.applier.PatchPods(ctx, p.namespace, loadBalancerIDLabel+"="+lb.ID, map[string]any{
-		"metadata": map[string]any{"annotations": map[string]any{"kloudia.io/config-hash": hex.EncodeToString(sum[:8])}},
+		"metadata": map[string]any{"annotations": map[string]any{"fjord-cloud.io/config-hash": hex.EncodeToString(sum[:8])}},
 	}); err != nil {
 		return fmt.Errorf("announce config: %w", err)
 	}

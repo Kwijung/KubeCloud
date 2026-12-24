@@ -18,7 +18,7 @@ type SecurityGroup struct {
 	VMCount           int       `json:"vmCount"`
 	ContainerCount    int       `json:"containerCount"`
 	CreatedAt         time.Time `json:"createdAt"`
-	// OfLoadBalancer is set for the group Kloudia makes for a load balancer.
+	// OfLoadBalancer is set for the group Fjord Cloud makes for a load balancer.
 	OfLoadBalancer bool `json:"-"`
 }
 

@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func TestVolumeClaimNameByGeneration(t *testing.T) {
@@ -26,7 +26,7 @@ func TestVolumeClaimNameByGeneration(t *testing.T) {
 func TestDiskGenerationNamesTheDisk(t *testing.T) {
 	v := testVolume("platform-data-01", 20)
 	v.DiskGeneration = 2
-	if dv := BuildVolumeDataVolume("kloudia-vms", "kvirt", "", v); dv["metadata"].(map[string]any)["name"] != "platform-data-01-volume-r2" {
+	if dv := BuildVolumeDataVolume("fjord-vms", "kvirt", "", v); dv["metadata"].(map[string]any)["name"] != "platform-data-01-volume-r2" {
 		t.Fatalf("data volume %v", dv["metadata"])
 	}
 	vm := testVMSpec()
@@ -38,7 +38,7 @@ func TestDiskGenerationNamesTheDisk(t *testing.T) {
 		t.Fatalf("attached %v", last)
 	}
 	s := domain.Snapshot{ID: "platform-s-1", ProjectID: "platform", VolumeID: v.ID, VolumeDiskGeneration: 2}
-	src := BuildVolumeSnapshot("kloudia-vms", "", s)["spec"].(map[string]any)["source"].(map[string]any)
+	src := BuildVolumeSnapshot("fjord-vms", "", s)["spec"].(map[string]any)["source"].(map[string]any)
 	if src["persistentVolumeClaimName"] != "platform-data-01-volume-r2" {
 		t.Fatalf("snapshot source %v", src)
 	}
@@ -49,12 +49,12 @@ func TestBuildRevertDataVolume(t *testing.T) {
 	v.DiskGeneration = 1
 	v.RevertDisk = 4 // earlier attempts were cancelled
 	v.RevertingTo = "platform-s-1"
-	dv := BuildRevertDataVolume("kloudia-vms", "kvirt", "", v)
+	dv := BuildRevertDataVolume("fjord-vms", "kvirt", "", v)
 	if dv["metadata"].(map[string]any)["name"] != "platform-data-01-volume-r4" {
 		t.Fatalf("name %v", dv["metadata"])
 	}
 	src := dv["spec"].(map[string]any)["source"].(map[string]any)["snapshot"].(map[string]any)
-	if src["name"] != SnapshotName("platform-s-1") || src["namespace"] != "kloudia-vms" {
+	if src["name"] != SnapshotName("platform-s-1") || src["namespace"] != "fjord-vms" {
 		t.Fatalf("source %v", src)
 	}
 }
@@ -62,8 +62,8 @@ func TestBuildRevertDataVolume(t *testing.T) {
 func dvNamed(name, volumeID, phase string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "cdi.kubevirt.io/v1beta1", "kind": "DataVolume",
-		"metadata": map[string]any{"name": name, "namespace": "kloudia-vms",
-			"labels": map[string]any{"kloudia.io/volume": volumeHash(volumeID)}},
+		"metadata": map[string]any{"name": name, "namespace": "fjord-vms",
+			"labels": map[string]any{"fjord-cloud.io/volume": volumeHash(volumeID)}},
 		"status": map[string]any{"phase": phase, "conditions": []any{map[string]any{"type": "Running", "status": "False", "message": "no space"}}},
 	}}
 }
@@ -84,7 +84,7 @@ func TestVolumeStatesWhileReverting(t *testing.T) {
 		// f is copying onto disk 1 and CDI says why it waits.
 		dvNamed("f-volume", "f", "Succeeded"), dvNamed("f-volume-r1", "f", "SnapshotForSmartCloneInProgress"),
 	}
-	r := &StatusReader{client: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, lists, objs...), namespace: "kloudia-vms"}
+	r := &StatusReader{client: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, lists, objs...), namespace: "fjord-vms"}
 	vols := []domain.Volume{
 		{ID: "a", RevertingTo: "s", RevertDisk: 1},
 		{ID: "b", DiskGeneration: 1, RevertingTo: "s", RevertDisk: 2},
@@ -133,7 +133,7 @@ func deletedNames(applier *recordingApplier) []string {
 // Deleting a volume removes every disk it ever had, so none outlives it.
 func TestDeleteVolumeRemovesEveryDisk(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewProvisioner("kloudia-vms", "kvirt", applier)
+	p := NewProvisioner("fjord-vms", "kvirt", applier)
 	v := testVolume("platform-data-01", 1)
 	v.DiskGeneration, v.RevertDisk = 1, 2
 	if err := p.DeleteVolume(context.Background(), v); err != nil {
@@ -149,7 +149,7 @@ func TestDeleteVolumeRemovesEveryDisk(t *testing.T) {
 
 func TestDeleteVolumeDiskRemovesOneDisk(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewProvisioner("kloudia-vms", "kvirt", applier)
+	p := NewProvisioner("fjord-vms", "kvirt", applier)
 	v := testVolume("platform-data-01", 1)
 	v.DiskGeneration = 2
 	if err := p.DeleteVolumeDisk(context.Background(), v, 1); err != nil {

@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 // copyLB gives the caller its own listeners and targets, as the database does.
@@ -158,7 +158,7 @@ func (s *fakeCatalogStore) CreateLoadBalancer(ctx context.Context, projectID, su
 	if err != nil {
 		return domain.LoadBalancer{}, err
 	}
-	lb := domain.LoadBalancer{ID: "lb-" + name, ProjectID: projectID, NetworkID: subnet.NetworkID, SubnetID: subnetID, Name: name, PrivateIP: privateIP, Status: "Provisioning", Listeners: listeners, OVNName: "kloudia-lb-" + name}
+	lb := domain.LoadBalancer{ID: "lb-" + name, ProjectID: projectID, NetworkID: subnet.NetworkID, SubnetID: subnetID, Name: name, PrivateIP: privateIP, Status: "Provisioning", Listeners: listeners, OVNName: "fjord-lb-" + name}
 	s.loadBalancers = append(s.loadBalancers, lb)
 	return s.read(lb), nil
 }
@@ -246,7 +246,7 @@ func (p *recordingNetworkProvisioner) ApplyLoadBalancer(ctx context.Context, lb 
 		}
 		call += fmt.Sprintf(" %d:%s", l.Port, strings.Join(targets, ","))
 	}
-	if subnet.ID != lb.SubnetID || vpc != "kloudia-vpc-app" {
+	if subnet.ID != lb.SubnetID || vpc != "fjord-vpc-app" {
 		call += " in the wrong place"
 	}
 	return p.loadBalancerCall(ctx, call)
@@ -466,7 +466,7 @@ func TestFailedDeleteIsFinishedByTheLoop(t *testing.T) {
 	f.failCalls(1, 2, 3)
 	f.expect("DELETE", "/load-balancers/lb-web", "", 502, "LOAD_BALANCER_PROVISION_FAILED")
 	// The pod may run on, so it is cut off from the network.
-	if groups := f.provisioner.appliedGroups; len(groups) != 1 || groups[0].OVNName != "kloudia-lb-web" || len(groups[0].Rules) != 0 {
+	if groups := f.provisioner.appliedGroups; len(groups) != 1 || groups[0].OVNName != "fjord-lb-web" || len(groups[0].Rules) != 0 {
 		t.Errorf("groups %+v", groups)
 	}
 	if lb := f.expect("GET", "/load-balancers", "", 200, "").([]any)[0].(map[string]any); lb["status"] != "Deleting" {
@@ -666,7 +666,7 @@ func TestFloatingIPAttachesToLoadBalancer(t *testing.T) {
 	if got["type"] != "load_balancer" || got["id"] != "lb-web" || got["privateIp"] != "10.20.1.252" {
 		t.Errorf("target %v", got)
 	}
-	if want := []string{"attach 10.20.1.252 kloudia-vpc-app platform-app-a"}; !slices.Equal(f.provisioner.floatingIPCalls, want) {
+	if want := []string{"attach 10.20.1.252 fjord-vpc-app platform-app-a"}; !slices.Equal(f.provisioner.floatingIPCalls, want) {
 		t.Errorf("cluster calls %v, want %v", f.provisioner.floatingIPCalls, want)
 	}
 	if lb := f.expect("GET", "/load-balancers/lb-web", "", 200, "").(map[string]any); !reflect.DeepEqual(lb["floatingIp"], map[string]any{"id": "fip-1", "address": "172.31.50.248"}) {

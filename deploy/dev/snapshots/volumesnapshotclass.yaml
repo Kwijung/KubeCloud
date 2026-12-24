@@ -1,4 +1,4 @@
-# The class kloudia's volume snapshots use when KLOUDIA_SNAPSHOT_CLASS is empty: it is the default.
+# The class Fjord Cloud's volume snapshots use when FJORD_SNAPSHOT_CLASS is empty: it is the default.
 # Delete: deleting a snapshot also frees its archive on the NFS share.
 apiVersion: snapshot.storage.k8s.io/v1
 kind: VolumeSnapshotClass

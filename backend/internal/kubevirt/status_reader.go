@@ -12,7 +12,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 type StatusReader struct {

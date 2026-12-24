@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 var errSecurityGroupProvision = &apiError{http.StatusBadGateway, "SECURITY_GROUP_PROVISION_FAILED", "failed to apply the change to the cluster; nothing was changed"}

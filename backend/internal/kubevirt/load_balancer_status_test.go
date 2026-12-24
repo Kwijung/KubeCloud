@@ -15,7 +15,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func TestParseLoadBalancerState(t *testing.T) {
@@ -43,13 +43,13 @@ func TestLoadBalancerState(t *testing.T) {
 	logStatus := http.StatusOK
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch q := r.URL.Query(); r.URL.Path {
-		case "/api/v1/namespaces/kloudia-vms/pods":
-			if q.Get("labelSelector") != "kloudia.io/load-balancer-id=lb-1" {
+		case "/api/v1/namespaces/fjord-vms/pods":
+			if q.Get("labelSelector") != "fjord-cloud.io/load-balancer-id=lb-1" {
 				t.Errorf("listed %s", r.URL)
 			}
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(corev1.PodList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PodList"}, Items: pods})
-		case "/api/v1/namespaces/kloudia-vms/pods/lb/log":
+		case "/api/v1/namespaces/fjord-vms/pods/lb/log":
 			// Old lines would show a target that was taken out of the config as it last was.
 			if q.Get("container") != "haproxy" || q.Get("sinceSeconds") != "20" || q.Get("tailLines") != "204" {
 				t.Errorf("read %s", r.URL)
@@ -65,7 +65,7 @@ func TestLoadBalancerState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader := NewStatusReader("kloudia-vms", "", nil)
+	reader := NewStatusReader("fjord-vms", "", nil)
 	reader.pods = client
 	lb := testLoadBalancer()
 	lb.Listeners[0].Targets = append(lb.Listeners[0].Targets, domain.LoadBalancerTarget{VMID: "data-vm-off"})

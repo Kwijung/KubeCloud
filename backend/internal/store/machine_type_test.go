@@ -9,14 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func openStoreTestDB(t *testing.T) (*Postgres, string) {
 	t.Helper()
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	db, err := NewPostgres(databaseURL)
 	if err != nil {

@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func testVPCDNS() domain.VPCDNS {
 	a := publicSubnet("a", "10.0.0.0/24", 0)
 	a.Gateway = "10.0.0.1"
-	return domain.VPCDNS{Network: domain.Network{ID: "platform-x", ProjectID: "platform", OVNVPCName: "kloudia-vpc-x"},
+	return domain.VPCDNS{Network: domain.Network{ID: "platform-x", ProjectID: "platform", OVNVPCName: "fjord-vpc-x"},
 		Subnet: a, PrivateIP: "10.0.0.252", PublicSubnets: []domain.Subnet{a}}
 }
 
@@ -46,7 +46,7 @@ func TestVPCDNSData(t *testing.T) {
 func TestVPCDNSInCluster(t *testing.T) {
 	ctx := context.Background()
 	applier := &recordingApplier{}
-	p := NewNetworkProvisioner("kloudia-vms", "external", applier)
+	p := NewNetworkProvisioner("fjord-vms", "external", applier)
 	p.UseNodeEgress("image", nil, nil)
 	d := testVPCDNS()
 	saved := d.PrivateIP
@@ -54,7 +54,7 @@ func TestVPCDNSInCluster(t *testing.T) {
 		return []string{"10.0.0.9", saved}, nil
 	})
 	p.UseVPCDNSLookup(func(_ context.Context, vpc string) (string, error) {
-		if vpc != "kloudia-vpc-x" {
+		if vpc != "fjord-vpc-x" {
 			t.Errorf("looked up %s", vpc)
 		}
 		return saved, nil
@@ -66,10 +66,10 @@ func TestVPCDNSInCluster(t *testing.T) {
 	if err := p.ApplyVPCDNS(ctx, d, []domain.DNSRecord{{Name: "web", Address: "10.0.0.5"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := names(applier.resources); !slices.Contains(got, "ConfigMap/kloudia-vpc-x-dns") || !slices.Contains(got, "Deployment/kloudia-vpc-x-dns") {
+	if got := names(applier.resources); !slices.Contains(got, "ConfigMap/fjord-vpc-x-dns") || !slices.Contains(got, "Deployment/fjord-vpc-x-dns") {
 		t.Errorf("applied %v", got)
 	}
-	if len(applier.patchedPods) != 1 || applier.patchedPods[0].selector != "kloudia.io/dns-network-id=platform-x" {
+	if len(applier.patchedPods) != 1 || applier.patchedPods[0].selector != "fjord-cloud.io/dns-network-id=platform-x" {
 		t.Errorf("announced to %v", applier.patchedPods)
 	}
 	vpcRoutes := func() map[string]any { return routes(t, applier.patchedResources[len(applier.patchedResources)-1]) }
@@ -78,7 +78,7 @@ func TestVPCDNSInCluster(t *testing.T) {
 		t.Errorf("routes %v", got)
 	}
 	// Other writers of the routes keep it, also in a VPC without a public subnet.
-	if err := p.patchEgressRoutes(ctx, "kloudia-vpc-x", nil); err != nil {
+	if err := p.patchEgressRoutes(ctx, "fjord-vpc-x", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := vpcRoutes(); !reflect.DeepEqual(got, map[string]any{"ip4.dst == 198.18.0.53": dnsRoute}) {
@@ -89,7 +89,7 @@ func TestVPCDNSInCluster(t *testing.T) {
 	if err := p.DeleteVPCDNS(ctx, d); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"delete and wait Deployment/kloudia-vpc-x-dns", "delete ConfigMap/kloudia-vpc-x-dns"}; !slices.Equal(applier.calls, want) {
+	if want := []string{"delete and wait Deployment/fjord-vpc-x-dns", "delete ConfigMap/fjord-vpc-x-dns"}; !slices.Equal(applier.calls, want) {
 		t.Errorf("delete: %v", applier.calls)
 	}
 	if err := p.ReleaseVPCDNS(ctx, d); err != nil {
@@ -108,7 +108,7 @@ func TestVPCDNSInCluster(t *testing.T) {
 func TestSetVirtualMachineDNS(t *testing.T) {
 	ctx := context.Background()
 	applier := &recordingApplier{vm: testVMSpec()}
-	p := NewProvisioner("kloudia-vms", "sc", applier)
+	p := NewProvisioner("fjord-vms", "sc", applier)
 	p.SetVPCDNSAddress("198.18.0.53")
 	vm := domain.VirtualMachine{ID: "platform-web-01"}
 	dns := func() (any, any) {
@@ -141,7 +141,7 @@ func TestSetVirtualMachineDNS(t *testing.T) {
 // Records reach a running server; anything else it reads only when it starts.
 func TestVPCDNSRestartsForCorefileOnly(t *testing.T) {
 	template := func(upstream string, records ...domain.DNSRecord) any {
-		p := NewNetworkProvisioner("kloudia-vms", "external", &recordingApplier{})
+		p := NewNetworkProvisioner("fjord-vms", "external", &recordingApplier{})
 		p.UseVPCDNS("coredns", "tools", "198.18.0.53", []string{upstream})
 		if err := p.ApplyVPCDNS(context.Background(), testVPCDNS(), records); err != nil {
 			t.Fatal(err)

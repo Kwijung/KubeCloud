@@ -8,17 +8,17 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 const (
 	managedByLabel = "app.kubernetes.io/managed-by"
 	// loadBalancerGroupManager is managedByLabel on load balancers' groups. Versions from before load balancers
-	// delete the "kloudia" groups they do not know when they start, so after a rollback the load balancers would
+	// delete the "fjord" groups they do not know when they start, so after a rollback the load balancers would
 	// be open to everyone.
-	loadBalancerGroupManager = "kloudia-load-balancer"
+	loadBalancerGroupManager = "fjord-load-balancer"
 	// securityGroupSelector finds the users' groups and the load balancers'.
-	securityGroupSelector = managedByLabel + " in (kloudia, " + loadBalancerGroupManager + ")"
+	securityGroupSelector = managedByLabel + " in (fjord, " + loadBalancerGroupManager + ")"
 )
 
 // BuildSecurityGroupResource builds a group's kube-ovn SecurityGroup. Every rule allows, so they all have the
@@ -41,15 +41,15 @@ func BuildSecurityGroupResource(group domain.SecurityGroupDetail) map[string]any
 			egress = append(egress, rule)
 		}
 	}
-	manager := "kloudia"
+	manager := "fjord"
 	if group.OfLoadBalancer {
 		manager = loadBalancerGroupManager
 	}
 	resource := securityGroupReference(group.OVNName)
 	resource["metadata"].(map[string]any)["labels"] = map[string]any{
-		managedByLabel:                 manager,
-		"kloudia.io/project":           group.ProjectID,
-		"kloudia.io/security-group-id": group.ID,
+		managedByLabel:                     manager,
+		"fjord-cloud.io/project":           group.ProjectID,
+		"fjord-cloud.io/security-group-id": group.ID,
 	}
 	resource["spec"] = map[string]any{"ingressRules": ingress, "egressRules": egress}
 	return resource
@@ -115,13 +115,13 @@ func (p *NetworkProvisioner) SetVirtualMachineSecurityGroups(ctx context.Context
 	}); err != nil && !apierrors.IsNotFound(err) { // a VM that is off has no instance
 		return fmt.Errorf("patch vm instance: %w", err)
 	}
-	if err := p.applier.PatchPods(ctx, p.namespace, "kloudia.io/vm-id="+vm.ID, map[string]any{"metadata": metadata}); err != nil {
+	if err := p.applier.PatchPods(ctx, p.namespace, "fjord-cloud.io/vm-id="+vm.ID, map[string]any{"metadata": metadata}); err != nil {
 		return fmt.Errorf("patch launcher pod: %w", err)
 	}
 	return nil
 }
 
-// SyncSecurityGroups writes every group list returns to the cluster and deletes Kloudia's groups it does not
+// SyncSecurityGroups writes every group list returns to the cluster and deletes Fjord Cloud's groups it does not
 // return. It goes on after a failure and returns all of them. The cluster is listed before the database: a
 // group is saved before it is written to the cluster, so one created meanwhile is not taken for a leftover.
 func (p *NetworkProvisioner) SyncSecurityGroups(ctx context.Context, list func(ctx context.Context) ([]domain.SecurityGroupDetail, error)) error {

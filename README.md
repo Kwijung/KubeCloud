@@ -76,51 +76,51 @@ into each VM's root disk when the VM is created, so the flavor's root disk must 
 virtual size. An image that VMs still use cannot be deleted (409 `IMAGE_IN_USE`).
 
 The VM create endpoint persists a VM record and prepares the KubeVirt/CDI resource
-model. Set `KLOUDIA_KUBEVIRT_ENABLED=true` to apply generated `DataVolume` and
+model. Set `FJORD_KUBEVIRT_ENABLED=true` to apply generated `DataVolume` and
 `VirtualMachine` resources to Kubernetes. The delete endpoint removes KubeVirt
 resources first and then deletes the database record.
 
 KubeVirt provisioning settings:
 
 ```bash
-KLOUDIA_KUBEVIRT_ENABLED=true
+FJORD_KUBEVIRT_ENABLED=true
 KUBECONFIG=/home/cloudia/.kube/config
-KLOUDIA_KUBEVIRT_NAMESPACE=kloudia-vms
-KLOUDIA_KUBEVIRT_STORAGE_CLASS=test-delete
-KLOUDIA_OVN_EXTERNAL_NETWORK=ovn-vpc-external-network
+FJORD_KUBEVIRT_NAMESPACE=fjord-vms
+FJORD_KUBEVIRT_STORAGE_CLASS=test-delete
+FJORD_OVN_EXTERNAL_NETWORK=ovn-vpc-external-network
 # Ranges a VPC CIDR must not overlap. The default covers the Cilium pod, service and kube-ovn
 # internal ranges; add the node network when NAT egress uses it.
-KLOUDIA_RESERVED_CIDRS=10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16
+FJORD_RESERVED_CIDRS=10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16
 # DNS servers for VMs on a VPC subnet. A VPC cannot reach the cluster DNS service, so set a resolver the
 # VPC can reach (through the NAT gateway for public subnets). Empty keeps the cluster DNS.
-KLOUDIA_VM_DNS_SERVERS=10.0.0.2
+FJORD_VM_DNS_SERVERS=10.0.0.2
 # CoreDNS image of the DNS server each VPC gets, so its VMs find each other as <name>.vpc.internal. It passes other
-# names on to KLOUDIA_VM_DNS_SERVERS, or to the nodes' servers when that is empty. "none" removes the servers; VMs
-# then ask KLOUDIA_VM_DNS_SERVERS themselves from their next start on.
+# names on to FJORD_VM_DNS_SERVERS, or to the nodes' servers when that is empty. "none" removes the servers; VMs
+# then ask FJORD_VM_DNS_SERVERS themselves from their next start on.
 # Containers take over a changed server or address when they are restarted from the console or the API.
-KLOUDIA_VPC_DNS_IMAGE=registry.k8s.io/coredns/coredns:v1.12.1
+FJORD_VPC_DNS_IMAGE=registry.k8s.io/coredns/coredns:v1.12.1
 # The address VMs ask, in every VPC. Not a private one, and nothing VMs need may use it.
-KLOUDIA_VPC_DNS_ADDRESS=198.18.0.53
+FJORD_VPC_DNS_ADDRESS=198.18.0.53
 # Access mode of VM root disks. ReadWriteMany (needs a storage class that supports it, such as NFS) lets
 # KubeVirt live-migrate VMs; the default is ReadWriteOnce. Draining a node migrates VMs only if KubeVirt's
 # eviction strategy is LiveMigrate.
-KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE=ReadWriteOnce
+FJORD_KUBEVIRT_DISK_ACCESS_MODE=ReadWriteOnce
 # HAProxy image that runs a load balancer. Set it when the nodes cannot pull from Docker Hub.
-KLOUDIA_LOAD_BALANCER_IMAGE=docker.io/library/haproxy:3.4.10-alpine
+FJORD_LOAD_BALANCER_IMAGE=docker.io/library/haproxy:3.4.10-alpine
 # Containers run as Kata pods: the RuntimeClass they use, and the namespace they are in. Without the
 # RuntimeClass (deploy/kvirt/containers.yaml has one) or without VPCs there are no containers. That one runs them on
-# nodes with Kata and hardware virtualization, which you mark: kubectl label node NODE kloudia.io/kvm=true
+# nodes with Kata and hardware virtualization, which you mark: kubectl label node NODE fjord-cloud.io/kvm=true
 # Set serializeImagePulls: false in the kubelet configuration of these nodes. By default a node pulls one image at
 # a time, so an address that does not answer keeps every other container there from starting for minutes.
-KLOUDIA_CONTAINER_RUNTIME_CLASS=kata-qemu
-KLOUDIA_CONTAINER_NAMESPACE=kloudia-containers
+FJORD_CONTAINER_RUNTIME_CLASS=kata-qemu
+FJORD_CONTAINER_NAMESPACE=fjord-containers
 ```
 
 A VM on a subnet uses that subnet as its only NIC and as the launcher pod's default network, so the guest
 gets the subnet gateway as its default route over DHCP.
 
 A VPC takes a private CIDR from /16 to /28 (inside 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16)
-that must not overlap `KLOUDIA_RESERVED_CIDRS`; its subnets must fall inside it.
+that must not overlap `FJORD_RESERVED_CIDRS`; its subnets must fall inside it.
 
 Subnets can be `private` (isolated) or `public` (outbound SNAT egress via a kube-ovn VPC NAT gateway). Public subnets require kube-ovn's VPC NAT gateway feature and an external provider network configured at the infra layer.
 
@@ -138,7 +138,7 @@ Run the Postgres-backed store integration test:
 
 ```bash
 cd backend
-KLOUDIA_STORE_TEST_DATABASE_URL='postgres://kloudia:kloudia@localhost:5432/kloudia?sslmode=disable' go test ./internal/store
+FJORD_STORE_TEST_DATABASE_URL='postgres://fjord:fjord@localhost:5432/fjord?sslmode=disable' go test ./internal/store
 ```
 
 Run the e2e tests against a cluster that runs Fjord Cloud. They create VPCs, VMs and floating IPs in the
@@ -146,15 +146,15 @@ Run the e2e tests against a cluster that runs Fjord Cloud. They create VPCs, VMs
 
 ```bash
 cd backend
-KLOUDIA_E2E_API=http://<kloudia address>/api/v1 KUBECONFIG=<cluster kubeconfig> \
+FJORD_E2E_API=http://<Fjord Cloud address>/api/v1 KUBECONFIG=<cluster kubeconfig> \
   go test -tags e2e ./e2e -run 'TestLoadBalancer$' -v -count=1 -timeout 45m
 ```
 
 - Leave out `-run` to run all of them. A run that hits `-timeout` or is interrupted leaves its resources behind.
-- `KLOUDIA_E2E_API`: without it the tests are skipped.
+- `FJORD_E2E_API`: without it the tests are skipped.
 - `KUBECONFIG`: must be able to read Fjord Cloud's objects in the cluster. `TestLoadBalancer` also reads pod logs and
   deletes the pod of its own load balancer.
-- `KLOUDIA_E2E_DISK_ACCESS_MODE`: the access mode root disks must have. Empty skips that check.
+- `FJORD_E2E_DISK_ACCESS_MODE`: the access mode root disks must have. Empty skips that check.
 - `TestLoadBalancer` starts three small VMs. It and `TestFloatingIPs` are skipped when the cluster has no
   floating IP range.
 
@@ -163,15 +163,15 @@ KLOUDIA_E2E_API=http://<kloudia address>/api/v1 KUBECONFIG=<cluster kubeconfig> 
 Every push to any branch runs the tests, including the store tests against Postgres, and the console build
 (`.github/workflows/ci.yml`). When they pass, CI pushes linux/amd64 images tagged with the full commit hash:
 
-- `ghcr.io/vldskj/kloudia-api:<commit>`
-- `ghcr.io/vldskj/kloudia-web:<commit>`
+- `ghcr.io/vldskj/fjord-api:<commit>`
+- `ghcr.io/vldskj/fjord-web:<commit>`
 
 There is no `latest` or `dev` tag. An API image from CI reports its commit as `version` in `/api/v1/health`.
 The e2e tests need a real cluster and do not run in CI.
 
 ## Deploying to the kvirt Cluster
 
-`deploy/kvirt` holds the settings of http://192.168.140.99 on top of `deploy/dev/kloudia.yaml`. When a commit on
+`deploy/kvirt` holds the settings of http://192.168.140.99 on top of `deploy/dev/fjord.yaml`. When a commit on
 `main` passes CI and its images are pushed, CI renders these manifests with its hash and commits them to the
 `deploy` branch. Flux (`deploy/flux/kvirt.yaml`), once installed and connected, applies that branch to the cluster.
 Undo a deploy with `git revert` on `main`. If that takes a feature with database tables away, CI refuses to
@@ -197,9 +197,9 @@ kubectl apply -k deploy/kvirt
 ```
 
 A starting API changes the database schema, and an older image may not run on the new one. The API therefore
-starts only after a backup is written to the volume `kloudia-postgres-backup`; there is a daily one too. Postgres
+starts only after a backup is written to the volume `fjord-postgres-backup`; there is a daily one too. Postgres
 and the namespaces are not part of `deploy/kvirt`. The API reads the database password from the Secret
-`kloudia-postgres`, which is only in the cluster.
+`fjord-postgres`, which is only in the cluster.
 
 ## Test Cluster Development
 
@@ -207,7 +207,7 @@ The current test cluster runs on `cloudia@192.168.160.81`. Dev-only cluster
 manifests are in `deploy/dev`:
 
 ```bash
-kubectl apply -f deploy/dev/kloudia-namespaces.yaml
+kubectl apply -f deploy/dev/fjord-namespaces.yaml
 kubectl apply -f deploy/dev/postgres.yaml
 ```
 
@@ -215,14 +215,14 @@ On the control-plane VM, the backend can run against the cluster Postgres throug
 a local port-forward:
 
 ```bash
-kubectl -n kloudia-system port-forward svc/kloudia-postgres 15432:5432
-DATABASE_URL='postgres://kloudia:kloudia@127.0.0.1:15432/kloudia?sslmode=disable' \
-KLOUDIA_API_ADDR='0.0.0.0:8080' \
-KLOUDIA_KUBEVIRT_ENABLED=true \
+kubectl -n fjord-system port-forward svc/fjord-postgres 15432:5432
+DATABASE_URL='postgres://fjord:fjord@127.0.0.1:15432/fjord?sslmode=disable' \
+FJORD_API_ADDR='0.0.0.0:8080' \
+FJORD_KUBEVIRT_ENABLED=true \
 KUBECONFIG=/home/cloudia/.kube/config \
-KLOUDIA_KUBEVIRT_NAMESPACE=kloudia-vms \
-KLOUDIA_KUBEVIRT_STORAGE_CLASS=test-delete \
-./kloudia-api
+FJORD_KUBEVIRT_NAMESPACE=fjord-vms \
+FJORD_KUBEVIRT_STORAGE_CLASS=test-delete \
+./fjord-api
 ```
 
 The API creates real KubeVirt/CDI resources, but VM status is not yet reconciled

@@ -11,7 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 var (
@@ -33,11 +33,11 @@ func (r *StatusReader) VirtualMachineIPs(ctx context.Context, projectID string) 
 	if r == nil || r.client == nil {
 		return nil, nil
 	}
-	list, err := r.client.Resource(vmInstances).Namespace(r.namespace).List(ctx, metav1.ListOptions{LabelSelector: "kloudia.io/project=" + projectID})
+	list, err := r.client.Resource(vmInstances).Namespace(r.namespace).List(ctx, metav1.ListOptions{LabelSelector: "fjord-cloud.io/project=" + projectID})
 	if err != nil {
 		return nil, err
 	}
-	pods, err := r.client.Resource(corePods).Namespace(r.namespace).List(ctx, metav1.ListOptions{LabelSelector: "kubevirt.io=virt-launcher,kloudia.io/project=" + projectID})
+	pods, err := r.client.Resource(corePods).Namespace(r.namespace).List(ctx, metav1.ListOptions{LabelSelector: "kubevirt.io=virt-launcher,fjord-cloud.io/project=" + projectID})
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func (r *StatusReader) SecurityGroupsInUse(ctx context.Context, projectID string
 	if r == nil || r.client == nil {
 		return false, nil
 	}
-	list, err := r.client.Resource(vmInstances).Namespace(r.namespace).List(ctx, metav1.ListOptions{LabelSelector: "kloudia.io/project=" + projectID})
+	list, err := r.client.Resource(vmInstances).Namespace(r.namespace).List(ctx, metav1.ListOptions{LabelSelector: "fjord-cloud.io/project=" + projectID})
 	if err != nil {
 		return false, err
 	}
@@ -165,7 +165,7 @@ func (r *StatusReader) GetSubnetStatus(ctx context.Context, subnet domain.Subnet
 // egressGatewayStatus is the state of a VPC's node egress gateway, which a public subnet needs to get out. A
 // VPC without one (the eip egress mode) is Ready here; its NAT gateway is kube-ovn's to report.
 func (r *StatusReader) egressGatewayStatus(ctx context.Context, networkID string) (string, string, error) {
-	selector := metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=egress-gateway,kloudia.io/network-id=" + networkID}
+	selector := metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=egress-gateway,fjord-cloud.io/network-id=" + networkID}
 	list, err := r.client.Resource(deployments).Namespace(r.namespace).List(ctx, selector)
 	if err != nil {
 		return "Ready", "", err

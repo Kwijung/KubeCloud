@@ -204,7 +204,7 @@ func (a *DynamicApplier) DeleteAndWait(ctx context.Context, resource map[string]
 		// starts, and cleans it up only on its next change.
 		if time.Since(nudged) >= deleteNudgeInterval {
 			nudged = time.Now()
-			patch := fmt.Sprintf(`{"metadata":{"annotations":{"kloudia.io/delete-retry":"%d"}}}`, nudged.UnixNano())
+			patch := fmt.Sprintf(`{"metadata":{"annotations":{"fjord-cloud.io/delete-retry":"%d"}}}`, nudged.UnixNano())
 			if _, err := resourceClient.Patch(ctx, name, types.MergePatchType, []byte(patch), v1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				return err
 			}

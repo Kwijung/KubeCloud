@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	"github.com/kloudia/kloudia/backend/internal/kubevirt"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/kubevirt"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 // The fake store's snapshot methods follow the Postgres store's rules.
@@ -490,7 +490,7 @@ func TestMissingSnapshotDoesNotHoldVolume(t *testing.T) {
 	}
 }
 
-// Restoring reads the cluster even for a snapshot once seen ready: one deleted behind kloudia's back would
+// Restoring reads the cluster even for a snapshot once seen ready: one deleted behind Fjord Cloud's back would
 // leave a volume stuck creating that neither it nor the snapshot could be deleted past.
 func TestRestoreRechecksSnapshotInCluster(t *testing.T) {
 	e := newSnapEnv()

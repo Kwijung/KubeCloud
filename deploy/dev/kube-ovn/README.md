@@ -1,6 +1,6 @@
 # kube-ovn and Multus for a dev cluster
 
-Kloudia VPCs need Multus and kube-ovn running as a secondary CNI next to Cilium. Cilium must run with
+Fjord Cloud VPCs need Multus and kube-ovn running as a secondary CNI next to Cilium. Cilium must run with
 `cni-exclusive=false` so the Multus config is not removed.
 
 ```bash
@@ -24,14 +24,14 @@ Adjust before applying:
 - `values.yaml`: `networking.IFACE` is the node uplink NIC.
 - `external-network.sh`: the NIC, network and gateway default to the node's own; `--interface`, `--cidr` and
   `--gateway` choose another network. Nothing else on the network may use the two ranges.
-  - `--floating-ips`: the addresses users get. Give the API the same range as `KLOUDIA_FLOATING_IP_RANGE`; the
+  - `--floating-ips`: the addresses users get. Give the API the same range as `FJORD_FLOATING_IP_RANGE`; the
     script prints it. On a cluster that already has an external network, choose addresses no EIP uses yet
-    (`kubectl get iptables-eips`): Kloudia does not see those.
-  - `--gateways`: addresses the gateways use themselves. With `KLOUDIA_EGRESS_MODE=node`, one per VPC that has
+    (`kubectl get iptables-eips`): Fjord Cloud does not see those.
+  - `--gateways`: addresses the gateways use themselves. With `FJORD_EGRESS_MODE=node`, one per VPC that has
     a floating IP. With `eip`, one per VPC with a public subnet and one more per public subnet.
 
-Then run the API with `KLOUDIA_NETWORK_PROVISIONING_ENABLED=true`, add the node network to
-`KLOUDIA_RESERVED_CIDRS`, and set `KLOUDIA_VM_DNS_SERVERS` to a resolver the VPC can reach.
+Then run the API with `FJORD_NETWORK_PROVISIONING_ENABLED=true`, add the node network to
+`FJORD_RESERVED_CIDRS`, and set `FJORD_VM_DNS_SERVERS` to a resolver the VPC can reach.
 
 The control plane needs room for ovn-central and the per-node ovs-ovn and kube-ovn-cni pods (several hundred
 MiB of memory requests). A 2 vCPU / 4GB control plane that also runs the KubeVirt control pods is too small.

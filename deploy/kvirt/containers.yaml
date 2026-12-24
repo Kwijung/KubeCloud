@@ -11,4 +11,4 @@ overhead:
     memory: 320Mi
 scheduling:
   nodeSelector:
-    kloudia.io/kvm: "true"
+    fjord-cloud.io/kvm: "true"

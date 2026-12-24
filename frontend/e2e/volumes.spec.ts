@@ -11,8 +11,8 @@ let vmId = "";
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    window.localStorage.setItem("kloudia-language", "ko");
-    window.localStorage.setItem("kloudia-admin-mode", "false");
+    window.localStorage.setItem("fjord-language", "ko");
+    window.localStorage.setItem("fjord-admin-mode", "false");
   });
 });
 

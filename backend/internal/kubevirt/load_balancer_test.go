@@ -18,12 +18,12 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	clienttesting "k8s.io/client-go/testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func testLoadBalancer() domain.LoadBalancer {
 	return domain.LoadBalancer{
-		ID: "lb-1", ProjectID: "data", SubnetID: "a", Name: "web", PrivateIP: "10.0.0.252", OVNName: "kloudia-lb-1",
+		ID: "lb-1", ProjectID: "data", SubnetID: "a", Name: "web", PrivateIP: "10.0.0.252", OVNName: "fjord-lb-1",
 		Listeners: []domain.LoadBalancerListener{{
 			Port: 80, TargetPort: 8080, Algorithm: domain.AlgorithmRoundRobin, AllowedCIDRs: []string{"10.0.0.0/8"},
 			Targets: []domain.LoadBalancerTarget{{VMID: "data-vm-a", PrivateIP: "10.0.0.5"}},
@@ -39,7 +39,7 @@ func lbSubnet(kind string) domain.Subnet {
 
 // lbProvisioner has these load balancer addresses in the database for every subnet.
 func lbProvisioner(applier Applier, ips ...string) *NetworkProvisioner {
-	p := NewNetworkProvisioner("kloudia-vms", "external", applier)
+	p := NewNetworkProvisioner("fjord-vms", "external", applier)
 	p.UseLoadBalancers("haproxy:test", func(context.Context, string) ([]string, error) { return ips, nil })
 	return p
 }
@@ -50,16 +50,16 @@ func excludeIPs(resource map[string]any) any {
 
 func TestLoadBalancerDeploymentIsConfined(t *testing.T) {
 	lb, subnet := testLoadBalancer(), lbSubnet("private")
-	deployment := buildLoadBalancerDeployment("kloudia-vms", "haproxy:test", lb, subnet)
+	deployment := buildLoadBalancerDeployment("fjord-vms", "haproxy:test", lb, subnet)
 	template := deployment["spec"].(map[string]any)["template"].(map[string]any)
 
-	prefix := nadProvider("kloudia-vms", subnet) + ".kubernetes.io/"
+	prefix := nadProvider("fjord-vms", subnet) + ".kubernetes.io/"
 	annotations := template["metadata"].(map[string]any)["annotations"]
 	if want := map[string]any{
-		"v1.multus-cni.io/default-network": "kloudia-vms/" + subnet.NADName, // instead of the cluster pod network
+		"v1.multus-cni.io/default-network": "fjord-vms/" + subnet.NADName, // instead of the cluster pod network
 		prefix + "ip_address":              "10.0.0.252",
-		prefix + "mac_address":             fixedMAC("kloudia-lb-1"),
-		prefix + "security_groups":         "kloudia-lb-1",
+		prefix + "mac_address":             fixedMAC("fjord-lb-1"),
+		prefix + "security_groups":         "fjord-lb-1",
 		prefix + "port_security":           "true",
 	}; !reflect.DeepEqual(annotations, want) {
 		t.Errorf("annotations\n got %v\nwant %v", annotations, want)
@@ -96,9 +96,9 @@ func TestLoadBalancerDeploymentIsConfined(t *testing.T) {
 // A changed template restarts the pod, which cuts every connection, so nothing about the listeners may be in it.
 func TestLoadBalancerDeploymentDoesNotDependOnListeners(t *testing.T) {
 	lb := testLoadBalancer()
-	before := buildLoadBalancerDeployment("kloudia-vms", "haproxy:test", lb, lbSubnet("private"))
+	before := buildLoadBalancerDeployment("fjord-vms", "haproxy:test", lb, lbSubnet("private"))
 	lb.Listeners[0].Port, lb.Listeners[0].Targets, lb.Name = 443, nil, "renamed"
-	if after := buildLoadBalancerDeployment("kloudia-vms", "haproxy:test", lb, lbSubnet("private")); !reflect.DeepEqual(before, after) {
+	if after := buildLoadBalancerDeployment("fjord-vms", "haproxy:test", lb, lbSubnet("private")); !reflect.DeepEqual(before, after) {
 		t.Errorf("before %v\nafter %v", before, after)
 	}
 }
@@ -117,14 +117,14 @@ func TestSubnetKeepsLoadBalancerAddresses(t *testing.T) {
 	} {
 		applier := &recordingApplier{}
 		subnet := lbSubnet(tc.kind)
-		if err := lbProvisioner(applier, tc.ips...).CreateSubnet(ctx, "kloudia-vpc-x", subnet, []domain.Subnet{subnet}); err != nil {
+		if err := lbProvisioner(applier, tc.ips...).CreateSubnet(ctx, "fjord-vpc-x", subnet, []domain.Subnet{subnet}); err != nil {
 			t.Fatal(err)
 		}
 		if got := excludeIPs(applier.resources[0]); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s subnet with %v: excludeIps %v, want %v", tc.kind, tc.ips, got, tc.want)
 		}
 	}
-	if _, ok := BuildSubnetResource("kloudia-vms", "kloudia-vpc-x", lbSubnet("private"))["spec"].(map[string]any)["excludeIps"]; ok {
+	if _, ok := BuildSubnetResource("fjord-vms", "fjord-vpc-x", lbSubnet("private"))["spec"].(map[string]any)["excludeIps"]; ok {
 		t.Error("a private subnet without load balancers must be written as before, without excludeIps")
 	}
 }
@@ -133,7 +133,7 @@ func TestAttachFloatingIPKeepsLoadBalancerAddresses(t *testing.T) {
 	applier := &recordingApplier{}
 	p := lbProvisioner(applier, "10.0.0.252")
 	p.UseNodeEgress("image", nil, nil)
-	if err := p.AttachFloatingIP(context.Background(), "kloudia-vpc-x", attachedIP("a", "172.31.50.243", "10.0.0.5"), []domain.Subnet{lbSubnet("public")}); err != nil {
+	if err := p.AttachFloatingIP(context.Background(), "fjord-vpc-x", attachedIP("a", "172.31.50.243", "10.0.0.5"), []domain.Subnet{lbSubnet("public")}); err != nil {
 		t.Fatal(err)
 	}
 	name := lbSubnet("public").OVNSubnetName + " "
@@ -148,16 +148,16 @@ func TestSubnetIsNotWrittenWhenLoadBalancersCannotBeRead(t *testing.T) {
 	subnet := lbSubnet("public")
 	for name, run := range map[string]func(p *NetworkProvisioner) error{
 		"create subnet": func(p *NetworkProvisioner) error {
-			return p.CreateSubnet(ctx, "kloudia-vpc-x", subnet, []domain.Subnet{subnet})
+			return p.CreateSubnet(ctx, "fjord-vpc-x", subnet, []domain.Subnet{subnet})
 		},
 		"attach floating ip": func(p *NetworkProvisioner) error {
-			return p.AttachFloatingIP(ctx, "kloudia-vpc-x", attachedIP("a", "172.31.50.243", "10.0.0.5"), []domain.Subnet{subnet})
+			return p.AttachFloatingIP(ctx, "fjord-vpc-x", attachedIP("a", "172.31.50.243", "10.0.0.5"), []domain.Subnet{subnet})
 		},
-		"apply load balancer":  func(p *NetworkProvisioner) error { return p.ApplyLoadBalancer(ctx, lb, subnet, "kloudia-vpc-x") },
-		"delete load balancer": func(p *NetworkProvisioner) error { return p.DeleteLoadBalancer(ctx, lb, subnet, "kloudia-vpc-x") },
+		"apply load balancer":  func(p *NetworkProvisioner) error { return p.ApplyLoadBalancer(ctx, lb, subnet, "fjord-vpc-x") },
+		"delete load balancer": func(p *NetworkProvisioner) error { return p.DeleteLoadBalancer(ctx, lb, subnet, "fjord-vpc-x") },
 	} {
 		applier, down := &recordingApplier{}, errors.New("database down")
-		p := NewNetworkProvisioner("kloudia-vms", "external", applier)
+		p := NewNetworkProvisioner("fjord-vms", "external", applier)
 		p.UseNodeEgress("image", nil, nil)
 		p.UseLoadBalancers("haproxy:test", func(context.Context, string) ([]string, error) { return nil, down })
 		if err := run(p); !errors.Is(err, down) {
@@ -174,13 +174,13 @@ func TestApplyLoadBalancerOrder(t *testing.T) {
 	lb, subnet := testLoadBalancer(), lbSubnet("private")
 	// The new load balancer's own address counts whether or not the database has it already.
 	p := lbProvisioner(applier, "10.0.0.250")
-	if err := p.ApplyLoadBalancer(context.Background(), lb, subnet, "kloudia-vpc-x"); err != nil {
+	if err := p.ApplyLoadBalancer(context.Background(), lb, subnet, "fjord-vpc-x"); err != nil {
 		t.Fatal(err)
 	}
 	// The address is reserved and guarded before a pod takes it.
 	if want := []string{
-		"patch Subnet/" + subnet.OVNSubnetName, "apply SecurityGroup/kloudia-lb-1", "apply ConfigMap/kloudia-lb-1",
-		"apply Deployment/kloudia-lb-1", "patch pods kloudia.io/load-balancer-id=lb-1",
+		"patch Subnet/" + subnet.OVNSubnetName, "apply SecurityGroup/fjord-lb-1", "apply ConfigMap/fjord-lb-1",
+		"apply Deployment/fjord-lb-1", "patch pods fjord-cloud.io/load-balancer-id=lb-1",
 	}; !reflect.DeepEqual(applier.calls, want) {
 		t.Fatalf("calls\n got %v\nwant %v", applier.calls, want)
 	}
@@ -191,11 +191,11 @@ func TestApplyLoadBalancerOrder(t *testing.T) {
 		t.Errorf("config map holds %v", got)
 	}
 	hash := func(a *recordingApplier) any {
-		return a.patchedPods[0].patch["metadata"].(map[string]any)["annotations"].(map[string]any)["kloudia.io/config-hash"]
+		return a.patchedPods[0].patch["metadata"].(map[string]any)["annotations"].(map[string]any)["fjord-cloud.io/config-hash"]
 	}
 	first := hash(applier)
 	again := &recordingApplier{}
-	if err := lbProvisioner(again, "10.0.0.252").ApplyLoadBalancer(context.Background(), lb, subnet, "kloudia-vpc-x"); err != nil {
+	if err := lbProvisioner(again, "10.0.0.252").ApplyLoadBalancer(context.Background(), lb, subnet, "fjord-vpc-x"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := excludeIPs(again.patchedResources[0]), []any{"10.0.0.252"}; !reflect.DeepEqual(got, want) {
@@ -206,7 +206,7 @@ func TestApplyLoadBalancerOrder(t *testing.T) {
 	}
 	lb.Listeners[0].Algorithm = domain.AlgorithmSourceIP
 	changed := &recordingApplier{}
-	if err := lbProvisioner(changed).ApplyLoadBalancer(context.Background(), lb, subnet, "kloudia-vpc-x"); err != nil {
+	if err := lbProvisioner(changed).ApplyLoadBalancer(context.Background(), lb, subnet, "fjord-vpc-x"); err != nil {
 		t.Fatal(err)
 	}
 	if hash(changed) == first {
@@ -216,12 +216,12 @@ func TestApplyLoadBalancerOrder(t *testing.T) {
 
 func TestApplyLoadBalancerRefuses(t *testing.T) {
 	ctx, applier := context.Background(), &recordingApplier{}
-	if err := NewNetworkProvisioner("kloudia-vms", "external", applier).ApplyLoadBalancer(ctx, testLoadBalancer(), lbSubnet("private"), "kloudia-vpc-x"); err == nil {
+	if err := NewNetworkProvisioner("fjord-vms", "external", applier).ApplyLoadBalancer(ctx, testLoadBalancer(), lbSubnet("private"), "fjord-vpc-x"); err == nil {
 		t.Error("applied without an image")
 	}
 	lb := testLoadBalancer()
 	lb.PrivateIP = "10.0.0.252\n  server x 1.2.3.4:80"
-	if err := lbProvisioner(applier).ApplyLoadBalancer(ctx, lb, lbSubnet("private"), "kloudia-vpc-x"); err == nil {
+	if err := lbProvisioner(applier).ApplyLoadBalancer(ctx, lb, lbSubnet("private"), "fjord-vpc-x"); err == nil {
 		t.Error("applied an address that is not one")
 	}
 	if len(applier.calls) != 0 {
@@ -234,11 +234,11 @@ func TestDeleteLoadBalancerWaitsForPod(t *testing.T) {
 	applier := &recordingApplier{}
 	// The database may still have the load balancer.
 	p := lbProvisioner(applier, "10.0.0.250", "10.0.0.252")
-	if err := p.DeleteLoadBalancer(ctx, lb, subnet, "kloudia-vpc-x"); err != nil {
+	if err := p.DeleteLoadBalancer(ctx, lb, subnet, "fjord-vpc-x"); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{
-		"delete and wait Deployment/kloudia-lb-1", "delete ConfigMap/kloudia-lb-1", "delete SecurityGroup/kloudia-lb-1",
+		"delete and wait Deployment/fjord-lb-1", "delete ConfigMap/fjord-lb-1", "delete SecurityGroup/fjord-lb-1",
 		"patch Subnet/" + subnet.OVNSubnetName,
 	}; !reflect.DeepEqual(applier.calls, want) {
 		t.Fatalf("calls\n got %v\nwant %v", applier.calls, want)
@@ -249,7 +249,7 @@ func TestDeleteLoadBalancerWaitsForPod(t *testing.T) {
 
 	// The last one of a private subnet leaves it as it was: a null in a merge patch removes the field.
 	applier = &recordingApplier{}
-	if err := lbProvisioner(applier, "10.0.0.252").DeleteLoadBalancer(ctx, lb, lbSubnet("private"), "kloudia-vpc-x"); err != nil {
+	if err := lbProvisioner(applier, "10.0.0.252").DeleteLoadBalancer(ctx, lb, lbSubnet("private"), "fjord-vpc-x"); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := json.Marshal(applier.patchedResources[0]["spec"]); string(raw) != `{"excludeIps":null}` {
@@ -258,23 +258,23 @@ func TestDeleteLoadBalancerWaitsForPod(t *testing.T) {
 
 	// While the pod is there its address stays reserved and its group stays in place.
 	applier = &recordingApplier{deleteErr: errors.New("still there")}
-	if err := lbProvisioner(applier).DeleteLoadBalancer(ctx, lb, subnet, "kloudia-vpc-x"); err == nil || len(applier.calls) != 0 {
+	if err := lbProvisioner(applier).DeleteLoadBalancer(ctx, lb, subnet, "fjord-vpc-x"); err == nil || len(applier.calls) != 0 {
 		t.Errorf("%v, calls %v", err, applier.calls)
 	}
 
 	gone := apierrors.NewNotFound(schema.GroupResource{}, subnet.OVNSubnetName)
-	if err := lbProvisioner(&recordingApplier{patchErr: gone}).DeleteLoadBalancer(ctx, lb, subnet, "kloudia-vpc-x"); err != nil {
+	if err := lbProvisioner(&recordingApplier{patchErr: gone}).DeleteLoadBalancer(ctx, lb, subnet, "fjord-vpc-x"); err != nil {
 		t.Errorf("a subnet that is already gone: %v", err)
 	}
-	if err := lbProvisioner(&recordingApplier{patchErr: errors.New("boom")}).DeleteLoadBalancer(ctx, lb, subnet, "kloudia-vpc-x"); err == nil {
+	if err := lbProvisioner(&recordingApplier{patchErr: errors.New("boom")}).DeleteLoadBalancer(ctx, lb, subnet, "fjord-vpc-x"); err == nil {
 		t.Error("the address is still reserved, but the delete succeeded")
 	}
 }
 
 // Deleting a Deployment normally returns while its pods still run.
 func TestDeleteAndWaitKeepsADeploymentUntilItsPodsAreGone(t *testing.T) {
-	ref := loadBalancerRef("apps/v1", "Deployment", "kloudia-vms", testLoadBalancer())
-	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), clusterObject("apps/v1", "Deployment", "kloudia-vms", "kloudia-lb-1", nil, nil))
+	ref := loadBalancerRef("apps/v1", "Deployment", "fjord-vms", testLoadBalancer())
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), clusterObject("apps/v1", "Deployment", "fjord-vms", "fjord-lb-1", nil, nil))
 	if err := (&DynamicApplier{client: client}).DeleteAndWait(context.Background(), ref, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -291,26 +291,26 @@ func TestDeleteAndWaitKeepsADeploymentUntilItsPodsAreGone(t *testing.T) {
 
 // An update of a Deployment that is going away succeeds, and then there is no pod.
 func TestApplyFailsWhileADeploymentIsBeingDeleted(t *testing.T) {
-	deleting := clusterObject("apps/v1", "Deployment", "kloudia-vms", "kloudia-lb-1", nil, nil)
+	deleting := clusterObject("apps/v1", "Deployment", "fjord-vms", "fjord-lb-1", nil, nil)
 	now := metav1.Now()
 	deleting.SetDeletionTimestamp(&now)
 	deleting.SetFinalizers([]string{"foregroundDeletion"})
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), deleting)
-	resource := buildLoadBalancerDeployment("kloudia-vms", "haproxy:test", testLoadBalancer(), lbSubnet("private"))
+	resource := buildLoadBalancerDeployment("fjord-vms", "haproxy:test", testLoadBalancer(), lbSubnet("private"))
 	if err := (&DynamicApplier{client: client}).Apply(context.Background(), resource); err == nil || !strings.Contains(err.Error(), "still being deleted") {
 		t.Errorf("apply: %v", err)
 	}
 }
 
 func TestSyncSecurityGroupsKeepsLoadBalancerGroups(t *testing.T) {
-	applier := &recordingApplier{securityGroups: []string{"kloudia-lb-1", "kloudia-lb-gone"}}
+	applier := &recordingApplier{securityGroups: []string{"fjord-lb-1", "fjord-lb-gone"}}
 	err := lbProvisioner(applier).SyncSecurityGroups(context.Background(), func(context.Context) ([]domain.SecurityGroupDetail, error) {
 		return []domain.SecurityGroupDetail{testLoadBalancer().SecurityGroup()}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"apply SecurityGroup/kloudia-lb-1", "delete SecurityGroup/kloudia-lb-gone"}; !reflect.DeepEqual(applier.calls, want) {
+	if want := []string{"apply SecurityGroup/fjord-lb-1", "delete SecurityGroup/fjord-lb-gone"}; !reflect.DeepEqual(applier.calls, want) {
 		t.Errorf("calls %v, want %v", applier.calls, want)
 	}
 }
@@ -318,7 +318,7 @@ func TestSyncSecurityGroupsKeepsLoadBalancerGroups(t *testing.T) {
 // Versions from before load balancers delete, at startup, every group this selector finds that they do not know.
 // Without its group a load balancer is open to everyone.
 func TestOlderVersionsDoNotSeeLoadBalancerGroups(t *testing.T) {
-	users, err := k8slabels.Parse("app.kubernetes.io/managed-by=kloudia")
+	users, err := k8slabels.Parse("app.kubernetes.io/managed-by=fjord")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestOlderVersionsDoNotSeeLoadBalancerGroups(t *testing.T) {
 	if matches(testLoadBalancer().SecurityGroup()) {
 		t.Error("the users' groups selector matches a load balancer's group")
 	}
-	if !matches(domain.SecurityGroupDetail{SecurityGroup: domain.SecurityGroup{ID: "sg-1", OVNName: "kloudia-sg-1"}}) {
+	if !matches(domain.SecurityGroupDetail{SecurityGroup: domain.SecurityGroup{ID: "sg-1", OVNName: "fjord-sg-1"}}) {
 		t.Error("the users' groups selector does not match a user's group")
 	}
 }
@@ -406,9 +406,9 @@ func TestSubnetAddresses(t *testing.T) {
 		return o
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{ovnIPs: "IPList"},
-		ip("vm-a", "kloudia-subnet-a", "10.0.0.2"), ip("vm-b", "kloudia-subnet-a", "10.0.0.3"),
-		ip("starting", "kloudia-subnet-a", ""), ip("other", "kloudia-subnet-b", "10.0.0.4"))
-	got, err := NewStatusReader("kloudia-vms", "", client).SubnetAddresses(context.Background(), domain.Subnet{OVNSubnetName: "kloudia-subnet-a"})
+		ip("vm-a", "fjord-subnet-a", "10.0.0.2"), ip("vm-b", "fjord-subnet-a", "10.0.0.3"),
+		ip("starting", "fjord-subnet-a", ""), ip("other", "fjord-subnet-b", "10.0.0.4"))
+	got, err := NewStatusReader("fjord-vms", "", client).SubnetAddresses(context.Background(), domain.Subnet{OVNSubnetName: "fjord-subnet-a"})
 	if want := map[string]bool{"10.0.0.2": true, "10.0.0.3": true}; err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("addresses %v %v, want %v", got, err, want)
 	}

@@ -116,7 +116,7 @@ func newLBCluster(t *testing.T, e *env) lbCluster {
 // pods lists the pods of a load balancer, those shutting down included.
 func (c lbCluster) pods(t *testing.T, lbID string) []corev1.Pod {
 	t.Helper()
-	list, err := c.core.CoreV1().Pods(vmNamespace).List(context.Background(), metav1.ListOptions{LabelSelector: "kloudia.io/load-balancer-id=" + lbID})
+	list, err := c.core.CoreV1().Pods(vmNamespace).List(context.Background(), metav1.ListOptions{LabelSelector: "fjord-cloud.io/load-balancer-id=" + lbID})
 	if err != nil {
 		t.Fatalf("list pods of %s: %v", lbID, err)
 	}
@@ -170,7 +170,7 @@ func (c lbCluster) checkLog(t *testing.T, lbID string) {
 func (c lbCluster) traces(t *testing.T, lb lbView, subnetID string) []string {
 	t.Helper()
 	found := []string{}
-	name := "kloudia-" + lb.ID
+	name := "fjord-" + lb.ID
 	for _, o := range []struct {
 		kind, namespace string
 		gvr             schema.GroupVersionResource
@@ -191,7 +191,7 @@ func (c lbCluster) traces(t *testing.T, lb lbView, subnetID string) []string {
 func (c lbCluster) addressTraces(t *testing.T, address, subnetID string) []string {
 	t.Helper()
 	found := []string{}
-	subnetName := "kloudia-subnet-" + subnetID
+	subnetName := "fjord-subnet-" + subnetID
 	ips, err := c.kube.Resource(gvrOVNIP).List(context.Background(), metav1.ListOptions{})
 	if err != nil {
 		t.Fatalf("list ip records: %v", err)
@@ -218,7 +218,7 @@ func (c lbCluster) addressTraces(t *testing.T, address, subnetID string) []strin
 func (c lbCluster) waitSubnetGone(t *testing.T, subnetID string) {
 	t.Helper()
 	within(t, time.Minute, "subnet "+subnetID+" to leave the cluster", func() (bool, string) {
-		_, err := c.get(t, gvrSubnet, "", "kloudia-subnet-"+subnetID)
+		_, err := c.get(t, gvrSubnet, "", "fjord-subnet-"+subnetID)
 		return apierrors.IsNotFound(err), fmt.Sprint(err)
 	})
 }

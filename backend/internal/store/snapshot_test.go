@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func noSnapshotCluster(domain.Snapshot) error { return nil }

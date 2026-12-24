@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 var (
@@ -204,7 +204,7 @@ func (p *Postgres) AttachFloatingIP(ctx context.Context, projectID, id string, t
 	if before.Target != nil {
 		return domain.FloatingIP{}, ErrFloatingIPAttached
 	}
-	target.OVNName = "kloudia-fip-" + strings.ReplaceAll(before.Address, ".", "-")
+	target.OVNName = "fjord-fip-" + strings.ReplaceAll(before.Address, ".", "-")
 	// Locked, so the target cannot be deleted before the attachment is saved.
 	table := map[string]string{
 		domain.FloatingIPTargetVM: "virtual_machines", domain.FloatingIPTargetLoadBalancer: "load_balancers", domain.FloatingIPTargetContainer: "containers",

@@ -124,12 +124,12 @@ func TestInboundAllowed(t *testing.T) {
 }
 
 func TestLoadBalancerSecurityGroup(t *testing.T) {
-	lb := LoadBalancer{ID: "lb-1", ProjectID: "p", NetworkID: "n", Name: "web", OVNName: "kloudia-lb-1", Listeners: []LoadBalancerListener{
+	lb := LoadBalancer{ID: "lb-1", ProjectID: "p", NetworkID: "n", Name: "web", OVNName: "fjord-lb-1", Listeners: []LoadBalancerListener{
 		{Port: 80, AllowedCIDRs: []string{"0.0.0.0/0"}},
 		{Port: 443, AllowedCIDRs: []string{"10.0.0.0/8", "192.168.0.0/16"}},
 	}}
 	g := lb.SecurityGroup()
-	if g.OVNName != "kloudia-lb-1" || g.NetworkID != "n" || g.InboundRuleCount != 3 || g.OutboundRuleCount != 1 || len(g.Rules) != 4 {
+	if g.OVNName != "fjord-lb-1" || g.NetworkID != "n" || g.InboundRuleCount != 3 || g.OutboundRuleCount != 1 || len(g.Rules) != 4 {
 		t.Fatalf("group %+v", g)
 	}
 	for _, port := range []int{80, 443} {
@@ -142,7 +142,7 @@ func TestLoadBalancerSecurityGroup(t *testing.T) {
 	}
 	// The pod of one that is being deleted may still run; without rules nothing gets in or out.
 	lb.Status = LoadBalancerDeleting
-	if g := lb.SecurityGroup(); len(g.Rules) != 0 || g.OVNName != "kloudia-lb-1" {
+	if g := lb.SecurityGroup(); len(g.Rules) != 0 || g.OVNName != "fjord-lb-1" {
 		t.Errorf("group while deleting %+v", g)
 	}
 }

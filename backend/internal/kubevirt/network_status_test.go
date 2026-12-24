@@ -9,7 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func ovnObject(kind, name string, status map[string]any) *unstructured.Unstructured {
@@ -43,7 +43,7 @@ func TestNetworkAndSubnetStatus(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{
 		ovnVPCs: "VpcList", ovnSubnets: "SubnetList",
 	}, objects...)
-	reader := NewStatusReader("kloudia-vms", "", client)
+	reader := NewStatusReader("fjord-vms", "", client)
 	ctx := context.Background()
 
 	if ok, err := reader.HasExternalNetwork(ctx, "sub-ready"); !ok || err != nil {
@@ -74,17 +74,17 @@ func TestNetworkAndSubnetStatus(t *testing.T) {
 }
 
 func gatewayObjects(networkID string, deploymentStatus map[string]any, waitingReason string) []runtime.Object {
-	labels := map[string]any{"app.kubernetes.io/component": "egress-gateway", "kloudia.io/network-id": networkID}
+	labels := map[string]any{"app.kubernetes.io/component": "egress-gateway", "fjord-cloud.io/network-id": networkID}
 	deployment := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "apps/v1", "kind": "Deployment",
-		"metadata": map[string]any{"name": networkID + "-egress", "namespace": "kloudia-vms", "labels": labels},
+		"metadata": map[string]any{"name": networkID + "-egress", "namespace": "fjord-vms", "labels": labels},
 		"status":   deploymentStatus,
 	}}
 	objects := []runtime.Object{deployment}
 	if waitingReason != "" {
 		objects = append(objects, &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "v1", "kind": "Pod",
-			"metadata": map[string]any{"name": networkID + "-egress-x", "namespace": "kloudia-vms", "labels": labels},
+			"metadata": map[string]any{"name": networkID + "-egress-x", "namespace": "fjord-vms", "labels": labels},
 			"status": map[string]any{"containerStatuses": []any{map[string]any{
 				"name": "gateway", "state": map[string]any{"waiting": map[string]any{"reason": waitingReason, "message": "back-off"}},
 			}}},
@@ -117,7 +117,7 @@ func TestPublicSubnetStatusFollowsEgressGateway(t *testing.T) {
 			client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 				ovnVPCs: "VpcList", ovnSubnets: "SubnetList", deployments: "DeploymentList", corePods: "PodList",
 			}, objects...)
-			reader := NewStatusReader("kloudia-vms", "", client)
+			reader := NewStatusReader("fjord-vms", "", client)
 			got, message, err := reader.GetSubnetStatus(context.Background(), domain.Subnet{OVNSubnetName: "sub", NetworkID: "n1", Type: tc.subnetType})
 			if err != nil || got != tc.wantStatus || message != tc.wantMessage {
 				t.Fatalf("got %q %q %v, want %q %q", got, message, err, tc.wantStatus, tc.wantMessage)

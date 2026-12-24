@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func lbTestVM(t *testing.T, db *Postgres, id, name, subnetID string) {
@@ -48,7 +48,7 @@ func TestLoadBalancerLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = db.pool.Exec(ctx, `DELETE FROM load_balancers WHERE id = $1`, lb.ID) })
-	if !strings.HasPrefix(lb.ID, "lb-") || lb.OVNName != "kloudia-"+lb.ID || lb.Status != "Provisioning" || lb.PrivateIP != "10.51.1.10" ||
+	if !strings.HasPrefix(lb.ID, "lb-") || lb.OVNName != "fjord-"+lb.ID || lb.Status != "Provisioning" || lb.PrivateIP != "10.51.1.10" ||
 		lb.NetworkID != network.ID || lb.NetworkName != network.Name || lb.SubnetName != "a" || lb.FloatingIP != nil {
 		t.Fatalf("created %+v", lb)
 	}

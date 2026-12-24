@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func containerInput(name, subnetID string) domain.ContainerInput {

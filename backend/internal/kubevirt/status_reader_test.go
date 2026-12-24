@@ -3,7 +3,7 @@ package kubevirt
 import (
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 

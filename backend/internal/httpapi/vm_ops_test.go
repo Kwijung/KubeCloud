@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	"github.com/kloudia/kloudia/backend/internal/kubevirt"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/kubevirt"
 )
 
 func (p *recordingProvisioner) RestartVirtualMachine(_ context.Context, vm domain.VirtualMachine) error {

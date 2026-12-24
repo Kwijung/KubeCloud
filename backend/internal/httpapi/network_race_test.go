@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 // syncedSubnetStore makes the fake store's subnet records safe for concurrent requests.
@@ -69,7 +69,7 @@ func (p *stallingNetworkProvisioner) CreateSubnet(_ context.Context, _ string, _
 
 func TestConcurrentPublicSubnetsKeepEveryEgressRoute(t *testing.T) {
 	store := &syncedSubnetStore{fakeCatalogStore: &fakeCatalogStore{
-		networks: []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", CIDR: "10.30.0.0/16", OVNVPCName: "kloudia-vpc-platform-app"}},
+		networks: []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", CIDR: "10.30.0.0/16", OVNVPCName: "fjord-vpc-platform-app"}},
 	}}
 	provisioner := &stallingNetworkProvisioner{store: store}
 	router := NewRouterWithDependencies(Dependencies{Version: "test", Store: store, NetworkProvisioner: provisioner})

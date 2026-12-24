@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	"github.com/kloudia/kloudia/backend/internal/kubevirt"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/kubevirt"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 // containerMu guards the containers of the fake store: changes are followed in the background.

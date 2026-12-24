@@ -7,8 +7,8 @@ import (
 	"log"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 // syncLogInterval is how often the loop logs a failure that goes on.

@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 // Volume statuses as the API reports them.
@@ -47,7 +47,7 @@ type VolumeState struct {
 // DataVolumes and VMIs once, however many volumes are asked about.
 func (r *StatusReader) VolumeStates(ctx context.Context, volumes []domain.Volume) (map[string]VolumeState, error) {
 	dvs, err := r.client.Resource(schema.GroupVersionResource{Group: "cdi.kubevirt.io", Version: "v1beta1", Resource: "datavolumes"}).
-		Namespace(r.namespace).List(ctx, v1.ListOptions{LabelSelector: "kloudia.io/volume"})
+		Namespace(r.namespace).List(ctx, v1.ListOptions{LabelSelector: "fjord-cloud.io/volume"})
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (r *StatusReader) VolumeStates(ctx context.Context, volumes []domain.Volume
 	byVolume := map[string][]string{} // volume label hash -> DataVolume names
 	for i := range dvs.Items {
 		byName[dvs.Items[i].GetName()] = &dvs.Items[i]
-		hash := dvs.Items[i].GetLabels()["kloudia.io/volume"]
+		hash := dvs.Items[i].GetLabels()["fjord-cloud.io/volume"]
 		byVolume[hash] = append(byVolume[hash], dvs.Items[i].GetName())
 	}
 	vmis := make([]*unstructured.Unstructured, len(vmiList.Items))

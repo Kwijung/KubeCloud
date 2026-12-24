@@ -80,7 +80,7 @@ if [ -n "$floating" ] && [ "$floating_lo" -le "$hi" ] && [ "$lo" -le "$floating_
   fail "--floating-ips and --gateways overlap"
 fi
 
-# kube-ovn may hand out only the gateway addresses by itself. Floating IPs are excluded too: Kloudia asks for
+# kube-ovn may hand out only the gateway addresses by itself. Floating IPs are excluded too: Fjord Cloud asks for
 # each by address.
 exclude=
 [ "$lo" -eq "$first" ] || exclude+="    - $(address "$first")..$(address $((lo - 1)))"$'\n'
@@ -108,5 +108,5 @@ YAML
 [ -z "$exclude" ] || printf '  excludeIps:\n%s' "$exclude"
 {
   echo "external network: $interface, $(address "$base")/$bits, gateway $gateway"
-  echo "set on the API: KLOUDIA_FLOATING_IP_RANGE=$floating"
+  echo "set on the API: FJORD_FLOATING_IP_RANGE=$floating"
 } >&2

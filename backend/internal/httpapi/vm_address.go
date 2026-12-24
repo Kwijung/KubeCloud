@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"net/netip"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	"github.com/kloudia/kloudia/backend/internal/kubevirt"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/kubevirt"
 )
 
 var errPrivateIPInUse = &apiError{http.StatusConflict, "PRIVATE_IP_IN_USE", "the private ip is already in use"}

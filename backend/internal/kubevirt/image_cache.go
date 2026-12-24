@@ -7,17 +7,17 @@ import (
 	"log"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 const (
-	imageCacheRoleLabel     = "kloudia.io/role"
+	imageCacheRoleLabel     = "fjord-cloud.io/role"
 	imageCacheRole          = "image-cache"
-	imageIDAnnotation       = "kloudia.io/image-id"
-	imageSourceAnnotation   = "kloudia.io/source-url"
+	imageIDAnnotation       = "fjord-cloud.io/image-id"
+	imageSourceAnnotation   = "fjord-cloud.io/source-url"
 	bindImmediateAnnotation = "cdi.kubevirt.io/storage.bind.immediate.requested"
 )
 
@@ -46,7 +46,7 @@ func BuildImageCacheDataVolume(namespace, storageClassName, accessMode string, i
 			"namespace": namespace,
 			// Image IDs can exceed the 63-character limit of label values, so they go in annotations.
 			"labels": map[string]any{
-				"app.kubernetes.io/managed-by": "kloudia",
+				"app.kubernetes.io/managed-by": "fjord",
 				imageCacheRoleLabel:            imageCacheRole,
 			},
 			"annotations": map[string]any{

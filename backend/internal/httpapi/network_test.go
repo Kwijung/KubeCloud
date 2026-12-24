@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 func TestCreateNetworkPersistsAndProvisions(t *testing.T) {
@@ -122,7 +122,7 @@ func subnetIDs(subnets []domain.Subnet) []string {
 }
 
 func TestCreateSubnetValidatesTypeAndProvisions(t *testing.T) {
-	store := &fakeCatalogStore{networks: []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", OVNVPCName: "kloudia-vpc-platform-app", Status: "Ready"}}}
+	store := &fakeCatalogStore{networks: []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", OVNVPCName: "fjord-vpc-platform-app", Status: "Ready"}}}
 	np := &recordingNetworkProvisioner{}
 	router := NewRouterWithDependencies(Dependencies{Version: "test", Store: store, NetworkProvisioner: np})
 
@@ -149,8 +149,8 @@ func TestCreateSubnetValidatesTypeAndProvisions(t *testing.T) {
 func TestDeleteSubnetWrongNetworkReturns404(t *testing.T) {
 	store := &fakeCatalogStore{
 		networks: []domain.Network{
-			{ID: "net-a", ProjectID: "platform", Name: "net-a", OVNVPCName: "kloudia-vpc-platform-net-a", Status: "Ready"},
-			{ID: "net-b", ProjectID: "platform", Name: "net-b", OVNVPCName: "kloudia-vpc-platform-net-b", Status: "Ready"},
+			{ID: "net-a", ProjectID: "platform", Name: "net-a", OVNVPCName: "fjord-vpc-platform-net-a", Status: "Ready"},
+			{ID: "net-b", ProjectID: "platform", Name: "net-b", OVNVPCName: "fjord-vpc-platform-net-b", Status: "Ready"},
 		},
 		subnets: []domain.Subnet{
 			{ID: "subnet-1", NetworkID: "net-a", ProjectID: "platform", Name: "web", CIDR: "10.0.0.0/24", Status: "Ready"},
@@ -187,7 +187,7 @@ func TestDeleteSubnetWrongNetworkReturns404(t *testing.T) {
 
 func TestCreateSubnetCIDROverlapReturns409(t *testing.T) {
 	store := &fakeCatalogStore{
-		networks:        []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", OVNVPCName: "kloudia-vpc-platform-app", Status: "Ready"}},
+		networks:        []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", OVNVPCName: "fjord-vpc-platform-app", Status: "Ready"}},
 		createSubnetErr: storepkg.ErrSubnetCIDROverlap,
 	}
 	np := &recordingNetworkProvisioner{}
@@ -234,7 +234,7 @@ func TestCreateNetworkRollsBackOnProvisionFailure(t *testing.T) {
 
 func TestCreateSubnetRollsBackOnProvisionFailure(t *testing.T) {
 	store := &fakeCatalogStore{
-		networks: []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", OVNVPCName: "kloudia-vpc-platform-app", Status: "Ready"}},
+		networks: []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", OVNVPCName: "fjord-vpc-platform-app", Status: "Ready"}},
 	}
 	np := &recordingNetworkProvisioner{createErr: errors.New("provisioner down")}
 	router := NewRouterWithDependencies(Dependencies{Version: "test", Store: store, NetworkProvisioner: np})
@@ -253,7 +253,7 @@ func TestCreateSubnetRollsBackOnProvisionFailure(t *testing.T) {
 }
 
 func TestCreateSubnetPassesVPCPublicSubnets(t *testing.T) {
-	store := &fakeCatalogStore{networks: []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", OVNVPCName: "kloudia-vpc-platform-app", Status: "Ready"}}}
+	store := &fakeCatalogStore{networks: []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", OVNVPCName: "fjord-vpc-platform-app", Status: "Ready"}}}
 	np := &recordingNetworkProvisioner{}
 	router := NewRouterWithDependencies(Dependencies{Version: "test", Store: store, NetworkProvisioner: np})
 
@@ -285,7 +285,7 @@ func TestCreateSubnetPassesVPCPublicSubnets(t *testing.T) {
 
 func TestDeleteSubnetPassesRemainingPublicSubnets(t *testing.T) {
 	store := &fakeCatalogStore{
-		networks: []domain.Network{{ID: "net-a", ProjectID: "platform", Name: "net-a", OVNVPCName: "kloudia-vpc-platform-net-a", Status: "Ready"}},
+		networks: []domain.Network{{ID: "net-a", ProjectID: "platform", Name: "net-a", OVNVPCName: "fjord-vpc-platform-net-a", Status: "Ready"}},
 		subnets: []domain.Subnet{
 			{ID: "subnet-1", NetworkID: "net-a", ProjectID: "platform", Name: "web", CIDR: "10.0.0.0/24", Type: "public", Status: "Ready"},
 			{ID: "subnet-2", NetworkID: "net-a", ProjectID: "platform", Name: "db", CIDR: "10.0.1.0/24", Type: "private", Status: "Ready"},
@@ -314,7 +314,7 @@ func TestDeleteSubnetPassesRemainingPublicSubnets(t *testing.T) {
 
 func TestDeleteGatewayAnchorSubnetReturns409(t *testing.T) {
 	store := &fakeCatalogStore{
-		networks:        []domain.Network{{ID: "net-a", ProjectID: "platform", Name: "net-a", OVNVPCName: "kloudia-vpc-platform-net-a", Status: "Ready"}},
+		networks:        []domain.Network{{ID: "net-a", ProjectID: "platform", Name: "net-a", OVNVPCName: "fjord-vpc-platform-net-a", Status: "Ready"}},
 		subnets:         []domain.Subnet{{ID: "subnet-1", NetworkID: "net-a", ProjectID: "platform", Name: "web", CIDR: "10.0.0.0/24", Type: "public", Status: "Ready"}},
 		deleteSubnetErr: storepkg.ErrSubnetHostsNATGateway,
 	}
@@ -411,7 +411,7 @@ func TestCreateNetworkInvalidCIDRReturns400(t *testing.T) {
 
 func TestCreateSubnetOutsideVPCReturns400(t *testing.T) {
 	store := &fakeCatalogStore{
-		networks:        []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", CIDR: "10.0.0.0/16", OVNVPCName: "kloudia-vpc-platform-app", Status: "Ready"}},
+		networks:        []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", CIDR: "10.0.0.0/16", OVNVPCName: "fjord-vpc-platform-app", Status: "Ready"}},
 		createSubnetErr: storepkg.ErrSubnetCIDROutsideNetwork,
 	}
 	router := NewRouterWithDependencies(Dependencies{Version: "test", Store: store})

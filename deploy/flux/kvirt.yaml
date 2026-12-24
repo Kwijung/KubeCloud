@@ -3,10 +3,10 @@
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
 metadata:
-  name: kloudia
+  name: fjord
   namespace: flux-system
 spec:
-  url: https://github.com/vldskj/KubeCloud
+  url: https://github.com/vldskj/fjord-cloud
   ref:
     branch: deploy
   interval: 1m
@@ -14,12 +14,12 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: kloudia
+  name: fjord
   namespace: flux-system
 spec:
   sourceRef:
     kind: GitRepository
-    name: kloudia
+    name: fjord
   path: ./kvirt
   interval: 10m
   timeout: 5m

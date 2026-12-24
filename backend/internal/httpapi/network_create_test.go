@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 // failingSubnetProvisioner fails to create the subnet with the given name, and records everything else.

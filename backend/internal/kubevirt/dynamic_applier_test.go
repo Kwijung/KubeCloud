@@ -124,16 +124,16 @@ func TestRestartVirtualMachineCallsKubeVirtSubresource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("applier: %v", err)
 	}
-	if err := applier.RestartVirtualMachine(context.Background(), "kloudia-vms", "platform-web-01"); err != nil {
+	if err := applier.RestartVirtualMachine(context.Background(), "fjord-vms", "platform-web-01"); err != nil {
 		t.Fatalf("restart: %v", err)
 	}
-	want := "/k8s/clusters/c-1/apis/subresources.kubevirt.io/v1/namespaces/kloudia-vms/virtualmachines/platform-web-01/restart"
+	want := "/k8s/clusters/c-1/apis/subresources.kubevirt.io/v1/namespaces/fjord-vms/virtualmachines/platform-web-01/restart"
 	if gotMethod != http.MethodPut || gotPath != want {
 		t.Fatalf("got %s %s, want PUT %s", gotMethod, gotPath, want)
 	}
 
 	status = http.StatusConflict
-	if err := applier.RestartVirtualMachine(context.Background(), "kloudia-vms", "platform-web-01"); !errors.Is(err, ErrVirtualMachineNotRunning) {
+	if err := applier.RestartVirtualMachine(context.Background(), "fjord-vms", "platform-web-01"); !errors.Is(err, ErrVirtualMachineNotRunning) {
 		t.Fatalf("KubeVirt's 409 should mean not running, got %v", err)
 	}
 }

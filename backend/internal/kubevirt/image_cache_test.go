@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -28,16 +28,16 @@ func TestBuildImageCacheDataVolume(t *testing.T) {
 	min := domain.MinRootDiskBytes(size)
 	image := domain.Image{ID: "public-noble", SourceURL: "https://example.com/noble.img", VirtualSizeBytes: &size, MinRootDiskBytes: &min}
 
-	dv := BuildImageCacheDataVolume("kloudia-vms", "kv", "ReadWriteMany", image)
+	dv := BuildImageCacheDataVolume("fjord-vms", "kv", "ReadWriteMany", image)
 
 	meta := dv["metadata"].(map[string]any)
-	if meta["name"] != "image-public-noble" || meta["namespace"] != "kloudia-vms" {
+	if meta["name"] != "image-public-noble" || meta["namespace"] != "fjord-vms" {
 		t.Fatalf("unexpected metadata: %#v", meta)
 	}
 	labels := meta["labels"].(map[string]any)
 	annotations := meta["annotations"].(map[string]any)
-	if labels["kloudia.io/role"] != "image-cache" || annotations["kloudia.io/image-id"] != "public-noble" ||
-		annotations["kloudia.io/source-url"] != image.SourceURL || annotations["cdi.kubevirt.io/storage.bind.immediate.requested"] != "true" {
+	if labels["fjord-cloud.io/role"] != "image-cache" || annotations["fjord-cloud.io/image-id"] != "public-noble" ||
+		annotations["fjord-cloud.io/source-url"] != image.SourceURL || annotations["cdi.kubevirt.io/storage.bind.immediate.requested"] != "true" {
 		t.Fatalf("unexpected labels %#v / annotations %#v", labels, annotations)
 	}
 	spec := dv["spec"].(map[string]any)
@@ -58,14 +58,14 @@ func TestBuildResourcesClonesAReadyImageCache(t *testing.T) {
 		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01", CPU: 2, MemoryBytes: 2 << 30, RootDiskBytes: 10 << 30},
 		Image:          domain.Image{ID: "public-noble", SourceURL: "https://example.com/noble.img", CacheVolume: "image-public-noble", CacheStatus: domain.ImageCacheReady},
 	}
-	source := BuildResources("kloudia-vms", "kv", plan).DataVolume["spec"].(map[string]any)["source"].(map[string]any)
+	source := BuildResources("fjord-vms", "kv", plan).DataVolume["spec"].(map[string]any)["source"].(map[string]any)
 	pvc, ok := source["pvc"].(map[string]any)
-	if !ok || pvc["name"] != "image-public-noble" || pvc["namespace"] != "kloudia-vms" {
+	if !ok || pvc["name"] != "image-public-noble" || pvc["namespace"] != "fjord-vms" {
 		t.Fatalf("expected a clone of the image cache, got %#v", source)
 	}
 
 	plan.Image.CacheStatus = domain.ImageCacheImporting
-	source = BuildResources("kloudia-vms", "kv", plan).DataVolume["spec"].(map[string]any)["source"].(map[string]any)
+	source = BuildResources("fjord-vms", "kv", plan).DataVolume["spec"].(map[string]any)["source"].(map[string]any)
 	if _, ok := source["http"]; !ok {
 		t.Fatalf("without a ready cache the VM downloads the image, got %#v", source)
 	}
@@ -106,9 +106,9 @@ func cacheObject(apiVersion, kind, name, uid, sourceURL string, status map[strin
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": apiVersion, "kind": kind,
 		"metadata": map[string]any{
-			"name": name, "namespace": "kloudia-vms", "uid": uid,
-			"labels":      map[string]any{"kloudia.io/role": "image-cache"},
-			"annotations": map[string]any{"kloudia.io/source-url": sourceURL},
+			"name": name, "namespace": "fjord-vms", "uid": uid,
+			"labels":      map[string]any{"fjord-cloud.io/role": "image-cache"},
+			"annotations": map[string]any{"fjord-cloud.io/source-url": sourceURL},
 		},
 		"status": status,
 	}}
@@ -121,7 +121,7 @@ func dataVolumeObject(id, uid, phase string) *unstructured.Unstructured {
 func errorEvent(name, uid string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1", "kind": "Event",
-		"metadata":       map[string]any{"name": name + "." + uid, "namespace": "kloudia-vms"},
+		"metadata":       map[string]any{"name": name + "." + uid, "namespace": "fjord-vms"},
 		"involvedObject": map[string]any{"kind": "DataVolume", "name": name, "uid": uid},
 		"type":           "Warning", "reason": "Error", "message": "Unable to connect to http data source: 404",
 		"count": int64(1), "lastTimestamp": "2026-11-07T00:00:00Z",
@@ -153,7 +153,7 @@ func TestImageCacheReconcile(t *testing.T) {
 		deleted: map[string]bool{"gone": true},
 	}
 	stale := dataVolumeObject("stale", "uid-stale", "Succeeded")
-	stale.SetAnnotations(map[string]string{"kloudia.io/source-url": "https://example.com/an-earlier-image"})
+	stale.SetAnnotations(map[string]string{"fjord-cloud.io/source-url": "https://example.com/an-earlier-image"})
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{
 			{Version: "v1", Resource: "events"}:                                     "EventList",
@@ -169,7 +169,7 @@ func TestImageCacheReconcile(t *testing.T) {
 		cacheObject("cdi.kubevirt.io/v1beta1", "DataVolume", "image-orphan", "uid-orphan", "https://example.com/orphan", nil),
 	)
 	applier := &recordingApplier{}
-	cache := NewImageCache("kloudia-vms", "kv", "ReadWriteMany", applier, NewStatusReader("kloudia-vms", "kv", client), store)
+	cache := NewImageCache("fjord-vms", "kv", "ReadWriteMany", applier, NewStatusReader("fjord-vms", "kv", client), store)
 
 	if err := cache.ReconcileOnce(context.Background()); err != nil {
 		t.Fatalf("reconcile: %v", err)

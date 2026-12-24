@@ -12,7 +12,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 var snapshotGVR = schema.GroupVersionResource{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshots"}
@@ -23,19 +23,19 @@ func testSnapshot() domain.Snapshot {
 
 func TestBuildVolumeSnapshot(t *testing.T) {
 	s := testSnapshot()
-	obj := BuildVolumeSnapshot("kloudia-vms", "csi-nfs-snapclass", s)
+	obj := BuildVolumeSnapshot("fjord-vms", "csi-nfs-snapclass", s)
 	if obj["apiVersion"] != "snapshot.storage.k8s.io/v1" || obj["kind"] != "VolumeSnapshot" {
 		t.Fatalf("kind %v %v", obj["apiVersion"], obj["kind"])
 	}
 	meta := obj["metadata"].(map[string]any)
-	if meta["name"] != "platform-snap-01-abc123-snapshot" || meta["namespace"] != "kloudia-vms" {
+	if meta["name"] != "platform-snap-01-abc123-snapshot" || meta["namespace"] != "fjord-vms" {
 		t.Fatalf("metadata %#v", meta)
 	}
 	labels := meta["labels"].(map[string]any)
-	if labels["kloudia.io/snapshot"] != volumeHash(s.ID) || labels["kloudia.io/project"] != "platform" || len(labels["kloudia.io/snapshot"].(string)) != 12 {
+	if labels["fjord-cloud.io/snapshot"] != volumeHash(s.ID) || labels["fjord-cloud.io/project"] != "platform" || len(labels["fjord-cloud.io/snapshot"].(string)) != 12 {
 		t.Fatalf("labels %#v", labels)
 	}
-	if meta["annotations"].(map[string]any)["kloudia.io/snapshot-id"] != s.ID {
+	if meta["annotations"].(map[string]any)["fjord-cloud.io/snapshot-id"] != s.ID {
 		t.Fatalf("annotations %#v", meta["annotations"])
 	}
 	spec := obj["spec"].(map[string]any)
@@ -46,17 +46,17 @@ func TestBuildVolumeSnapshot(t *testing.T) {
 		t.Fatalf("source %#v", spec["source"])
 	}
 	// No class configured: the field is left out so the cluster's default class is used.
-	if _, ok := BuildVolumeSnapshot("kloudia-vms", "", s)["spec"].(map[string]any)["volumeSnapshotClassName"]; ok {
+	if _, ok := BuildVolumeSnapshot("fjord-vms", "", s)["spec"].(map[string]any)["volumeSnapshotClassName"]; ok {
 		t.Fatal("empty class should leave volumeSnapshotClassName out")
 	}
 }
 
 func TestBuildVolumeDataVolumeFromSnapshot(t *testing.T) {
 	v := domain.Volume{ID: "platform-restored-111111", ProjectID: "platform", SizeBytes: 1 << 30, SourceSnapshotID: "platform-snap-01-abc123"}
-	dv := BuildVolumeDataVolume("kloudia-vms", "kvirt", "", v)
+	dv := BuildVolumeDataVolume("fjord-vms", "kvirt", "", v)
 	source := dv["spec"].(map[string]any)["source"].(map[string]any)
 	snap, ok := source["snapshot"].(map[string]any)
-	if !ok || len(source) != 1 || snap["namespace"] != "kloudia-vms" || snap["name"] != "platform-snap-01-abc123-snapshot" {
+	if !ok || len(source) != 1 || snap["namespace"] != "fjord-vms" || snap["name"] != "platform-snap-01-abc123-snapshot" {
 		t.Fatalf("source %#v", source)
 	}
 	if got := dv["spec"].(map[string]any)["storage"].(map[string]any)["resources"].(map[string]any)["requests"].(map[string]any)["storage"]; got != "1Gi" {
@@ -66,7 +66,7 @@ func TestBuildVolumeDataVolumeFromSnapshot(t *testing.T) {
 
 func TestProvisionerSnapshotLifecycle(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewProvisioner("kloudia-vms", "kvirt", applier)
+	p := NewProvisioner("fjord-vms", "kvirt", applier)
 	p.SetSnapshotClass("csi-nfs-snapclass")
 	s := testSnapshot()
 	if err := p.CreateSnapshot(context.Background(), s); err != nil {
@@ -85,14 +85,14 @@ func TestProvisionerSnapshotLifecycle(t *testing.T) {
 }
 
 func TestDynamicApplierKnowsVolumeSnapshots(t *testing.T) {
-	gvr, namespaced, err := resourceMapping(BuildVolumeSnapshot("kloudia-vms", "", testSnapshot()))
+	gvr, namespaced, err := resourceMapping(BuildVolumeSnapshot("fjord-vms", "", testSnapshot()))
 	if err != nil || gvr != snapshotGVR || !namespaced {
 		t.Fatalf("got %v %v %v", gvr, namespaced, err)
 	}
 }
 
 func snapshotObject(s domain.Snapshot, status map[string]any) *unstructured.Unstructured {
-	obj := &unstructured.Unstructured{Object: BuildVolumeSnapshot("kloudia-vms", "", s)}
+	obj := &unstructured.Unstructured{Object: BuildVolumeSnapshot("fjord-vms", "", s)}
 	if status != nil {
 		obj.Object["status"] = status
 	}
@@ -129,7 +129,7 @@ func TestSnapshotStatesListsOnce(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		snapshotGVR: "VolumeSnapshotList",
 	}, snapshotObject(a, map[string]any{"readyToUse": true, "restoreSize": "100"}))
-	r := NewStatusReader("kloudia-vms", "kvirt", client)
+	r := NewStatusReader("fjord-vms", "kvirt", client)
 	states, err := r.SnapshotStates(context.Background(), []domain.Snapshot{a, b})
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestSnapshotStatesListsOnce(t *testing.T) {
 	for _, action := range client.Actions() {
 		if action.GetVerb() == "list" {
 			lists++
-			if sel := action.(k8stesting.ListAction).GetListRestrictions().Labels.String(); !strings.Contains(sel, "kloudia.io/snapshot") {
+			if sel := action.(k8stesting.ListAction).GetListRestrictions().Labels.String(); !strings.Contains(sel, "fjord-cloud.io/snapshot") {
 				t.Fatalf("selector %q", sel)
 			}
 		}
@@ -154,7 +154,7 @@ func TestSnapshotStatesListsOnce(t *testing.T) {
 func vmObject(name, runStrategy string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "kubevirt.io/v1", "kind": "VirtualMachine",
-		"metadata": map[string]any{"name": name, "namespace": "kloudia-vms"},
+		"metadata": map[string]any{"name": name, "namespace": "fjord-vms"},
 		"spec":     map[string]any{"runStrategy": runStrategy},
 	}}
 }
@@ -173,7 +173,7 @@ func TestVirtualMachineHalted(t *testing.T) {
 	}
 	for _, tc := range cases {
 		client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), tc.objects...)
-		got, err := NewStatusReader("kloudia-vms", "kvirt", client).VirtualMachineHalted(context.Background(), "vm-a")
+		got, err := NewStatusReader("fjord-vms", "kvirt", client).VirtualMachineHalted(context.Background(), "vm-a")
 		if err != nil || got != tc.want {
 			t.Errorf("%s: got %v, %v; want %v", tc.name, got, err, tc.want)
 		}
@@ -182,14 +182,14 @@ func TestVirtualMachineHalted(t *testing.T) {
 
 func TestSnapshotsSupported(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{snapshotGVR: "VolumeSnapshotList"})
-	if ok, err := NewStatusReader("kloudia-vms", "kvirt", client).SnapshotsSupported(context.Background()); err != nil || !ok {
+	if ok, err := NewStatusReader("fjord-vms", "kvirt", client).SnapshotsSupported(context.Background()); err != nil || !ok {
 		t.Fatalf("installed: %v %v", ok, err)
 	}
 	client = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{snapshotGVR: "VolumeSnapshotList"})
 	client.PrependReactor("list", "volumesnapshots", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewNotFound(snapshotGVR.GroupResource(), "")
 	})
-	if ok, err := NewStatusReader("kloudia-vms", "kvirt", client).SnapshotsSupported(context.Background()); err != nil || ok {
+	if ok, err := NewStatusReader("fjord-vms", "kvirt", client).SnapshotsSupported(context.Background()); err != nil || ok {
 		t.Fatalf("not installed: %v %v", ok, err)
 	}
 }

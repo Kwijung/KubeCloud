@@ -7,7 +7,7 @@ const project = "platform";
 const api = `/api/v1/projects/${project}`;
 const networkId = `${project}-${vpcName}`;
 
-test.skip(!process.env.KLOUDIA_UI_URL, "needs a deployed console");
+test.skip(!process.env.FJORD_UI_URL, "needs a deployed console");
 
 test.afterAll(async ({ request }) => {
   const list = async () => (await (await request.get(`${api}/containers?networkId=${networkId}`)).json()).data ?? [];
@@ -26,7 +26,7 @@ test("make a container, use its log and console, change its image, stop, start a
   const health = await (await request.get("/api/v1/health")).json();
   test.skip(!health.containers, "the cluster runs no containers");
   const shot = (name: string) => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/real-${name}.png`, fullPage: true }) : undefined);
-  await page.addInitScript(() => window.localStorage.setItem("kloudia-language", "ko"));
+  await page.addInitScript(() => window.localStorage.setItem("fjord-language", "ko"));
   const made = await request.post(`${api}/networks`, {
     data: { name: vpcName, cidr: "10.194.0.0/16", subnets: [{ name: "a", cidr: "10.194.1.0/24", type: "public" }] },
   });

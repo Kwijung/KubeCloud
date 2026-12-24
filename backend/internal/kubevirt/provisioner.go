@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 type Applier interface {
@@ -31,7 +31,7 @@ type Applier interface {
 	SubnetIPState(ctx context.Context, name string, ip string) (available, used bool, err error)
 	// PatchPods merge-patches every unfinished pod that matches selector; matching none is not an error.
 	PatchPods(ctx context.Context, namespace string, selector string, patch map[string]any) error
-	// ListSecurityGroups names the kube-ovn SecurityGroups Kloudia manages, load balancers' included.
+	// ListSecurityGroups names the kube-ovn SecurityGroups Fjord Cloud manages, load balancers' included.
 	ListSecurityGroups(ctx context.Context) ([]string, error)
 	// ListFloatingIPs names the floating IP attachments that have an EIP or a rule in the cluster.
 	ListFloatingIPs(ctx context.Context) ([]string, error)

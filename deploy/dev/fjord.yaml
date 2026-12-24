@@ -1,16 +1,16 @@
-# Kloudia API and web console for a dev cluster.
-# Images are built locally (localhost/kloudia-*:dev) and imported into each node's containerd,
-# so imagePullPolicy is Never. Apply after kloudia-namespaces.yaml and postgres.yaml.
+# Fjord Cloud API and web console for a dev cluster.
+# Images are built locally (localhost/fjord-*:dev) and imported into each node's containerd,
+# so imagePullPolicy is Never. Apply after fjord-namespaces.yaml and postgres.yaml.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: kloudia-api
-  namespace: kloudia-system
+  name: fjord-api
+  namespace: fjord-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: kloudia-api
+  name: fjord-api
 rules:
   - apiGroups: ["kubevirt.io"]
     resources: ["virtualmachines", "virtualmachineinstances"]
@@ -62,14 +62,14 @@ rules:
     resources: ["pods/log"]
     verbs: ["get"]
 ---
-# Rights the API needs only in the VM namespace: egress gateways (KLOUDIA_EGRESS_MODE=node) and load balancers
+# Rights the API needs only in the VM namespace: egress gateways (FJORD_EGRESS_MODE=node) and load balancers
 # are Deployments there, a load balancer's config is a ConfigMap, and a running VM's security groups and a load
 # balancer's new config are announced through a pod annotation.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: kloudia-api-egress
-  namespace: kloudia-vms
+  name: fjord-api-egress
+  namespace: fjord-vms
 rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
@@ -84,30 +84,30 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: kloudia-api-egress
-  namespace: kloudia-vms
+  name: fjord-api-egress
+  namespace: fjord-vms
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: kloudia-api-egress
+  name: fjord-api-egress
 subjects:
   - kind: ServiceAccount
-    name: kloudia-api
-    namespace: kloudia-system
+    name: fjord-api
+    namespace: fjord-system
 ---
 # Users' containers, one pod each. It is apart from the VMs, as their namespace has to allow privileged pods.
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: kloudia-containers
+  name: fjord-containers
   labels:
     pod-security.kubernetes.io/enforce: baseline
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: kloudia-api-containers
-  namespace: kloudia-containers
+  name: fjord-api-containers
+  namespace: fjord-containers
 rules:
   - apiGroups: [""]
     resources: ["pods"]
@@ -123,35 +123,35 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: kloudia-api-containers
-  namespace: kloudia-containers
+  name: fjord-api-containers
+  namespace: fjord-containers
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: kloudia-api-containers
+  name: fjord-api-containers
 subjects:
   - kind: ServiceAccount
-    name: kloudia-api
-    namespace: kloudia-system
+    name: fjord-api
+    namespace: fjord-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: kloudia-api
+  name: fjord-api
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: kloudia-api
+  name: fjord-api
 subjects:
   - kind: ServiceAccount
-    name: kloudia-api
-    namespace: kloudia-system
+    name: fjord-api
+    namespace: fjord-system
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: kloudia-api
-  namespace: kloudia-system
+  name: fjord-api
+  namespace: fjord-system
 spec:
   replicas: 1
   # Never two at once: changes to a VPC are serialized inside the process, and a starting API writes every
@@ -160,16 +160,16 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      app.kubernetes.io/name: kloudia-api
+      app.kubernetes.io/name: fjord-api
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: kloudia-api
+        app.kubernetes.io/name: fjord-api
     spec:
-      serviceAccountName: kloudia-api
+      serviceAccountName: fjord-api
       containers:
         - name: api
-          image: localhost/kloudia-api:dev
+          image: localhost/fjord-api:dev
           imagePullPolicy: Never
           ports:
             - name: http
@@ -179,40 +179,40 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: kloudia-postgres
+                  name: fjord-postgres
                   key: POSTGRES_PASSWORD
             - name: DATABASE_URL
-              value: postgres://kloudia:$(POSTGRES_PASSWORD)@kloudia-postgres:5432/kloudia?sslmode=disable
-            - name: KLOUDIA_KUBEVIRT_ENABLED
+              value: postgres://fjord:$(POSTGRES_PASSWORD)@fjord-postgres:5432/fjord?sslmode=disable
+            - name: FJORD_KUBEVIRT_ENABLED
               value: "true"
-            - name: KLOUDIA_KUBEVIRT_NAMESPACE
-              value: kloudia-vms
-            - name: KLOUDIA_KUBEVIRT_STORAGE_CLASS
+            - name: FJORD_KUBEVIRT_NAMESPACE
+              value: fjord-vms
+            - name: FJORD_KUBEVIRT_STORAGE_CLASS
               value: kv
             # kv is NFS, which supports ReadWriteMany, so VMs can live-migrate.
-            - name: KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE
+            - name: FJORD_KUBEVIRT_DISK_ACCESS_MODE
               value: ReadWriteMany
-            - name: KLOUDIA_NETWORK_PROVISIONING_ENABLED
+            - name: FJORD_NETWORK_PROVISIONING_ENABLED
               value: "true"
-            - name: KLOUDIA_OVN_EXTERNAL_NETWORK
+            - name: FJORD_OVN_EXTERNAL_NETWORK
               value: ovn-vpc-external-network
             # Addresses given to users as floating IPs, "first-last"; empty turns them off. See
             # kube-ovn/external-network.sh, which excludes the same range from kube-ovn's own allocation.
-            - name: KLOUDIA_FLOATING_IP_RANGE
+            - name: FJORD_FLOATING_IP_RANGE
               value: ""
             # How public subnets get out: eip (kube-ovn NAT gateway and EIPs on the external network above) or
             # node (a gateway pod per VPC masquerading to the node address; needs no external network, and
-            # refuses the reserved ranges below, KLOUDIA_EGRESS_BLOCKED_CIDRS (default: every private and shared
-            # range) and link-local, except DNS to KLOUDIA_VM_DNS_SERVERS). Node egress pods use the image in
-            # KLOUDIA_EGRESS_GATEWAY_IMAGE (default docker.io/kubeovn/kube-ovn:v1.16.14), and load balancers the one
-            # in KLOUDIA_LOAD_BALANCER_IMAGE (default docker.io/library/haproxy:3.4.10-alpine).
-            - name: KLOUDIA_EGRESS_MODE
+            # refuses the reserved ranges below, FJORD_EGRESS_BLOCKED_CIDRS (default: every private and shared
+            # range) and link-local, except DNS to FJORD_VM_DNS_SERVERS). Node egress pods use the image in
+            # FJORD_EGRESS_GATEWAY_IMAGE (default docker.io/kubeovn/kube-ovn:v1.16.14), and load balancers the one
+            # in FJORD_LOAD_BALANCER_IMAGE (default docker.io/library/haproxy:3.4.10-alpine).
+            - name: FJORD_EGRESS_MODE
               value: eip
             # Cilium pods, services, kube-ovn default and join subnets, and the node network that NAT egress uses.
-            - name: KLOUDIA_RESERVED_CIDRS
+            - name: FJORD_RESERVED_CIDRS
               value: 10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16,10.0.1.0/24
             # A VPC cannot reach the cluster DNS service; VPC VMs use the CloudiA network's resolver instead.
-            - name: KLOUDIA_VM_DNS_SERVERS
+            - name: FJORD_VM_DNS_SERVERS
               value: 10.0.0.2
           readinessProbe:
             httpGet:
@@ -227,11 +227,11 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: kloudia-api
-  namespace: kloudia-system
+  name: fjord-api
+  namespace: fjord-system
 spec:
   selector:
-    app.kubernetes.io/name: kloudia-api
+    app.kubernetes.io/name: fjord-api
   ports:
     - name: http
       port: 8080
@@ -240,21 +240,21 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: kloudia-web
-  namespace: kloudia-system
+  name: fjord-web
+  namespace: fjord-system
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: kloudia-web
+      app.kubernetes.io/name: fjord-web
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: kloudia-web
+        app.kubernetes.io/name: fjord-web
     spec:
       containers:
         - name: web
-          image: localhost/kloudia-web:dev
+          image: localhost/fjord-web:dev
           imagePullPolicy: Never
           ports:
             - name: http
@@ -272,12 +272,12 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: kloudia-web
-  namespace: kloudia-system
+  name: fjord-web
+  namespace: fjord-system
 spec:
   type: NodePort
   selector:
-    app.kubernetes.io/name: kloudia-web
+    app.kubernetes.io/name: fjord-web
   ports:
     - name: http
       port: 80

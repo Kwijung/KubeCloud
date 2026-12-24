@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func TestPostgresVPCDNS(t *testing.T) {

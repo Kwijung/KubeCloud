@@ -44,7 +44,7 @@ async function serve(page: Page) {
       ].map((target) => ({ ...target, privateIp: "", status: "unknown", blockedBySecurityGroup: target.containerId === "ctr-blocked" })),
     })),
   });
-  await page.addInitScript(() => window.localStorage.setItem("kloudia-language", "ko"));
+  await page.addInitScript(() => window.localStorage.setItem("fjord-language", "ko"));
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace("/api/v1", "").replace("/projects/p/", "");

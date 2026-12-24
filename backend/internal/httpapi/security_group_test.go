@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 func (s *fakeCatalogStore) groupIndex(projectID, id string) int {
@@ -47,7 +47,7 @@ func (s *fakeCatalogStore) CreateSecurityGroup(_ context.Context, projectID, net
 	if s.groupErr != nil {
 		return domain.SecurityGroupDetail{}, s.groupErr
 	}
-	g := domain.SecurityGroupDetail{SecurityGroup: domain.SecurityGroup{ID: "sg-" + name, ProjectID: projectID, NetworkID: networkID, Name: name, OVNName: "kloudia-sg-" + name}, Rules: []domain.SecurityGroupRule{}}
+	g := domain.SecurityGroupDetail{SecurityGroup: domain.SecurityGroup{ID: "sg-" + name, ProjectID: projectID, NetworkID: networkID, Name: name, OVNName: "fjord-sg-" + name}, Rules: []domain.SecurityGroupRule{}}
 	s.groups = append(s.groups, g)
 	return g, nil
 }
@@ -186,8 +186,8 @@ func newSGFixture(t *testing.T, change func(*Dependencies)) sgFixture {
 			{ID: "platform-pod", ProjectID: "platform", Name: "pod"},
 		},
 		groups: []domain.SecurityGroupDetail{
-			{SecurityGroup: domain.SecurityGroup{ID: "sg-default", ProjectID: "platform", NetworkID: "platform-app", Name: "default", IsDefault: true, OVNName: "kloudia-sg-default"}},
-			{SecurityGroup: domain.SecurityGroup{ID: "sg-web", ProjectID: "platform", NetworkID: "platform-app", Name: "web", OVNName: "kloudia-sg-web"},
+			{SecurityGroup: domain.SecurityGroup{ID: "sg-default", ProjectID: "platform", NetworkID: "platform-app", Name: "default", IsDefault: true, OVNName: "fjord-sg-default"}},
+			{SecurityGroup: domain.SecurityGroup{ID: "sg-web", ProjectID: "platform", NetworkID: "platform-app", Name: "web", OVNName: "fjord-sg-web"},
 				Rules: []domain.SecurityGroupRule{{ID: "rule-1", Direction: "outbound", Protocol: "all"}}},
 		},
 	}
@@ -343,7 +343,7 @@ func TestSecurityGroupChangesRollBack(t *testing.T) {
 	// The VM had no groups, from before security groups existed, and has none again.
 	f = newSGFixture(t, fail)
 	f.expect("PUT", "/vms/platform-vm/security-groups", `{"securityGroupIds":["sg-web"]}`, 502, "SECURITY_GROUP_PROVISION_FAILED")
-	if len(f.store.vmGroups["platform-vm"]) != 0 || !reflect.DeepEqual(f.provisioner.vmGroups, [][]string{{"kloudia-sg-web"}, {}}) {
+	if len(f.store.vmGroups["platform-vm"]) != 0 || !reflect.DeepEqual(f.provisioner.vmGroups, [][]string{{"fjord-sg-web"}, {}}) {
 		t.Errorf("vm: stored %v, cluster %v", f.store.vmGroups, f.provisioner.vmGroups)
 	}
 }
@@ -363,7 +363,7 @@ func TestSecurityGroupChangeOutlivesItsClient(t *testing.T) {
 func TestVirtualMachineSecurityGroupRoutes(t *testing.T) {
 	f := newSGFixture(t, nil)
 	got := f.expect("PUT", "/vms/platform-vm/security-groups", `{"securityGroupIds":["sg-default","sg-web"]}`, 200, "").([]any)
-	if len(got) != 2 || !reflect.DeepEqual(f.provisioner.vmGroups, [][]string{{"kloudia-sg-default", "kloudia-sg-web"}}) {
+	if len(got) != 2 || !reflect.DeepEqual(f.provisioner.vmGroups, [][]string{{"fjord-sg-default", "fjord-sg-web"}}) {
 		t.Errorf("put %v, cluster %v", got, f.provisioner.vmGroups)
 	}
 	detail := f.expect("GET", "/vms/platform-vm", "", 200, "").(map[string]any)

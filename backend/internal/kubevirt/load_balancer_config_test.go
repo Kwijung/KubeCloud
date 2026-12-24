@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func TestLoadBalancerConfigAlgorithms(t *testing.T) {

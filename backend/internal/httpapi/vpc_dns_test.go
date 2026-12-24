@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 func (s *fakeCatalogStore) GetVPCDNS(_ context.Context, networkID string) (domain.VPCDNS, error) {
@@ -133,7 +133,7 @@ type dnsFixture struct {
 
 func newDNSFixture(subnets ...string) *dnsFixture {
 	f := &dnsFixture{
-		store: &fakeCatalogStore{networks: []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", CIDR: "10.0.0.0/16", OVNVPCName: "kloudia-vpc-platform-app"}}},
+		store: &fakeCatalogStore{networks: []domain.Network{{ID: "platform-app", ProjectID: "platform", Name: "app", CIDR: "10.0.0.0/16", OVNVPCName: "fjord-vpc-platform-app"}}},
 		np:    &recordingNetworkProvisioner{},
 		vms:   &recordingProvisioner{},
 		ips:   map[string]string{},

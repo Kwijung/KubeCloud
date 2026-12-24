@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func testVolume(id string, gib int64) domain.Volume {
@@ -15,7 +15,7 @@ func testVolume(id string, gib int64) domain.Volume {
 }
 
 func testVMSpec() map[string]any {
-	return BuildResources("kloudia-vms", "kvirt", domain.VirtualMachineProvisioningPlan{
+	return BuildResources("fjord-vms", "kvirt", domain.VirtualMachineProvisioningPlan{
 		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", CPU: 1, MemoryBytes: 1 << 30, RootDiskBytes: 2 << 30},
 		Image:          domain.Image{SourceURL: "https://example.invalid/img"},
 		CloudInit:      &domain.CloudInitConfig{Username: "dev", Password: "pw"},
@@ -36,15 +36,15 @@ func namesOf(items []any) []string {
 }
 
 func TestBuildVolumeDataVolumeIsBlank(t *testing.T) {
-	dv := BuildVolumeDataVolume("kloudia-vms", "kvirt", "", testVolume("platform-data-01", 20))
+	dv := BuildVolumeDataVolume("fjord-vms", "kvirt", "", testVolume("platform-data-01", 20))
 	meta := dv["metadata"].(map[string]any)
-	if meta["name"] != "platform-data-01-volume" || meta["namespace"] != "kloudia-vms" {
+	if meta["name"] != "platform-data-01-volume" || meta["namespace"] != "fjord-vms" {
 		t.Fatalf("metadata %#v", meta)
 	}
 	if _, ok := meta["ownerReferences"]; ok {
 		t.Fatal("a volume DataVolume must not be owned by anything")
 	}
-	if l := meta["labels"].(map[string]any); l["kloudia.io/project"] != "platform" || l["kloudia.io/volume"] != volumeHash("platform-data-01") {
+	if l := meta["labels"].(map[string]any); l["fjord-cloud.io/project"] != "platform" || l["fjord-cloud.io/volume"] != volumeHash("platform-data-01") {
 		t.Fatalf("labels %#v", l)
 	}
 	spec := dv["spec"].(map[string]any)
@@ -61,7 +61,7 @@ func TestBuildVolumeDataVolumeIsBlank(t *testing.T) {
 	if got := storage["resources"].(map[string]any)["requests"].(map[string]any)["storage"]; got != "20Gi" {
 		t.Fatalf("size %v", got)
 	}
-	rwx := BuildVolumeDataVolume("kloudia-vms", "kvirt", "ReadWriteMany", testVolume("platform-data-01", 20))
+	rwx := BuildVolumeDataVolume("fjord-vms", "kvirt", "ReadWriteMany", testVolume("platform-data-01", 20))
 	if m := rwx["spec"].(map[string]any)["storage"].(map[string]any)["accessModes"]; !reflect.DeepEqual(m, []any{"ReadWriteMany"}) {
 		t.Fatalf("access mode %#v", m)
 	}
@@ -127,7 +127,7 @@ func TestBuildResourcesAttachesPlanVolumes(t *testing.T) {
 		Image:          domain.Image{SourceURL: "https://example.invalid/img"},
 		Volumes:        []domain.Volume{testVolume("platform-a", 1), testVolume("platform-b", 2)},
 	}
-	disks, volumes := specLists(BuildResources("kloudia-vms", "kvirt", plan).VirtualMachine)
+	disks, volumes := specLists(BuildResources("fjord-vms", "kvirt", plan).VirtualMachine)
 	want := []string{"rootdisk", volumeDiskName("platform-a"), volumeDiskName("platform-b")}
 	if !reflect.DeepEqual(namesOf(disks), want) || !reflect.DeepEqual(namesOf(volumes), want) {
 		t.Fatalf("disks %v volumes %v, want %v", namesOf(disks), namesOf(volumes), want)
@@ -136,7 +136,7 @@ func TestBuildResourcesAttachesPlanVolumes(t *testing.T) {
 
 func TestProvisionerVolumeLifecycle(t *testing.T) {
 	applier := &recordingApplier{vm: testVMSpec()}
-	p := NewProvisioner("kloudia-vms", "kvirt", applier)
+	p := NewProvisioner("fjord-vms", "kvirt", applier)
 	v := testVolume("platform-data-01", 20)
 	ctx := context.Background()
 	if err := p.CreateVolume(ctx, v); err != nil {
@@ -166,7 +166,7 @@ func TestProvisionerVolumeLifecycle(t *testing.T) {
 }
 
 func TestDetachVolumeFromMissingVM(t *testing.T) {
-	p := NewProvisioner("kloudia-vms", "kvirt", &recordingApplier{})
+	p := NewProvisioner("fjord-vms", "kvirt", &recordingApplier{})
 	if err := p.DetachVolume(context.Background(), "platform-gone", "platform-data-01"); err != nil {
 		t.Fatalf("detach from a missing VM should succeed, got %v", err)
 	}
@@ -178,7 +178,7 @@ func TestDetachVolumeFromMissingVM(t *testing.T) {
 
 func TestDeleteVirtualMachineLeavesVolumes(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewProvisioner("kloudia-vms", "kvirt", applier)
+	p := NewProvisioner("fjord-vms", "kvirt", applier)
 	if err := p.DeleteVirtualMachine(context.Background(), domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform"}); err != nil {
 		t.Fatal(err)
 	}
@@ -194,14 +194,14 @@ func TestDeleteVirtualMachineLeavesVolumes(t *testing.T) {
 // Label values are capped at 63 characters; a long volume ID must not end up in one.
 func TestVolumeDataVolumeLabelsFitLongIDs(t *testing.T) {
 	v := testVolume("platform-"+strings.Repeat("a", 63)+"-1a2b3c", 1)
-	dv := BuildVolumeDataVolume("kloudia-vms", "kvirt", "", v)
+	dv := BuildVolumeDataVolume("fjord-vms", "kvirt", "", v)
 	meta := dv["metadata"].(map[string]any)
 	for k, val := range meta["labels"].(map[string]any) {
 		if len(val.(string)) > 63 {
 			t.Fatalf("label %s is %d characters", k, len(val.(string)))
 		}
 	}
-	if meta["annotations"].(map[string]any)["kloudia.io/volume-id"] != v.ID {
+	if meta["annotations"].(map[string]any)["fjord-cloud.io/volume-id"] != v.ID {
 		t.Fatalf("annotations %#v", meta["annotations"])
 	}
 }
@@ -209,7 +209,7 @@ func TestVolumeDataVolumeLabelsFitLongIDs(t *testing.T) {
 // A finished DataVolume may already be gone, leaving its PVC without an owner; delete both.
 func TestDeleteVolumeRemovesDataVolumeAndPVC(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewProvisioner("kloudia-vms", "kvirt", applier)
+	p := NewProvisioner("fjord-vms", "kvirt", applier)
 	if err := p.DeleteVolume(context.Background(), testVolume("platform-data-01", 1)); err != nil {
 		t.Fatal(err)
 	}

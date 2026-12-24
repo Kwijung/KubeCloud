@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 // kindOf extracts the "kind" string from a resource map.
@@ -17,8 +17,8 @@ func kindOf(r map[string]any) string {
 
 func TestCreateNetworkAppliesVpc(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewNetworkProvisioner("kloudia-vms", "ovn-vpc-external-network", applier)
-	network := domain.Network{OVNVPCName: "kloudia-vpc-x"}
+	p := NewNetworkProvisioner("fjord-vms", "ovn-vpc-external-network", applier)
+	network := domain.Network{OVNVPCName: "fjord-vpc-x"}
 
 	if err := p.CreateNetwork(context.Background(), network); err != nil {
 		t.Fatalf("CreateNetwork: %v", err)
@@ -34,15 +34,15 @@ func TestCreateNetworkAppliesVpc(t *testing.T) {
 
 func TestCreateSubnetPrivateAppliesSubnetAndNAD(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewNetworkProvisioner("kloudia-vms", "ovn-vpc-external-network", applier)
+	p := NewNetworkProvisioner("fjord-vms", "ovn-vpc-external-network", applier)
 	subnet := domain.Subnet{
-		OVNSubnetName: "kloudia-subnet-x",
-		NADName:       "kloudia-net-x",
+		OVNSubnetName: "fjord-subnet-x",
+		NADName:       "fjord-net-x",
 		CIDR:          "10.0.0.0/24",
 		Type:          "private",
 	}
 
-	if err := p.CreateSubnet(context.Background(), "kloudia-vpc-x", subnet, nil); err != nil {
+	if err := p.CreateSubnet(context.Background(), "fjord-vpc-x", subnet, nil); err != nil {
 		t.Fatalf("CreateSubnet: %v", err)
 	}
 
@@ -71,8 +71,8 @@ func TestCreateSubnetPrivateAppliesSubnetAndNAD(t *testing.T) {
 func publicSubnet(id string, cidr string, minute int) domain.Subnet {
 	return domain.Subnet{
 		ID:            id,
-		OVNSubnetName: "kloudia-subnet-" + id,
-		NADName:       "kloudia-net-" + id,
+		OVNSubnetName: "fjord-subnet-" + id,
+		NADName:       "fjord-net-" + id,
 		CIDR:          cidr,
 		Gateway:       cidr[:len(cidr)-4] + "1",
 		Type:          "public",
@@ -116,10 +116,10 @@ func routesOf(t *testing.T, patch map[string]any) []string {
 
 func TestCreateSubnetPublicAnchorCreatesGatewayThenRoutes(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewNetworkProvisioner("kloudia-vms", "ovn-vpc-external-network", applier)
+	p := NewNetworkProvisioner("fjord-vms", "ovn-vpc-external-network", applier)
 	a := publicSubnet("a", "10.0.0.0/24", 0)
 
-	if err := p.CreateSubnet(context.Background(), "kloudia-vpc-x", a, []domain.Subnet{a}); err != nil {
+	if err := p.CreateSubnet(context.Background(), "fjord-vpc-x", a, []domain.Subnet{a}); err != nil {
 		t.Fatalf("CreateSubnet: %v", err)
 	}
 
@@ -134,11 +134,11 @@ func TestCreateSubnetPublicAnchorCreatesGatewayThenRoutes(t *testing.T) {
 
 func TestCreateSubnetPublicNonAnchorReusesGatewayAndAddsRoute(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewNetworkProvisioner("kloudia-vms", "ovn-vpc-external-network", applier)
+	p := NewNetworkProvisioner("fjord-vms", "ovn-vpc-external-network", applier)
 	a := publicSubnet("a", "10.0.0.0/24", 0)
 	b := publicSubnet("b", "10.0.2.0/24", 1)
 
-	if err := p.CreateSubnet(context.Background(), "kloudia-vpc-x", b, []domain.Subnet{b, a}); err != nil {
+	if err := p.CreateSubnet(context.Background(), "fjord-vpc-x", b, []domain.Subnet{b, a}); err != nil {
 		t.Fatalf("CreateSubnet: %v", err)
 	}
 
@@ -153,10 +153,10 @@ func TestCreateSubnetPublicNonAnchorReusesGatewayAndAddsRoute(t *testing.T) {
 
 func TestCreateSubnetPrivateLeavesRoutesAlone(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewNetworkProvisioner("kloudia-vms", "ovn-vpc-external-network", applier)
-	s := domain.Subnet{OVNSubnetName: "kloudia-subnet-p", NADName: "kloudia-net-p", CIDR: "10.0.3.0/24", Type: "private"}
+	p := NewNetworkProvisioner("fjord-vms", "ovn-vpc-external-network", applier)
+	s := domain.Subnet{OVNSubnetName: "fjord-subnet-p", NADName: "fjord-net-p", CIDR: "10.0.3.0/24", Type: "private"}
 
-	if err := p.CreateSubnet(context.Background(), "kloudia-vpc-x", s, nil); err != nil {
+	if err := p.CreateSubnet(context.Background(), "fjord-vpc-x", s, nil); err != nil {
 		t.Fatalf("CreateSubnet: %v", err)
 	}
 	if len(applier.patchedResources) != 0 {
@@ -166,11 +166,11 @@ func TestCreateSubnetPrivateLeavesRoutesAlone(t *testing.T) {
 
 func TestDeleteSubnetPublicNonAnchorKeepsGatewayAndDropsRoute(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewNetworkProvisioner("kloudia-vms", "ovn-vpc-external-network", applier)
+	p := NewNetworkProvisioner("fjord-vms", "ovn-vpc-external-network", applier)
 	a := publicSubnet("a", "10.0.0.0/24", 0)
 	b := publicSubnet("b", "10.0.2.0/24", 1)
 
-	if err := p.DeleteSubnet(context.Background(), "kloudia-vpc-x", b, []domain.Subnet{a}); err != nil {
+	if err := p.DeleteSubnet(context.Background(), "fjord-vpc-x", b, []domain.Subnet{a}); err != nil {
 		t.Fatalf("DeleteSubnet: %v", err)
 	}
 
@@ -184,9 +184,9 @@ func TestDeleteSubnetPublicNonAnchorKeepsGatewayAndDropsRoute(t *testing.T) {
 
 func TestDeleteSubnetLastPublicClearsRoutesAndGateway(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewNetworkProvisioner("kloudia-vms", "ovn-vpc-external-network", applier)
+	p := NewNetworkProvisioner("fjord-vms", "ovn-vpc-external-network", applier)
 
-	if err := p.DeleteSubnet(context.Background(), "kloudia-vpc-x", publicSubnet("a", "10.0.0.0/24", 0), nil); err != nil {
+	if err := p.DeleteSubnet(context.Background(), "fjord-vpc-x", publicSubnet("a", "10.0.0.0/24", 0), nil); err != nil {
 		t.Fatalf("DeleteSubnet: %v", err)
 	}
 
@@ -201,9 +201,9 @@ func TestDeleteSubnetLastPublicClearsRoutesAndGateway(t *testing.T) {
 
 func TestDeleteNetworkRemovesGatewayThenVpc(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewNetworkProvisioner("kloudia-vms", "ovn-vpc-external-network", applier)
+	p := NewNetworkProvisioner("fjord-vms", "ovn-vpc-external-network", applier)
 
-	if err := p.DeleteNetwork(context.Background(), domain.Network{OVNVPCName: "kloudia-vpc-x"}); err != nil {
+	if err := p.DeleteNetwork(context.Background(), domain.Network{OVNVPCName: "fjord-vpc-x"}); err != nil {
 		t.Fatalf("DeleteNetwork: %v", err)
 	}
 
@@ -212,7 +212,7 @@ func TestDeleteNetworkRemovesGatewayThenVpc(t *testing.T) {
 
 func TestNetworkProvisionerNilApplierErrors(t *testing.T) {
 	p := &NetworkProvisioner{}
-	network := domain.Network{OVNVPCName: "kloudia-vpc-x"}
+	network := domain.Network{OVNVPCName: "fjord-vpc-x"}
 
 	err := p.CreateNetwork(context.Background(), network)
 	if err == nil {

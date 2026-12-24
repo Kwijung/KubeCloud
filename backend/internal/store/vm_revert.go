@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 var (

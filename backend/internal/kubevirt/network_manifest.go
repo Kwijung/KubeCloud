@@ -5,7 +5,7 @@ import (
 	"net/netip"
 	"sort"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 // nadProvider is the kube-ovn provider string linking a Subnet to its NAD: "<nad>.<namespace>.ovn".
@@ -20,9 +20,9 @@ func BuildVPCResource(network domain.Network) map[string]any {
 		"metadata": map[string]any{
 			"name": network.OVNVPCName,
 			"labels": map[string]any{
-				"app.kubernetes.io/managed-by": "kloudia",
-				"kloudia.io/project":           network.ProjectID,
-				"kloudia.io/network-id":        network.ID,
+				"app.kubernetes.io/managed-by": "fjord",
+				"fjord-cloud.io/project":       network.ProjectID,
+				"fjord-cloud.io/network-id":    network.ID,
 			},
 		},
 		"spec": map[string]any{},
@@ -54,9 +54,9 @@ func BuildSubnetResource(namespace string, ovnVPCName string, subnet domain.Subn
 		"metadata": map[string]any{
 			"name": subnet.OVNSubnetName,
 			"labels": map[string]any{
-				"app.kubernetes.io/managed-by": "kloudia",
-				"kloudia.io/project":           subnet.ProjectID,
-				"kloudia.io/subnet-id":         subnet.ID,
+				"app.kubernetes.io/managed-by": "fjord",
+				"fjord-cloud.io/project":       subnet.ProjectID,
+				"fjord-cloud.io/subnet-id":     subnet.ID,
 			},
 		},
 		"spec": spec,
@@ -92,8 +92,8 @@ func BuildNADResource(namespace string, subnet domain.Subnet) map[string]any {
 			"name":      subnet.NADName,
 			"namespace": namespace,
 			"labels": map[string]any{
-				"app.kubernetes.io/managed-by": "kloudia",
-				"kloudia.io/subnet-id":         subnet.ID,
+				"app.kubernetes.io/managed-by": "fjord",
+				"fjord-cloud.io/subnet-id":     subnet.ID,
 			},
 		},
 		"spec": map[string]any{
@@ -153,7 +153,7 @@ func BuildNATGatewayResource(namespace string, ovnVPCName string, externalNetwor
 		"kind":       "VpcNatGateway",
 		"metadata": map[string]any{
 			"name":   vpcNatGatewayName(ovnVPCName),
-			"labels": map[string]any{"app.kubernetes.io/managed-by": "kloudia"},
+			"labels": map[string]any{"app.kubernetes.io/managed-by": "fjord"},
 			"annotations": map[string]any{
 				"k8s.v1.cni.cncf.io/networks": namespace + "/" + anchor.NADName,
 			},
@@ -180,7 +180,7 @@ func natGatewayRef(ovnVPCName string) map[string]any {
 // every subnet, so traffic between subnets of the VPC is never rerouted to the NAT gateway.
 const egressPolicyPriority = 20000
 
-// policyRoutePriorities are the priorities of the policy routes Kloudia writes to a Vpc.
+// policyRoutePriorities are the priorities of the policy routes Fjord Cloud writes to a Vpc.
 var policyRoutePriorities = []int64{egressPolicyPriority, floatingIPPolicyPriority, vpcDNSPolicyPriority}
 
 // BuildVPCEgressRoutePatch builds a merge patch for the Vpc's policy routes: one "ip4.src == <cidr>" reroute
@@ -223,7 +223,7 @@ func BuildSubnetEgressResources(ovnVPCName string, externalNetwork string, subne
 			"kind":       "IptablesEIP",
 			"metadata": map[string]any{
 				"name":   eName,
-				"labels": map[string]any{"app.kubernetes.io/managed-by": "kloudia"},
+				"labels": map[string]any{"app.kubernetes.io/managed-by": "fjord"},
 			},
 			"spec": map[string]any{
 				"natGwDp":        vpcNatGatewayName(ovnVPCName),
@@ -235,7 +235,7 @@ func BuildSubnetEgressResources(ovnVPCName string, externalNetwork string, subne
 			"kind":       "IptablesSnatRule",
 			"metadata": map[string]any{
 				"name":   snatRuleName(subnet),
-				"labels": map[string]any{"app.kubernetes.io/managed-by": "kloudia"},
+				"labels": map[string]any{"app.kubernetes.io/managed-by": "fjord"},
 			},
 			"spec": map[string]any{
 				"eip":          eName,

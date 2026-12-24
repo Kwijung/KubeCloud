@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 // Egress modes: how public subnets of a VPC get out.
@@ -95,9 +95,9 @@ func BuildEgressGatewayResource(namespace string, image string, ovnVPCName strin
 	sort.Strings(public)
 	sort.Strings(routed)
 	labels := map[string]any{
-		"app.kubernetes.io/managed-by": "kloudia",
+		"app.kubernetes.io/managed-by": "fjord",
 		"app.kubernetes.io/component":  "egress-gateway",
-		"kloudia.io/network-id":        anchor.NetworkID,
+		"fjord-cloud.io/network-id":    anchor.NetworkID,
 	}
 	env := func(name, value string) map[string]any { return map[string]any{"name": name, "value": value} }
 	return map[string]any{
@@ -113,7 +113,7 @@ func BuildEgressGatewayResource(namespace string, image string, ovnVPCName strin
 			"strategy": map[string]any{"type": "Recreate"},
 			"selector": map[string]any{"matchLabels": map[string]any{
 				"app.kubernetes.io/component": "egress-gateway",
-				"kloudia.io/network-id":       anchor.NetworkID,
+				"fjord-cloud.io/network-id":   anchor.NetworkID,
 			}},
 			"template": map[string]any{
 				"metadata": map[string]any{

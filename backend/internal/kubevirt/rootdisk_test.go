@@ -11,7 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func TestRootDiskNames(t *testing.T) {
@@ -51,7 +51,7 @@ func rootVolumeOf(vm map[string]any) map[string]any {
 }
 
 func TestBuildResourcesUsesGeneration(t *testing.T) {
-	res := BuildResources("kloudia-vms", "kvirt", rootPlan(1))
+	res := BuildResources("fjord-vms", "kvirt", rootPlan(1))
 	if name := res.DataVolume["metadata"].(map[string]any)["name"]; name != "platform-web-01-rootdisk-r1" {
 		t.Fatalf("data volume %v", name)
 	}
@@ -62,7 +62,7 @@ func TestBuildResourcesUsesGeneration(t *testing.T) {
 
 func TestRootSnapshotSourceFollowsGeneration(t *testing.T) {
 	s := domain.Snapshot{ID: "platform-s1-abc", ProjectID: "platform", Source: domain.SnapshotSourceRootDisk, VMID: "platform-web-01", VMDiskGeneration: 2}
-	src := BuildVolumeSnapshot("kloudia-vms", "", s)["spec"].(map[string]any)["source"].(map[string]any)["persistentVolumeClaimName"]
+	src := BuildVolumeSnapshot("fjord-vms", "", s)["spec"].(map[string]any)["source"].(map[string]any)["persistentVolumeClaimName"]
 	if src != "platform-web-01-rootdisk-r2" {
 		t.Fatalf("source %v", src)
 	}
@@ -70,12 +70,12 @@ func TestRootSnapshotSourceFollowsGeneration(t *testing.T) {
 
 func TestBuildRootRevertDataVolume(t *testing.T) {
 	vm := domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", RootDiskBytes: 10 << 30, RootDiskGeneration: 1, RevertDisk: 3, RevertingTo: "platform-s1-abc"}
-	dv := BuildRootRevertDataVolume("kloudia-vms", "kvirt", "", vm)
+	dv := BuildRootRevertDataVolume("fjord-vms", "kvirt", "", vm)
 	if name := dv["metadata"].(map[string]any)["name"]; name != "platform-web-01-rootdisk-r3" {
 		t.Fatalf("name %v", name)
 	}
 	spec := dv["spec"].(map[string]any)
-	if !reflect.DeepEqual(spec["source"], map[string]any{"snapshot": map[string]any{"namespace": "kloudia-vms", "name": "platform-s1-abc-snapshot"}}) {
+	if !reflect.DeepEqual(spec["source"], map[string]any{"snapshot": map[string]any{"namespace": "fjord-vms", "name": "platform-s1-abc-snapshot"}}) {
 		t.Fatalf("source %v", spec["source"])
 	}
 	if size := spec["pvc"].(map[string]any)["resources"].(map[string]any)["requests"].(map[string]any)["storage"]; size != "10Gi" {
@@ -85,7 +85,7 @@ func TestBuildRootRevertDataVolume(t *testing.T) {
 
 func TestDeleteVirtualMachineRemovesEveryRootDisk(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewProvisioner("kloudia-vms", "kvirt", applier)
+	p := NewProvisioner("fjord-vms", "kvirt", applier)
 	vm := domain.VirtualMachine{ID: "platform-web-01", RootDiskGeneration: 1, RevertDisk: 2}
 	if err := p.DeleteVirtualMachine(context.Background(), vm); err != nil {
 		t.Fatal(err)
@@ -102,10 +102,10 @@ func TestDeleteVirtualMachineRemovesEveryRootDisk(t *testing.T) {
 }
 
 func TestUseRootDiskSwapsVolume(t *testing.T) {
-	vm := BuildResources("kloudia-vms", "kvirt", rootPlan(0)).VirtualMachine
+	vm := BuildResources("fjord-vms", "kvirt", rootPlan(0)).VirtualMachine
 	AttachVolumeToSpec(vm, testVolume("platform-data-01", 1))
 	applier := &recordingApplier{vm: vm}
-	p := NewProvisioner("kloudia-vms", "kvirt", applier)
+	p := NewProvisioner("fjord-vms", "kvirt", applier)
 	if err := p.UseRootDisk(context.Background(), domain.VirtualMachine{ID: "platform-web-01"}, 2); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestUseRootDiskSwapsVolume(t *testing.T) {
 	if err := p.UseRootDisk(context.Background(), domain.VirtualMachine{ID: "platform-web-01"}, 2); err != nil {
 		t.Fatalf("again: %v", err)
 	}
-	missing := NewProvisioner("kloudia-vms", "kvirt", &recordingApplier{})
+	missing := NewProvisioner("fjord-vms", "kvirt", &recordingApplier{})
 	if err := missing.UseRootDisk(context.Background(), domain.VirtualMachine{ID: "platform-web-01"}, 2); err == nil {
 		t.Fatal("a missing VM must be an error")
 	}
@@ -128,7 +128,7 @@ func TestUseRootDiskSwapsVolume(t *testing.T) {
 func rootDV(name, phase string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "cdi.kubevirt.io/v1beta1", "kind": "DataVolume",
-		"metadata": map[string]any{"name": name, "namespace": "kloudia-vms"},
+		"metadata": map[string]any{"name": name, "namespace": "fjord-vms"},
 		"status":   map[string]any{"phase": phase, "conditions": []any{map[string]any{"type": "Running", "status": "False", "message": "waiting for snapshot"}}},
 	}}
 }
@@ -146,7 +146,7 @@ func TestRootDiskStates(t *testing.T) {
 		rootDV("p-f-rootdisk", "Succeeded"), rootDV("p-f-rootdisk-r2", "Succeeded"), rootDV("p-f-rootdisk-r3", "Pending"),
 		rootDV("p-x-volume", "Succeeded"),
 	}
-	r := &StatusReader{client: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, lists, objs...), namespace: "kloudia-vms"}
+	r := &StatusReader{client: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, lists, objs...), namespace: "fjord-vms"}
 	vms := []domain.VirtualMachine{
 		{ID: "p-a"}, {ID: "p-b"},
 		{ID: "p-c", RevertingTo: "s", RevertDisk: 1},
@@ -178,7 +178,7 @@ func TestRootDiskStates(t *testing.T) {
 // A reverted root disk keeps the access mode root disks are made with, so the VM can still live-migrate.
 func TestRootRevertDiskKeepsAccessMode(t *testing.T) {
 	applier := &recordingApplier{}
-	p := NewProvisioner("kloudia-vms", "kvirt", applier)
+	p := NewProvisioner("fjord-vms", "kvirt", applier)
 	p.SetDiskAccessMode("ReadWriteMany")
 	vm := domain.VirtualMachine{ID: "platform-web-01", RootDiskBytes: 10 << 30, RevertDisk: 1, RevertingTo: "platform-s1-abc"}
 	if err := p.CreateRootRevertDisk(context.Background(), vm); err != nil {

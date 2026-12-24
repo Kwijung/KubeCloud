@@ -12,10 +12,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
-var testContainerConfig = ContainerConfig{Namespace: "kloudia-containers", NetworkNamespace: "kloudia-vms", RuntimeClass: "kata-qemu", DNSServers: []string{"172.31.0.2"}, VPCDNSAddress: "198.18.0.53"}
+var testContainerConfig = ContainerConfig{Namespace: "fjord-containers", NetworkNamespace: "fjord-vms", RuntimeClass: "kata-qemu", DNSServers: []string{"172.31.0.2"}, VPCDNSAddress: "198.18.0.53"}
 
 func testContainers(objects ...runtime.Object) (*ContainerCluster, *fake.Clientset) {
 	client := fake.NewSimpleClientset(objects...)
@@ -26,8 +26,8 @@ func webContainer() (domain.Container, domain.Subnet) {
 	return domain.Container{
 		ID: "ctr-1", ProjectID: "platform", Name: "web", Image: "nginx:1.27", CPUMillis: 500, MemoryBytes: 1 << 30, PrivateIP: "10.1.1.250",
 		RestartPolicy: "on_failure", Command: []string{"sh", "-c", "echo $(HOME) $$"}, Env: []domain.EnvVar{{Name: "A", Value: "pa$$word$(A)"}},
-		SecurityGroups: []domain.SecurityGroupRef{{OVNName: "kloudia-sg-1"}, {OVNName: "kloudia-sg-2"}}, Generation: 3,
-	}, domain.Subnet{ID: "s", NADName: "kloudia-net-s", CIDR: "10.1.1.0/24"}
+		SecurityGroups: []domain.SecurityGroupRef{{OVNName: "fjord-sg-1"}, {OVNName: "fjord-sg-2"}}, Generation: 3,
+	}, domain.Subnet{ID: "s", NADName: "fjord-net-s", CIDR: "10.1.1.0/24"}
 }
 
 func TestContainerPodManifest(t *testing.T) {
@@ -36,18 +36,18 @@ func TestContainerPodManifest(t *testing.T) {
 	if err := cluster.CreatePod(context.Background(), container, subnet, false); err != nil {
 		t.Fatal(err)
 	}
-	pod, err := client.CoreV1().Pods("kloudia-containers").Get(context.Background(), "kloudia-ctr-1", metav1.GetOptions{})
+	pod, err := client.CoreV1().Pods("fjord-containers").Get(context.Background(), "fjord-ctr-1", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	const prefix = "kloudia-net-s.kloudia-vms.ovn.kubernetes.io/"
+	const prefix = "fjord-net-s.fjord-vms.ovn.kubernetes.io/"
 	for key, want := range map[string]string{
-		"v1.multus-cni.io/default-network": "kloudia-vms/kloudia-net-s",
+		"v1.multus-cni.io/default-network": "fjord-vms/fjord-net-s",
 		prefix + "ip_address":              "10.1.1.250",
-		prefix + "mac_address":             fixedMAC("kloudia-ctr-1"),
-		prefix + "security_groups":         "kloudia-sg-1,kloudia-sg-2",
+		prefix + "mac_address":             fixedMAC("fjord-ctr-1"),
+		prefix + "security_groups":         "fjord-sg-1,fjord-sg-2",
 		prefix + "port_security":           "true",
-		"kloudia.io/generation":            "3",
+		"fjord-cloud.io/generation":        "3",
 	} {
 		if pod.Annotations[key] != want {
 			t.Errorf("annotation %s = %q, want %q", key, pod.Annotations[key], want)
@@ -163,8 +163,8 @@ func TestContainerPodCalls(t *testing.T) {
 	if err := cluster.SetSecurityGroups(ctx, "ctr-1", subnet, container.SecurityGroups[:1]); err != nil {
 		t.Fatal(err)
 	}
-	pod, _ := client.CoreV1().Pods("kloudia-containers").Get(ctx, "kloudia-ctr-1", metav1.GetOptions{})
-	if got := pod.Annotations["kloudia-net-s.kloudia-vms.ovn.kubernetes.io/security_groups"]; got != "kloudia-sg-1" {
+	pod, _ := client.CoreV1().Pods("fjord-containers").Get(ctx, "fjord-ctr-1", metav1.GetOptions{})
+	if got := pod.Annotations["fjord-net-s.fjord-vms.ovn.kubernetes.io/security_groups"]; got != "fjord-sg-1" {
 		t.Errorf("groups %q", got)
 	}
 	if err := cluster.SetSecurityGroups(ctx, "ctr-1", subnet, nil); err == nil {
@@ -180,7 +180,7 @@ func TestContainerPodCalls(t *testing.T) {
 
 func TestContainersAvailable(t *testing.T) {
 	class := &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "kata-qemu"}}
-	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kloudia-containers"}}
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "fjord-containers"}}
 	for _, test := range []struct {
 		objects []runtime.Object
 		want    bool

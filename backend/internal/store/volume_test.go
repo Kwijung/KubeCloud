@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func openVolumeTestDB(t *testing.T) (*Postgres, context.Context, string) {

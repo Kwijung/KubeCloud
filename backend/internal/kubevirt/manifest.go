@@ -6,7 +6,7 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 type Resources struct {
@@ -252,10 +252,10 @@ func BuildDeleteResources(namespace string, vm domain.VirtualMachine) Resources 
 
 func labels(plan domain.VirtualMachineProvisioningPlan) map[string]any {
 	return map[string]any{
-		"app.kubernetes.io/name":       "kloudia",
-		"app.kubernetes.io/managed-by": "kloudia",
-		"kloudia.io/project":           plan.VirtualMachine.ProjectID,
-		"kloudia.io/vm-id":             plan.VirtualMachine.ID,
+		"app.kubernetes.io/name":       "fjord",
+		"app.kubernetes.io/managed-by": "fjord",
+		"fjord-cloud.io/project":       plan.VirtualMachine.ProjectID,
+		"fjord-cloud.io/vm-id":         plan.VirtualMachine.ID,
 	}
 }
 

@@ -30,8 +30,8 @@ import { Badge, Select, Switch } from "../ui";
 import { Logo } from "../ui/Logo";
 import { keys, useContainersOn, useProjects, useSnapshotsOn } from "./queries";
 
-const LAST_PROJECT_KEY = "kloudia-project";
-const ADMIN_MODE_KEY = "kloudia-admin-mode";
+const LAST_PROJECT_KEY = "fjord-project";
+const ADMIN_MODE_KEY = "fjord-admin-mode";
 
 function readStorage(key: string): string | null {
   try {
@@ -136,7 +136,7 @@ export function Layout() {
               <Badge
                 tone={healthStatus === "ok" ? "success" : healthStatus === "degraded" ? "warning" : "error"}
                 dot
-                title={health.data?.version ? `kloudia-api ${health.data.version}` : undefined}
+                title={health.data?.version ? `fjord-api ${health.data.version}` : undefined}
               >
                 <Activity size={12} aria-hidden />
                 {healthStatus === "ok" ? t.apiOk : healthStatus === "degraded" ? t.apiDegraded : t.apiOffline}

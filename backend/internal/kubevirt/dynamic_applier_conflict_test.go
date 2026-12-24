@@ -16,7 +16,7 @@ import (
 func TestApplyRetriesUpdateOnConflict(t *testing.T) {
 	existing := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "apps/v1", "kind": "Deployment",
-		"metadata": map[string]any{"name": "gw", "namespace": "kloudia-vms"},
+		"metadata": map[string]any{"name": "gw", "namespace": "fjord-vms"},
 	}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{{Group: "apps", Version: "v1", Resource: "deployments"}: "DeploymentList"}, existing)
@@ -34,7 +34,7 @@ func TestApplyRetriesUpdateOnConflict(t *testing.T) {
 
 	err := applier.Apply(context.Background(), map[string]any{
 		"apiVersion": "apps/v1", "kind": "Deployment",
-		"metadata": map[string]any{"name": "gw", "namespace": "kloudia-vms"},
+		"metadata": map[string]any{"name": "gw", "namespace": "fjord-vms"},
 		"spec":     map[string]any{"replicas": int64(1)},
 	})
 	if err != nil {

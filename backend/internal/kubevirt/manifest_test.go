@@ -6,7 +6,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func TestBuildResourcesUsesRunStrategyAndDataVolumeSource(t *testing.T) {
@@ -29,7 +29,7 @@ func TestBuildResourcesUsesRunStrategyAndDataVolumeSource(t *testing.T) {
 		},
 	}
 
-	resources := BuildResources("kloudia-vms", "test-delete", plan)
+	resources := BuildResources("fjord-vms", "test-delete", plan)
 
 	if resources.DataVolume["apiVersion"] != "cdi.kubevirt.io/v1beta1" {
 		t.Fatalf("expected CDI DataVolume apiVersion, got %#v", resources.DataVolume["apiVersion"])
@@ -74,7 +74,7 @@ func TestBuildResourcesAddsCloudInitNoCloudWhenProvided(t *testing.T) {
 		},
 	}
 
-	resources := BuildResources("kloudia-vms", "test-delete", plan)
+	resources := BuildResources("fjord-vms", "test-delete", plan)
 
 	templateSpec := resources.VirtualMachine["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	volumes := templateSpec["volumes"].([]any)
@@ -114,7 +114,7 @@ func TestBuildResourcesUsesCirrOSDefaultUserWithoutDuplicateUserBlock(t *testing
 		},
 	}
 
-	resources := BuildResources("kloudia-vms", "test-delete", plan)
+	resources := BuildResources("fjord-vms", "test-delete", plan)
 
 	templateSpec := resources.VirtualMachine["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	volumes := templateSpec["volumes"].([]any)
@@ -132,10 +132,10 @@ func TestBuildResourcesAddsMultusNICWhenSubnetPresent(t *testing.T) {
 	plan := domain.VirtualMachineProvisioningPlan{
 		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		Image:          domain.Image{ID: "platform-cirros", SourceURL: "https://example.invalid/cirros.img"},
-		Subnet:         &domain.Subnet{ID: "platform-app-web", NADName: "kloudia-net-platform-app-web"},
+		Subnet:         &domain.Subnet{ID: "platform-app-web", NADName: "fjord-net-platform-app-web"},
 	}
 
-	resources := BuildResources("kloudia-vms", "test-delete", plan)
+	resources := BuildResources("fjord-vms", "test-delete", plan)
 
 	templateSpec := resources.VirtualMachine["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	networks := templateSpec["networks"].([]any)
@@ -144,7 +144,7 @@ func TestBuildResourcesAddsMultusNICWhenSubnetPresent(t *testing.T) {
 	}
 	net0 := networks[0].(map[string]any)
 	multus := net0["multus"].(map[string]any)
-	if multus["networkName"] != "kloudia-vms/kloudia-net-platform-app-web" {
+	if multus["networkName"] != "fjord-vms/fjord-net-platform-app-web" {
 		t.Fatalf("expected multus networkName, got %#v", multus["networkName"])
 	}
 	// The subnet must be the pod's default network: KubeVirt only hands the gateway to the guest over DHCP
@@ -166,7 +166,7 @@ func TestBuildResourcesOmitsNetworksWhenNoSubnet(t *testing.T) {
 		VirtualMachine: domain.VirtualMachine{ID: "platform-web-02", ProjectID: "platform", Name: "web-02", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		Image:          domain.Image{ID: "platform-cirros", SourceURL: "https://example.invalid/cirros.img"},
 	}
-	resources := BuildResources("kloudia-vms", "test-delete", plan)
+	resources := BuildResources("fjord-vms", "test-delete", plan)
 	templateSpec := resources.VirtualMachine["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	if _, hasNetworks := templateSpec["networks"]; hasNetworks {
 		t.Fatalf("expected no networks block when subnet is absent")

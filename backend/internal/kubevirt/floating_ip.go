@@ -16,7 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 var (
@@ -25,7 +25,7 @@ var (
 )
 
 // floatingIPPrefix starts the cluster name of every floating IP attachment.
-const floatingIPPrefix = "kloudia-fip-"
+const floatingIPPrefix = "fjord-fip-"
 
 // floatingIPPolicyPriority goes before egressPolicyPriority, so a VM with a floating IP leaves through its
 // gateway and not with the rest of its subnet. It stays below kube-ovn's priority-31000 policies, which keep
@@ -45,7 +45,7 @@ func (p *NetworkProvisioner) UseFloatingIPs(lookup FloatingIPLookup) {
 // because kube-ovn puts the name in a pod label, which takes 63 characters.
 func floatingIPGatewayName(ovnVPCName string) string {
 	sum := sha256.Sum256([]byte(ovnVPCName))
-	return "kloudia-fipgw-" + hex.EncodeToString(sum[:6])
+	return "fjord-fipgw-" + hex.EncodeToString(sum[:6])
 }
 
 // floatingIPGatewayLanIP is that gateway's address in the anchor subnet: the host before the egress gateway.
@@ -73,7 +73,7 @@ func BuildFloatingIPResources(gateway, externalNetwork string, f domain.Floating
 	metadata := func() map[string]any {
 		return map[string]any{
 			"name":   f.Target.OVNName,
-			"labels": map[string]any{"app.kubernetes.io/managed-by": "kloudia", "kloudia.io/project": f.ProjectID},
+			"labels": map[string]any{"app.kubernetes.io/managed-by": "fjord", "fjord-cloud.io/project": f.ProjectID},
 		}
 	}
 	eip = map[string]any{

@@ -6,12 +6,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/config"
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	"github.com/kloudia/kloudia/backend/internal/httpapi"
-	"github.com/kloudia/kloudia/backend/internal/imageprobe"
-	"github.com/kloudia/kloudia/backend/internal/kubevirt"
-	"github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/config"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/httpapi"
+	"github.com/vldskj/fjord-cloud/backend/internal/imageprobe"
+	"github.com/vldskj/fjord-cloud/backend/internal/kubevirt"
+	"github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 func main() {
@@ -165,7 +165,7 @@ func main() {
 		Handler: handler,
 	}
 
-	log.Printf("kloudia api listening on %s", cfg.Addr)
+	log.Printf("fjord api listening on %s", cfg.Addr)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("api server failed: %v", err)
 	}

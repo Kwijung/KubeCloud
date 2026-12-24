@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 type fakeCatalogStore struct {
@@ -233,7 +233,7 @@ func (s *fakeCatalogStore) GetNetwork(_ context.Context, projectID string, netwo
 }
 
 func (s *fakeCatalogStore) CreateNetwork(_ context.Context, projectID string, name string, cidr string) (domain.Network, error) {
-	n := domain.Network{ID: projectID + "-" + name, ProjectID: projectID, Name: name, CIDR: cidr, OVNVPCName: "kloudia-vpc-" + projectID + "-" + name, Status: "Ready"}
+	n := domain.Network{ID: projectID + "-" + name, ProjectID: projectID, Name: name, CIDR: cidr, OVNVPCName: "fjord-vpc-" + projectID + "-" + name, Status: "Ready"}
 	for _, existing := range s.networks {
 		if existing.ID == n.ID {
 			return domain.Network{}, storepkg.ErrNetworkNameTaken
@@ -277,7 +277,7 @@ func (s *fakeCatalogStore) CreateSubnet(_ context.Context, projectID string, net
 	if s.createSubnetErr != nil {
 		return domain.Subnet{}, s.createSubnetErr
 	}
-	sn := domain.Subnet{ID: networkID + "-" + name, NetworkID: networkID, ProjectID: projectID, Name: name, CIDR: cidr, Gateway: gateway, Type: subnetType, OVNSubnetName: "kloudia-subnet-" + networkID + "-" + name, NADName: "kloudia-net-" + networkID + "-" + name, Status: "Ready"}
+	sn := domain.Subnet{ID: networkID + "-" + name, NetworkID: networkID, ProjectID: projectID, Name: name, CIDR: cidr, Gateway: gateway, Type: subnetType, OVNSubnetName: "fjord-subnet-" + networkID + "-" + name, NADName: "fjord-net-" + networkID + "-" + name, Status: "Ready"}
 	s.subnets = append(s.subnets, sn)
 	return sn, nil
 }

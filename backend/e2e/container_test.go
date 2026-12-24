@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	containerNamespace = "kloudia-containers"
+	containerNamespace = "fjord-containers"
 	webImage           = "docker.io/library/nginx:1.27-alpine"
 	newWebImage        = "docker.io/library/nginx:1.28-alpine"
 	noShellImage       = "registry.k8s.io/pause:3.10"
@@ -171,7 +171,7 @@ func TestContainers(t *testing.T) {
 	}
 	// It is done for good, even when its pod goes away.
 	time.Sleep(20 * time.Second) // the loop saves that it ended
-	if err := c.core.CoreV1().Pods(containerNamespace).Delete(context.Background(), "kloudia-"+job.ID, metav1.DeleteOptions{}); err != nil {
+	if err := c.core.CoreV1().Pods(containerNamespace).Delete(context.Background(), "fjord-"+job.ID, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(5 * time.Second)
@@ -409,7 +409,7 @@ func TestContainers(t *testing.T) {
 		return status == http.StatusNotFound, fmt.Sprint(status)
 	})
 	t.Logf("delete: %s", time.Since(before).Round(time.Second))
-	if _, err := c.core.CoreV1().Pods(containerNamespace).Get(context.Background(), "kloudia-"+web.ID, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+	if _, err := c.core.CoreV1().Pods(containerNamespace).Get(context.Background(), "fjord-"+web.ID, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Errorf("its pod: %v", err)
 	}
 	within(t, 30*time.Second, "the address to be free", func() (bool, string) {

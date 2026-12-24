@@ -3,8 +3,8 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: kloudia-postgres-backup
-  namespace: kloudia-system
+  name: fjord-postgres-backup
+  namespace: fjord-system
 spec:
   accessModes:
     - ReadWriteMany
@@ -16,8 +16,8 @@ spec:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: kloudia-postgres-backup
-  namespace: kloudia-system
+  name: fjord-postgres-backup
+  namespace: fjord-system
 data:
   # $1 names the kind of backup; the newest 30 of each kind are kept.
   backup.sh: |
@@ -36,8 +36,8 @@ data:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: kloudia-postgres-backup
-  namespace: kloudia-system
+  name: fjord-postgres-backup
+  namespace: fjord-system
 spec:
   schedule: "0 18 * * *" # 03:00 in Korea
   concurrencyPolicy: Forbid
@@ -53,15 +53,15 @@ spec:
               command: ["sh", "/scripts/backup.sh", "daily"]
               env:
                 - name: PGHOST
-                  value: kloudia-postgres
+                  value: fjord-postgres
                 - name: PGUSER
-                  value: kloudia
+                  value: fjord
                 - name: PGDATABASE
-                  value: kloudia
+                  value: fjord
                 - name: PGPASSWORD
                   valueFrom:
                     secretKeyRef:
-                      name: kloudia-postgres
+                      name: fjord-postgres
                       key: POSTGRES_PASSWORD
               volumeMounts:
                 - name: backup
@@ -71,7 +71,7 @@ spec:
           volumes:
             - name: backup
               persistentVolumeClaim:
-                claimName: kloudia-postgres-backup
+                claimName: fjord-postgres-backup
             - name: scripts
               configMap:
-                name: kloudia-postgres-backup
+                name: fjord-postgres-backup

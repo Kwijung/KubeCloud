@@ -13,14 +13,14 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 // vpcDNSPolicyPriority sends queries to the VPC's DNS server before any egress route could take them out of the
 // VPC. It stays below kube-ovn's 31000, which keeps traffic between subnets in the VPC router.
 const vpcDNSPolicyPriority = 30500
 
-const vpcDNSLabel = "kloudia.io/dns-network-id"
+const vpcDNSLabel = "fjord-cloud.io/dns-network-id"
 
 // vpcDNSNetworkScript runs once before the DNS server. DNS_ADDRESS, which guests ask, is on the pod's loopback;
 // the VPC router sends it here. Answers go back through the VPC router, and nothing else goes into the VPC, not
@@ -142,9 +142,9 @@ func vpcDNSRef(apiVersion, kind, namespace, ovnVPCName string) map[string]any {
 
 func vpcDNSLabels(d domain.VPCDNS) map[string]any {
 	return map[string]any{
-		"app.kubernetes.io/managed-by": "kloudia",
+		"app.kubernetes.io/managed-by": "fjord",
 		"app.kubernetes.io/component":  "vpc-dns",
-		"kloudia.io/project":           d.Network.ProjectID,
+		"fjord-cloud.io/project":       d.Network.ProjectID,
 		vpcDNSLabel:                    d.Network.ID,
 	}
 }
@@ -166,10 +166,10 @@ func buildVPCDNSDeployment(namespace string, c vpcDNS, d domain.VPCDNS, corefile
 			"metadata": map[string]any{
 				"labels": vpcDNSLabels(d),
 				"annotations": map[string]any{
-					"k8s.v1.cni.cncf.io/networks": namespace + "/" + d.Subnet.NADName,
-					prefix + "ip_address":         d.PrivateIP,
-					prefix + "mac_address":        fixedMAC(name),
-					"kloudia.io/corefile-hash":    hex.EncodeToString(corefileHash[:8]),
+					"k8s.v1.cni.cncf.io/networks":  namespace + "/" + d.Subnet.NADName,
+					prefix + "ip_address":          d.PrivateIP,
+					prefix + "mac_address":         fixedMAC(name),
+					"fjord-cloud.io/corefile-hash": hex.EncodeToString(corefileHash[:8]),
 				},
 			},
 			"spec": map[string]any{
@@ -256,7 +256,7 @@ func (p *NetworkProvisioner) ApplyVPCDNS(ctx context.Context, d domain.VPCDNS, r
 	}
 	// The kubelet updates a mounted ConfigMap about once a minute, but at once when the pod changes.
 	if err := p.applier.PatchPods(ctx, p.namespace, vpcDNSLabel+"="+d.Network.ID, map[string]any{
-		"metadata": map[string]any{"annotations": map[string]any{"kloudia.io/config-hash": hex.EncodeToString(hash.Sum(nil)[:8])}},
+		"metadata": map[string]any{"annotations": map[string]any{"fjord-cloud.io/config-hash": hex.EncodeToString(hash.Sum(nil)[:8])}},
 	}); err != nil {
 		return fmt.Errorf("announce config: %w", err)
 	}

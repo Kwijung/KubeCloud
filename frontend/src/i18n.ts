@@ -1836,7 +1836,7 @@ const I18nContext = createContext<I18n | null>(null);
 
 function initialLanguage(): Language {
   try {
-    const stored = window.localStorage.getItem("kloudia-language");
+    const stored = window.localStorage.getItem("fjord-language");
     if (stored === "en" || stored === "ko") {
       return stored;
     }
@@ -1850,7 +1850,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const [language, setLanguage] = useState<Language>(initialLanguage);
   useEffect(() => {
     try {
-      window.localStorage.setItem("kloudia-language", language);
+      window.localStorage.setItem("fjord-language", language);
     } catch {
       // Not persisted; the choice still applies to this page.
     }

@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func TestPostgresFloatingIPs(t *testing.T) {

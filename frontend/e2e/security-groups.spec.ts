@@ -15,8 +15,8 @@ let ownAddress = "";
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    window.localStorage.setItem("kloudia-language", "ko");
-    window.localStorage.setItem("kloudia-admin-mode", "false");
+    window.localStorage.setItem("fjord-language", "ko");
+    window.localStorage.setItem("fjord-admin-mode", "false");
   });
 });
 
@@ -51,7 +51,7 @@ test.afterAll(async ({ request }) => {
   }
 });
 
-const shot = (page: Page, name: string) => (process.env.KLOUDIA_SHOTS ? page.screenshot({ path: `${process.env.KLOUDIA_SHOTS}/${name}.png` }) : undefined);
+const shot = (page: Page, name: string) => (process.env.FJORD_SHOTS ? page.screenshot({ path: `${process.env.FJORD_SHOTS}/${name}.png` }) : undefined);
 
 test("security groups and floating IPs", async ({ page, request }) => {
   const network = await request.post(`${base}/networks`, { data: { name: vpcName, cidr: `10.${112 + (Number(suffix) % 38)}.0.0/16` } });

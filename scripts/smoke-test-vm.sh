@@ -5,11 +5,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/common.sh"
 
-NAMESPACE="${KLOUDIA_SMOKE_NAMESPACE:-kloudia-smoke}"
-STORAGE_CLASS="${KLOUDIA_STORAGE_CLASS:-}"
-IMAGE_URL="${KLOUDIA_IMAGE_URL:-https://download.cirros-cloud.net/0.6.2/cirros-0.6.2-x86_64-disk.img}"
-VM_NAME="${KLOUDIA_VM_NAME:-smoke-cirros}"
-PUBLIC_KEY="${KLOUDIA_PUBLIC_KEY:-ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDkloudiasmoke kloudia-smoke@example.invalid}"
+NAMESPACE="${FJORD_SMOKE_NAMESPACE:-fjord-smoke}"
+STORAGE_CLASS="${FJORD_STORAGE_CLASS:-}"
+IMAGE_URL="${FJORD_IMAGE_URL:-https://download.cirros-cloud.net/0.6.2/cirros-0.6.2-x86_64-disk.img}"
+VM_NAME="${FJORD_VM_NAME:-smoke-cirros}"
+PUBLIC_KEY="${FJORD_PUBLIC_KEY:-ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDfjordsmoke fjord-smoke@example.invalid}"
 DATAVOLUME_TIMEOUT="${DATAVOLUME_WAIT_TIMEOUT:-600s}"
 
 validate_dns_labelish() {
@@ -69,7 +69,7 @@ require_managed_resource() {
   local managed
 
   if resource_exists "$resource"; then
-    managed="$(kubectl get -n "$NAMESPACE" "$resource" -o jsonpath='{.metadata.labels.kloudia\.io/managed-by}' 2>/dev/null || true)"
+    managed="$(kubectl get -n "$NAMESPACE" "$resource" -o jsonpath='{.metadata.labels.fjord-cloud\.io/managed-by}' 2>/dev/null || true)"
     [ "$managed" = "infra-spike" ] || die "Existing resource is not owned by this spike: $resource"
   fi
 }
@@ -118,7 +118,7 @@ cleanup() {
   local status=$?
 
   if [ "$status" -eq 0 ]; then
-    if [ "${KLOUDIA_KEEP_RESOURCES:-true}" = "false" ]; then
+    if [ "${FJORD_KEEP_RESOURCES:-true}" = "false" ]; then
       cleanup_namespace_on_success "$NAMESPACE"
     else
       info "Keeping smoke test resources. Delete with: kubectl delete namespace $NAMESPACE"
@@ -135,13 +135,13 @@ trap cleanup EXIT
 
 require_cmd grep
 require_kubectl
-validate_dns_labelish "KLOUDIA_SMOKE_NAMESPACE" "$NAMESPACE"
-validate_dns_labelish "KLOUDIA_VM_NAME" "$VM_NAME"
-validate_single_line "KLOUDIA_IMAGE_URL" "$IMAGE_URL"
-validate_single_line "KLOUDIA_PUBLIC_KEY" "$PUBLIC_KEY"
-[[ "$IMAGE_URL" =~ ^https?:// ]] || die "KLOUDIA_IMAGE_URL must start with http:// or https://"
+validate_dns_labelish "FJORD_SMOKE_NAMESPACE" "$NAMESPACE"
+validate_dns_labelish "FJORD_VM_NAME" "$VM_NAME"
+validate_single_line "FJORD_IMAGE_URL" "$IMAGE_URL"
+validate_single_line "FJORD_PUBLIC_KEY" "$PUBLIC_KEY"
+[[ "$IMAGE_URL" =~ ^https?:// ]] || die "FJORD_IMAGE_URL must start with http:// or https://"
 [[ "$PUBLIC_KEY" =~ ^(ssh-rsa|ssh-ed25519|ecdsa-sha2-[^[:space:]]+)[[:space:]] ]] \
-  || die "KLOUDIA_PUBLIC_KEY must start with ssh-rsa, ssh-ed25519, or ecdsa-sha2-"
+  || die "FJORD_PUBLIC_KEY must start with ssh-rsa, ssh-ed25519, or ecdsa-sha2-"
 
 if [ -z "$STORAGE_CLASS" ]; then
   default_storage_classes="$(
@@ -155,8 +155,8 @@ if [ -z "$STORAGE_CLASS" ]; then
   fi
   read -r STORAGE_CLASS <<< "$default_storage_classes"
 fi
-validate_single_line "KLOUDIA_STORAGE_CLASS" "$STORAGE_CLASS"
-[ -n "$STORAGE_CLASS" ] || die "No StorageClass selected. Set KLOUDIA_STORAGE_CLASS to the NFS CSI StorageClass name"
+validate_single_line "FJORD_STORAGE_CLASS" "$STORAGE_CLASS"
+[ -n "$STORAGE_CLASS" ] || die "No StorageClass selected. Set FJORD_STORAGE_CLASS to the NFS CSI StorageClass name"
 info "Using StorageClass: $STORAGE_CLASS"
 
 kubectl get namespace kubevirt >/dev/null 2>&1 || die "KubeVirt namespace not found. Run scripts/install-kubevirt.sh first"
@@ -171,7 +171,7 @@ kind: DataVolume
 metadata:
   name: ${VM_NAME}-rootdisk
   labels:
-    kloudia.io/managed-by: infra-spike
+    fjord-cloud.io/managed-by: infra-spike
 spec:
   source:
     http:
@@ -192,14 +192,14 @@ kind: VirtualMachine
 metadata:
   name: ${VM_NAME}
   labels:
-    kloudia.io/managed-by: infra-spike
+    fjord-cloud.io/managed-by: infra-spike
 spec:
   runStrategy: Always
   template:
     metadata:
       labels:
         kubevirt.io/domain: ${VM_NAME}
-        kloudia.io/managed-by: infra-spike
+        fjord-cloud.io/managed-by: infra-spike
     spec:
       domain:
         cpu:

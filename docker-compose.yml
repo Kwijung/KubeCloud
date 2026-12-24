@@ -2,18 +2,18 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_USER: kloudia
-      POSTGRES_PASSWORD: kloudia
-      POSTGRES_DB: kloudia
+      POSTGRES_USER: fjord
+      POSTGRES_PASSWORD: fjord
+      POSTGRES_DB: fjord
     ports:
       - "5432:5432"
     volumes:
-      - kloudia-postgres:/var/lib/postgresql/data
+      - fjord-postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U kloudia -d kloudia"]
+      test: ["CMD-SHELL", "pg_isready -U fjord -d fjord"]
       interval: 5s
       timeout: 5s
       retries: 10
 
 volumes:
-  kloudia-postgres:
+  fjord-postgres:

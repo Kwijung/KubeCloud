@@ -10,7 +10,7 @@ root=$(git rev-parse --show-toplevel)
 work=$(mktemp -d)
 trap 'git -C "$root" worktree remove --force "$work/branch" 2>/dev/null || true; rm -rf "$work"' EXIT
 
-"$root/scripts/render-kvirt.sh" "$commit" > "$work/kloudia.yaml"
+"$root/scripts/render-kvirt.sh" "$commit" > "$work/fjord.yaml"
 
 if [ -n "$(git -C "$root" ls-remote origin refs/heads/deploy)" ]; then
   git -C "$root" fetch -q origin deploy
@@ -43,8 +43,10 @@ else
   git -C "$work/branch" rm -rfq .
 fi
 
+# Flux applies every file in it, so none may be left from an older version.
+rm -rf "$work/branch/kvirt"
 mkdir -p "$work/branch/kvirt"
-cp "$work/kloudia.yaml" "$work/branch/kvirt/kloudia.yaml"
+cp "$work/fjord.yaml" "$work/branch/kvirt/fjord.yaml"
 echo "$commit" > "$work/branch/COMMIT"
 git -C "$work/branch" add COMMIT kvirt
 git -C "$work/branch" commit -qm "Deploy $commit"

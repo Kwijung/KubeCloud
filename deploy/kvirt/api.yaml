@@ -1,8 +1,8 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: kloudia-api
-  namespace: kloudia-system
+  name: fjord-api
+  namespace: fjord-system
 spec:
   template:
     spec:
@@ -13,15 +13,15 @@ spec:
           command: ["sh", "/scripts/backup.sh", "before-start"]
           env:
             - name: PGHOST
-              value: kloudia-postgres
+              value: fjord-postgres
             - name: PGUSER
-              value: kloudia
+              value: fjord
             - name: PGDATABASE
-              value: kloudia
+              value: fjord
             - name: PGPASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: kloudia-postgres
+                  name: fjord-postgres
                   key: POSTGRES_PASSWORD
           volumeMounts:
             - name: backup
@@ -31,21 +31,21 @@ spec:
       volumes:
         - name: backup
           persistentVolumeClaim:
-            claimName: kloudia-postgres-backup
+            claimName: fjord-postgres-backup
         - name: scripts
           configMap:
-            name: kloudia-postgres-backup
+            name: fjord-postgres-backup
       containers:
         - name: api
           imagePullPolicy: IfNotPresent
           env:
-            - name: KLOUDIA_KUBEVIRT_STORAGE_CLASS
+            - name: FJORD_KUBEVIRT_STORAGE_CLASS
               value: kvirt
-            - name: KLOUDIA_FLOATING_IP_RANGE
+            - name: FJORD_FLOATING_IP_RANGE
               value: 172.31.50.100-172.31.50.199
-            - name: KLOUDIA_EGRESS_MODE
+            - name: FJORD_EGRESS_MODE
               value: node
-            - name: KLOUDIA_RESERVED_CIDRS
+            - name: FJORD_RESERVED_CIDRS
               value: 10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16,172.31.50.0/24
-            - name: KLOUDIA_VM_DNS_SERVERS
+            - name: FJORD_VM_DNS_SERVERS
               value: 172.31.0.2

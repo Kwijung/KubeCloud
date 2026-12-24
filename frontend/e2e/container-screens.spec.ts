@@ -24,7 +24,7 @@ const shot = async (page: Page, name: string) => {
 
 async function serve(page: Page, containers: Fields[], health: Record<string, boolean> = {}) {
   const state = { containers, calls: [] as { call: string; body?: unknown }[], attachFails: false, logFails: false, log: "started\nGET / 200\n" };
-  await page.addInitScript(() => window.localStorage.setItem("kloudia-language", "ko"));
+  await page.addInitScript(() => window.localStorage.setItem("fjord-language", "ko"));
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace("/api/v1", "").replace("/projects/p/", "");

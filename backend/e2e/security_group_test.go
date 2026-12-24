@@ -186,7 +186,7 @@ func TestSecurityGroups(t *testing.T) {
 	e.deleteSubnets(t, base+"/networks/"+networkID+"/subnets")
 	e.mustCall(t, http.MethodDelete, base+"/networks/"+networkID, nil, http.StatusNoContent, nil)
 	for _, id := range []string{created.Data.ID, defaultID} {
-		if _, err := e.get(t, gvrSG, "", "kloudia-"+id); err == nil {
+		if _, err := e.get(t, gvrSG, "", "fjord-"+id); err == nil {
 			t.Errorf("security group %s is still in the cluster", id)
 		}
 	}

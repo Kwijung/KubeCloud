@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	"github.com/kloudia/kloudia/backend/internal/imageprobe"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/imageprobe"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 // createImage handles an image registration request for either scope: it validates the body, reads the

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func TestRevertSwapsDiskOnFinish(t *testing.T) {

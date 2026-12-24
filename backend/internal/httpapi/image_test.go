@@ -10,9 +10,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	"github.com/kloudia/kloudia/backend/internal/imageprobe"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/imageprobe"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 func (s *fakeCatalogStore) CreateImage(_ context.Context, projectID string, input domain.CreateImageInput) (domain.Image, error) {

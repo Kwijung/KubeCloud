@@ -11,6 +11,6 @@ trap 'rm -rf "$source"' EXIT
 git -C "$(git rev-parse --show-toplevel)" archive "$commit" deploy | tar -x -C "$source"
 sed -i.bak "s/newTag: .*/newTag: $commit/" "$source/deploy/kvirt/kustomization.yaml"
 manifests=$(kubectl kustomize "$source/deploy/kvirt")
-[ "$(grep -c "image: ghcr.io/vldskj/kloudia-.*:$commit\$" <<<"$manifests")" -eq 2 ] ||
+[ "$(grep -c "image: ghcr.io/vldskj/fjord-.*:$commit\$" <<<"$manifests")" -eq 2 ] ||
   { echo "the manifests do not use both images of $commit" >&2; exit 1; }
 printf '%s\n' "$manifests"

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 type recordingApplier struct {
@@ -121,7 +121,7 @@ func (a *recordingApplier) SetVirtualMachineRunStrategy(_ context.Context, _ str
 
 func TestProvisionerAppliesDataVolumeThenVirtualMachine(t *testing.T) {
 	applier := &recordingApplier{}
-	provisioner := NewProvisioner("kloudia-vms", "test-delete", applier)
+	provisioner := NewProvisioner("fjord-vms", "test-delete", applier)
 	plan := domain.VirtualMachineProvisioningPlan{
 		VirtualMachine: domain.VirtualMachine{
 			ID:            "platform-web-01",
@@ -155,7 +155,7 @@ func TestProvisionerAppliesDataVolumeThenVirtualMachine(t *testing.T) {
 
 func TestProvisionerDeletesVirtualMachineThenDataVolume(t *testing.T) {
 	applier := &recordingApplier{}
-	provisioner := NewProvisioner("kloudia-vms", "test-delete", applier)
+	provisioner := NewProvisioner("fjord-vms", "test-delete", applier)
 	vm := domain.VirtualMachine{
 		ID:            "platform-portal-02",
 		ProjectID:     "platform",
@@ -184,7 +184,7 @@ func TestProvisionerDeletesVirtualMachineThenDataVolume(t *testing.T) {
 
 func TestProvisionerStartsAndStopsVirtualMachine(t *testing.T) {
 	applier := &recordingApplier{}
-	provisioner := NewProvisioner("kloudia-vms", "test-delete", applier)
+	provisioner := NewProvisioner("fjord-vms", "test-delete", applier)
 	vm := domain.VirtualMachine{ID: "platform-portal-02", ProjectID: "platform"}
 
 	if err := provisioner.StopVirtualMachine(context.Background(), vm); err != nil {
@@ -206,7 +206,7 @@ func TestProvisionerSetsDNSOnlyForSubnetVMs(t *testing.T) {
 	templateSpecOf := func(t *testing.T, plan domain.VirtualMachineProvisioningPlan) map[string]any {
 		t.Helper()
 		applier := &recordingApplier{}
-		provisioner := NewProvisioner("kloudia-vms", "test-delete", applier)
+		provisioner := NewProvisioner("fjord-vms", "test-delete", applier)
 		provisioner.SetSubnetDNSServers([]string{"10.0.0.2", "8.8.8.8"})
 		if err := provisioner.CreateVirtualMachine(context.Background(), plan); err != nil {
 			t.Fatalf("create virtual machine: %v", err)
@@ -215,7 +215,7 @@ func TestProvisionerSetsDNSOnlyForSubnetVMs(t *testing.T) {
 	}
 
 	withSubnet := base
-	withSubnet.Subnet = &domain.Subnet{ID: "platform-app-web", NADName: "kloudia-net-platform-app-web"}
+	withSubnet.Subnet = &domain.Subnet{ID: "platform-app-web", NADName: "fjord-net-platform-app-web"}
 	spec := templateSpecOf(t, withSubnet)
 	if spec["dnsPolicy"] != "None" {
 		t.Fatalf("expected dnsPolicy None for a subnet VM, got %#v", spec["dnsPolicy"])
@@ -233,11 +233,11 @@ func TestProvisionerSetsDNSOnlyForSubnetVMs(t *testing.T) {
 
 func TestProvisionerKeepsClusterDNSWhenNoServersConfigured(t *testing.T) {
 	applier := &recordingApplier{}
-	provisioner := NewProvisioner("kloudia-vms", "test-delete", applier)
+	provisioner := NewProvisioner("fjord-vms", "test-delete", applier)
 	plan := domain.VirtualMachineProvisioningPlan{
 		VirtualMachine: domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", Name: "web-01", CPU: 1, MemoryBytes: 512 * 1024 * 1024, RootDiskBytes: 2 * 1024 * 1024 * 1024},
 		Image:          domain.Image{SourceURL: "https://example.invalid/cirros.img"},
-		Subnet:         &domain.Subnet{ID: "platform-app-web", NADName: "kloudia-net-platform-app-web"},
+		Subnet:         &domain.Subnet{ID: "platform-app-web", NADName: "fjord-net-platform-app-web"},
 	}
 	if err := provisioner.CreateVirtualMachine(context.Background(), plan); err != nil {
 		t.Fatalf("create virtual machine: %v", err)
@@ -256,7 +256,7 @@ func TestProvisionerUsesConfiguredDiskAccessMode(t *testing.T) {
 	accessModes := func(t *testing.T, configure func(*Provisioner)) []any {
 		t.Helper()
 		applier := &recordingApplier{}
-		provisioner := NewProvisioner("kloudia-vms", "test-delete", applier)
+		provisioner := NewProvisioner("fjord-vms", "test-delete", applier)
 		configure(provisioner)
 		if err := provisioner.CreateVirtualMachine(context.Background(), plan); err != nil {
 			t.Fatalf("create virtual machine: %v", err)
@@ -280,7 +280,7 @@ func (a *recordingApplier) RestartVirtualMachine(_ context.Context, _ string, na
 
 func TestProvisionerRestartsVirtualMachine(t *testing.T) {
 	applier := &recordingApplier{}
-	provisioner := NewProvisioner("kloudia-vms", "test-delete", applier)
+	provisioner := NewProvisioner("fjord-vms", "test-delete", applier)
 	if err := provisioner.RestartVirtualMachine(context.Background(), domain.VirtualMachine{ID: "platform-web-01"}); err != nil {
 		t.Fatalf("restart: %v", err)
 	}

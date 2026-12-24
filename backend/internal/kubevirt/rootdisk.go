@@ -12,7 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 // RootDiskName is the DataVolume and PVC of one of a VM's root disks: generation 0 is the disk the VM was
@@ -54,11 +54,11 @@ func BuildRootRevertDataVolume(namespace string, storageClassName string, access
 			"name":      RootDiskName(vm.ID, vm.RevertDisk),
 			"namespace": namespace,
 			"labels": map[string]any{
-				"app.kubernetes.io/name":       "kloudia",
-				"app.kubernetes.io/managed-by": "kloudia",
-				"kloudia.io/project":           vm.ProjectID,
+				"app.kubernetes.io/name":       "fjord",
+				"app.kubernetes.io/managed-by": "fjord",
+				"fjord-cloud.io/project":       vm.ProjectID,
 			},
-			"annotations": map[string]any{"kloudia.io/vm-id": vm.ID},
+			"annotations": map[string]any{"fjord-cloud.io/vm-id": vm.ID},
 		},
 		"spec": map[string]any{
 			"source": map[string]any{"snapshot": map[string]any{"namespace": namespace, "name": SnapshotName(vm.RevertingTo)}},

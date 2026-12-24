@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 // Snapshot statuses as the API reports them.
@@ -48,13 +48,13 @@ func BuildVolumeSnapshot(namespace string, className string, s domain.Snapshot) 
 			"name":      SnapshotName(s.ID),
 			"namespace": namespace,
 			"labels": map[string]any{
-				"app.kubernetes.io/name":       "kloudia",
-				"app.kubernetes.io/managed-by": "kloudia",
-				"kloudia.io/project":           s.ProjectID,
+				"app.kubernetes.io/name":       "fjord",
+				"app.kubernetes.io/managed-by": "fjord",
+				"fjord-cloud.io/project":       s.ProjectID,
 				// Label values stop at 63 characters and snapshot IDs can be longer, so the label is a hash.
-				"kloudia.io/snapshot": volumeHash(s.ID),
+				"fjord-cloud.io/snapshot": volumeHash(s.ID),
 			},
-			"annotations": map[string]any{"kloudia.io/snapshot-id": s.ID},
+			"annotations": map[string]any{"fjord-cloud.io/snapshot-id": s.ID},
 		},
 		"spec": spec,
 	}
@@ -90,7 +90,7 @@ type SnapshotState struct {
 // SnapshotStates works out the status of each snapshot, keyed by snapshot ID, listing the namespace's
 // snapshots once.
 func (r *StatusReader) SnapshotStates(ctx context.Context, snapshots []domain.Snapshot) (map[string]SnapshotState, error) {
-	list, err := r.client.Resource(volumeSnapshotGVR).Namespace(r.namespace).List(ctx, v1.ListOptions{LabelSelector: "kloudia.io/snapshot"})
+	list, err := r.client.Resource(volumeSnapshotGVR).Namespace(r.namespace).List(ctx, v1.ListOptions{LabelSelector: "fjord-cloud.io/snapshot"})
 	if err != nil {
 		return nil, err
 	}

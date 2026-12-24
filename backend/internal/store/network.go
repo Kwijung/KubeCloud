@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 var (
@@ -178,7 +178,7 @@ func (p *Postgres) CreateNetwork(ctx context.Context, projectID string, name str
 		return domain.Network{}, err
 	}
 	id := makeResourceID(projectID, name)
-	ovnVPCName := "kloudia-vpc-" + id
+	ovnVPCName := "fjord-vpc-" + id
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return domain.Network{}, err
@@ -306,8 +306,8 @@ FOR UPDATE`, projectID, networkID).Scan(&networkCIDR); err != nil {
 	}
 
 	id := makeResourceID(networkID, name)
-	ovnSubnetName := "kloudia-subnet-" + id
-	nadName := "kloudia-net-" + id
+	ovnSubnetName := "fjord-subnet-" + id
+	nadName := "fjord-net-" + id
 	var s domain.Subnet
 	err = tx.QueryRow(ctx, `
 INSERT INTO subnets (id, network_id, project_id, name, cidr, gateway, type, ovn_subnet_name, nad_name, status)

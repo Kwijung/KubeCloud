@@ -24,8 +24,8 @@ func TestHealthzReturnsOK(t *testing.T) {
 	if body["status"] != "ok" {
 		t.Fatalf("expected status ok, got %q", body["status"])
 	}
-	if body["service"] != "kloudia-api" {
-		t.Fatalf("expected service kloudia-api, got %q", body["service"])
+	if body["service"] != "fjord-api" {
+		t.Fatalf("expected service fjord-api, got %q", body["service"])
 	}
 }
 

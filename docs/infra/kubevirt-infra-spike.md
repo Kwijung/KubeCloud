@@ -9,7 +9,7 @@ Run commands from the repository root.
 - A working `kubectl` context pointed at the target cluster.
 - A dynamic StorageClass:
   - Prefer the NFS CSI StorageClass intended for KubeVirt PVCs.
-  - If `KLOUDIA_STORAGE_CLASS` is not set, the scripts use the first default StorageClass.
+  - If `FJORD_STORAGE_CLASS` is not set, the scripts use the first default StorageClass.
 - Worker nodes with nested virtualization enabled:
   - Worker nodes must be schedulable.
   - Worker nodes must expose `/dev/kvm` and `/dev/net/tun` to privileged pods.
@@ -26,14 +26,14 @@ Run:
 To force a StorageClass:
 
 ```bash
-KLOUDIA_STORAGE_CLASS=<name> ./scripts/check-cluster-prereqs.sh
+FJORD_STORAGE_CLASS=<name> ./scripts/check-cluster-prereqs.sh
 ```
 
 Optional environment:
 
-- `KLOUDIA_CHECK_NAMESPACE`: namespace for temporary prereq resources. Default: `kloudia-prereq-check`.
-- `KLOUDIA_STORAGE_CLASS`: StorageClass used for the PVC provisioning check. Default: first default StorageClass.
-- `KLOUDIA_KEEP_RESOURCES`: keeps prereq resources after a successful run when set to `true`. Default: unset, so successful runs delete the `kvm-device-check` DaemonSet and `pvc-provisioning-check` PVC after verifying they are labeled `kloudia.io/managed-by=infra-spike`; a script-created prereq namespace is also deleted on success.
+- `FJORD_CHECK_NAMESPACE`: namespace for temporary prereq resources. Default: `fjord-prereq-check`.
+- `FJORD_STORAGE_CLASS`: StorageClass used for the PVC provisioning check. Default: first default StorageClass.
+- `FJORD_KEEP_RESOURCES`: keeps prereq resources after a successful run when set to `true`. Default: unset, so successful runs delete the `kvm-device-check` DaemonSet and `pvc-provisioning-check` PVC after verifying they are labeled `fjord-cloud.io/managed-by=infra-spike`; a script-created prereq namespace is also deleted on success.
 
 Success criteria:
 
@@ -46,18 +46,18 @@ Success criteria:
 
 Cleanup and failure behavior:
 
-- The script creates or reuses `kloudia-prereq-check` only if the namespace is absent or has label `kloudia.io/managed-by=infra-spike`.
-- On success, the script deletes the owned `kvm-device-check` DaemonSet and `pvc-provisioning-check` PVC after verifying each resource has label `kloudia.io/managed-by=infra-spike`.
+- The script creates or reuses `fjord-prereq-check` only if the namespace is absent or has label `fjord-cloud.io/managed-by=infra-spike`.
+- On success, the script deletes the owned `kvm-device-check` DaemonSet and `pvc-provisioning-check` PVC after verifying each resource has label `fjord-cloud.io/managed-by=infra-spike`.
 - On success, a namespace created by the script is deleted by default. A pre-existing prereq namespace is left in place.
-- Set `KLOUDIA_KEEP_RESOURCES=true` to keep the namespace and prereq resources. Warning: this keeps the privileged hostPath `kvm-device-check` DaemonSet running until you delete it manually.
+- Set `FJORD_KEEP_RESOURCES=true` to keep the namespace and prereq resources. Warning: this keeps the privileged hostPath `kvm-device-check` DaemonSet running until you delete it manually.
 - On failure, the prereq namespace is preserved for inspection.
 
 Useful inspection commands:
 
 ```bash
-kubectl get events -n kloudia-prereq-check --sort-by=.lastTimestamp
-kubectl get pvc,ds,pods -n kloudia-prereq-check -o wide
-kubectl logs -n kloudia-prereq-check -l app=kvm-device-check --tail=-1
+kubectl get events -n fjord-prereq-check --sort-by=.lastTimestamp
+kubectl get pvc,ds,pods -n fjord-prereq-check -o wide
+kubectl logs -n fjord-prereq-check -l app=kvm-device-check --tail=-1
 ```
 
 ## Step 2: Install KubeVirt
@@ -148,26 +148,26 @@ Run:
 Common pinned run:
 
 ```bash
-KLOUDIA_STORAGE_CLASS=<name> ./scripts/smoke-test-vm.sh
+FJORD_STORAGE_CLASS=<name> ./scripts/smoke-test-vm.sh
 ```
 
 Optional environment:
 
-- `KLOUDIA_SMOKE_NAMESPACE`: namespace for smoke resources. Default: `kloudia-smoke`.
-- `KLOUDIA_STORAGE_CLASS`: StorageClass for the VM root disk DataVolume. Default: first default StorageClass.
-- `KLOUDIA_IMAGE_URL`: HTTP(S) image imported by CDI. Default: Cirros `0.6.2` x86_64 disk image.
-- `KLOUDIA_VM_NAME`: VM and VMI name. Default: `smoke-cirros`.
-- `KLOUDIA_PUBLIC_KEY`: single-line SSH public key injected into the cloud-init manifest. Default: throwaway smoke-test key.
+- `FJORD_SMOKE_NAMESPACE`: namespace for smoke resources. Default: `fjord-smoke`.
+- `FJORD_STORAGE_CLASS`: StorageClass for the VM root disk DataVolume. Default: first default StorageClass.
+- `FJORD_IMAGE_URL`: HTTP(S) image imported by CDI. Default: Cirros `0.6.2` x86_64 disk image.
+- `FJORD_VM_NAME`: VM and VMI name. Default: `smoke-cirros`.
+- `FJORD_PUBLIC_KEY`: single-line SSH public key injected into the cloud-init manifest. Default: throwaway smoke-test key.
 - `DATAVOLUME_WAIT_TIMEOUT`: wait timeout for the DataVolume to become `Ready`. Default: `600s`.
-- `KLOUDIA_KEEP_RESOURCES`: smoke resources are kept by default. Set `KLOUDIA_KEEP_RESOURCES=false` to delete the smoke namespace after a successful run.
+- `FJORD_KEEP_RESOURCES`: smoke resources are kept by default. Set `FJORD_KEEP_RESOURCES=false` to delete the smoke namespace after a successful run.
 
 Success criteria:
 
 - Names and single-line values pass script validation.
 - Namespaces `kubevirt` and `cdi` exist.
 - The smoke namespace is created or reused only if it is owned by this spike.
-- Before rerun, the script checks only same-name `vm`, `vmi`, `datavolume`, and `pvc` resources, verifies each existing resource has label `kloudia.io/managed-by=infra-spike`, and deletes those same-name resources. It does not broadly clean the namespace.
-- The CDI DataVolume `${KLOUDIA_VM_NAME}-rootdisk` reaches condition `Ready`.
+- Before rerun, the script checks only same-name `vm`, `vmi`, `datavolume`, and `pvc` resources, verifies each existing resource has label `fjord-cloud.io/managed-by=infra-spike`, and deletes those same-name resources. It does not broadly clean the namespace.
+- The CDI DataVolume `${FJORD_VM_NAME}-rootdisk` reaches condition `Ready`.
 - The VirtualMachine is created with a cloud-init `NoCloud` disk containing the configured SSH public key.
 - A VMI appears and reaches phase `Running`.
 - Raw API discovery for `/apis/subresources.kubevirt.io/v1` includes `virtualmachineinstances/vnc` or `virtualmachineinstances/console`.
@@ -179,21 +179,21 @@ Cleanup behavior:
 - To delete smoke resources automatically after a successful run:
 
 ```bash
-KLOUDIA_KEEP_RESOURCES=false ./scripts/smoke-test-vm.sh
+FJORD_KEEP_RESOURCES=false ./scripts/smoke-test-vm.sh
 ```
 
-- `KLOUDIA_KEEP_RESOURCES=false` deletes the smoke namespace only on success.
+- `FJORD_KEEP_RESOURCES=false` deletes the smoke namespace only on success.
 - On failure, the script prints diagnostics and preserves the smoke namespace for inspection.
 - Manual cleanup deletes the entire namespace and everything in it, not only the smoke VM resources:
 
 ```bash
-kubectl delete namespace kloudia-smoke
+kubectl delete namespace fjord-smoke
 ```
 
 If you used a custom namespace:
 
 ```bash
-kubectl delete namespace <KLOUDIA_SMOKE_NAMESPACE>
+kubectl delete namespace <FJORD_SMOKE_NAMESPACE>
 ```
 
 Cluster-wide install cleanup:

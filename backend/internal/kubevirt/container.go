@@ -19,16 +19,16 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 // ErrContainerNotRunning is returned for logs or a shell of a container that has none now.
 var ErrContainerNotRunning = errors.New("the container is not running")
 
 const (
-	containerIDLabel      = "kloudia.io/container-id"
+	containerIDLabel      = "fjord-cloud.io/container-id"
 	containerSelector     = "app.kubernetes.io/component=container"
-	generationAnnotation  = "kloudia.io/generation"
+	generationAnnotation  = "fjord-cloud.io/generation"
 	userContainer         = "main"
 	containerLogLines     = int64(1000)
 	containerGraceSeconds = int64(10)
@@ -92,7 +92,7 @@ func (c *ContainerCluster) Available(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
-func containerPodName(id string) string { return "kloudia-" + id }
+func containerPodName(id string) string { return "fjord-" + id }
 
 // literal keeps Kubernetes from replacing $(NAME) and $$ in a command or environment value.
 func literal(s string) string { return strings.ReplaceAll(s, "$", "$$") }
@@ -131,8 +131,8 @@ func (c *ContainerCluster) buildPod(container domain.Container, subnet domain.Su
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name, Namespace: c.namespace, Annotations: annotations,
 			Labels: map[string]string{
-				managedByLabel: "kloudia", "app.kubernetes.io/component": "container",
-				"kloudia.io/project": container.ProjectID, containerIDLabel: container.ID,
+				managedByLabel: "fjord", "app.kubernetes.io/component": "container",
+				"fjord-cloud.io/project": container.ProjectID, containerIDLabel: container.ID,
 			},
 		},
 		Spec: corev1.PodSpec{
@@ -215,7 +215,7 @@ func (c *ContainerCluster) Pod(ctx context.Context, id string) (*domain.Containe
 func (c *ContainerCluster) Pods(ctx context.Context, projectID string) (map[string]*domain.ContainerPod, error) {
 	selector := containerSelector
 	if projectID != "" {
-		selector += ",kloudia.io/project=" + projectID
+		selector += ",fjord-cloud.io/project=" + projectID
 	}
 	list, err := c.client.CoreV1().Pods(c.namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
 	if err != nil {

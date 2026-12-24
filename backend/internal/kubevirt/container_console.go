@@ -153,7 +153,7 @@ func (c *ContainerCluster) StreamConsole(w http.ResponseWriter, r *http.Request,
 	go pingConsole(ctx, cancel, conn, consolePingEvery)
 
 	output := &socketWriter{end: cancel, conn: conn}
-	session := "kloudia-console-" + rand.Text()
+	session := "fjord-console-" + rand.Text()
 	err = c.exec(ctx, id, consoleShell(session), remotecommand.StreamOptions{Stdin: typed, Stdout: output, Tty: true, TerminalSizeQueue: sizes})
 	if ctx.Err() != nil { // the browser went first
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hangUpTimeout)

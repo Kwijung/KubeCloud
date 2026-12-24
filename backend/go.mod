@@ -1,4 +1,4 @@
-module github.com/kloudia/kloudia/backend
+module github.com/vldskj/fjord-cloud/backend
 
 go 1.25.0
 

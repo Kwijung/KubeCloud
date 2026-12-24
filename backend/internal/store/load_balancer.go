@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 var (
@@ -84,7 +84,7 @@ func scanLoadBalancer(row pgx.CollectableRow) (domain.LoadBalancer, error) {
 	if fipID != nil {
 		lb.FloatingIP = &domain.FloatingIPRef{ID: *fipID, Address: *fipAddress}
 	}
-	lb.OVNName = "kloudia-" + lb.ID
+	lb.OVNName = "fjord-" + lb.ID
 	return lb, err
 }
 

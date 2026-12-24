@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func TestNewPostgresRejectsEmptyDatabaseURL(t *testing.T) {
@@ -20,9 +20,9 @@ func TestNewPostgresRejectsEmptyDatabaseURL(t *testing.T) {
 }
 
 func TestPostgresAppliesSchemaAndSeedsCatalog(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -82,9 +82,9 @@ func TestPostgresAppliesSchemaAndSeedsCatalog(t *testing.T) {
 }
 
 func TestPostgresCreatesVirtualMachineProvisioningPlan(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -133,9 +133,9 @@ func TestPostgresCreatesVirtualMachineProvisioningPlan(t *testing.T) {
 }
 
 func TestPostgresDeletesVirtualMachineRecord(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -172,9 +172,9 @@ func TestPostgresDeletesVirtualMachineRecord(t *testing.T) {
 }
 
 func TestPostgresRejectsDeletingNATGatewayAnchorWhileOtherPublicSubnetsRemain(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -214,9 +214,9 @@ func TestPostgresRejectsDeletingNATGatewayAnchorWhileOtherPublicSubnetsRemain(t 
 }
 
 func TestPostgresKeepsSubnetsInsideVPCCIDR(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -260,9 +260,9 @@ func TestPostgresKeepsSubnetsInsideVPCCIDR(t *testing.T) {
 }
 
 func TestPostgresCreateVirtualMachineReturnsCatalogSentinels(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -306,9 +306,9 @@ ON CONFLICT (id) DO NOTHING`); err != nil {
 }
 
 func TestPostgresCreatesAndDeletesImages(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -360,9 +360,9 @@ func TestPostgresCreatesAndDeletesImages(t *testing.T) {
 }
 
 func TestPostgresRejectsMachineTypeTooSmallForImage(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -415,9 +415,9 @@ func TestPostgresRejectsMachineTypeTooSmallForImage(t *testing.T) {
 }
 
 func TestPostgresPublicImages(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -516,9 +516,9 @@ func TestPostgresPublicImages(t *testing.T) {
 }
 
 func TestPostgresSeedImagesAreReady(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -556,9 +556,9 @@ func TestPostgresSeedImagesAreReady(t *testing.T) {
 }
 
 func TestPostgresMachineTypeAdmin(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -669,9 +669,9 @@ func TestPostgresMachineTypeAdmin(t *testing.T) {
 }
 
 func TestPostgresDeletedSeedMachineTypeStaysDeleted(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -705,9 +705,9 @@ VALUES ('large', 'Large', 4, 4294967296, 21474836480, true) ON CONFLICT DO NOTHI
 }
 
 func TestPostgresImageCacheStates(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -796,9 +796,9 @@ func TestPostgresImageCacheStates(t *testing.T) {
 
 // A newer version that was rolled back leaves its tables, whose rows may refer to a subnet.
 func TestPostgresRefusesDeletingSubnetAnUnknownTableUses(t *testing.T) {
-	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("FJORD_STORE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+		t.Skip("FJORD_STORE_TEST_DATABASE_URL is required for store integration tests")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

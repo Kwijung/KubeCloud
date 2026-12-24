@@ -6,7 +6,7 @@ import (
 )
 
 func TestLoadDisablesNetworkProvisioningByDefault(t *testing.T) {
-	t.Setenv("KLOUDIA_NETWORK_PROVISIONING_ENABLED", "")
+	t.Setenv("FJORD_NETWORK_PROVISIONING_ENABLED", "")
 
 	cfg := Load()
 
@@ -16,18 +16,18 @@ func TestLoadDisablesNetworkProvisioningByDefault(t *testing.T) {
 }
 
 func TestLoadBalancerImage(t *testing.T) {
-	t.Setenv("KLOUDIA_LOAD_BALANCER_IMAGE", "")
+	t.Setenv("FJORD_LOAD_BALANCER_IMAGE", "")
 	if got := Load().LoadBalancerImage; got != "docker.io/library/haproxy:3.4.10-alpine" {
 		t.Errorf("default image %q", got)
 	}
-	t.Setenv("KLOUDIA_LOAD_BALANCER_IMAGE", "registry.local/haproxy:1")
+	t.Setenv("FJORD_LOAD_BALANCER_IMAGE", "registry.local/haproxy:1")
 	if got := Load().LoadBalancerImage; got != "registry.local/haproxy:1" {
 		t.Errorf("image from env %q", got)
 	}
 }
 
 func TestLoadEnablesNetworkProvisioningFromEnv(t *testing.T) {
-	t.Setenv("KLOUDIA_NETWORK_PROVISIONING_ENABLED", "true")
+	t.Setenv("FJORD_NETWORK_PROVISIONING_ENABLED", "true")
 
 	cfg := Load()
 
@@ -37,7 +37,7 @@ func TestLoadEnablesNetworkProvisioningFromEnv(t *testing.T) {
 }
 
 func TestReservedPrefixesDefaultsToClusterRanges(t *testing.T) {
-	t.Setenv("KLOUDIA_RESERVED_CIDRS", "")
+	t.Setenv("FJORD_RESERVED_CIDRS", "")
 
 	prefixes, err := Load().ReservedPrefixes()
 
@@ -47,20 +47,20 @@ func TestReservedPrefixesDefaultsToClusterRanges(t *testing.T) {
 }
 
 func TestReservedPrefixesParsesEnvAndRejectsGarbage(t *testing.T) {
-	t.Setenv("KLOUDIA_RESERVED_CIDRS", " 10.0.1.5/24 , 172.31.0.0/16,")
+	t.Setenv("FJORD_RESERVED_CIDRS", " 10.0.1.5/24 , 172.31.0.0/16,")
 	prefixes, err := Load().ReservedPrefixes()
 	if err != nil || len(prefixes) != 2 || prefixes[0].String() != "10.0.1.0/24" {
 		t.Fatalf("unexpected reserved prefixes %v (err %v)", prefixes, err)
 	}
 
-	t.Setenv("KLOUDIA_RESERVED_CIDRS", "10.0.0.0/8,nope")
+	t.Setenv("FJORD_RESERVED_CIDRS", "10.0.0.0/8,nope")
 	if _, err := Load().ReservedPrefixes(); err == nil {
 		t.Fatal("expected an error for an invalid reserved cidr")
 	}
 }
 
 func TestLoadParsesVMDNSServers(t *testing.T) {
-	t.Setenv("KLOUDIA_VM_DNS_SERVERS", " 10.0.0.2 , 8.8.8.8,")
+	t.Setenv("FJORD_VM_DNS_SERVERS", " 10.0.0.2 , 8.8.8.8,")
 	cfg := Load()
 	servers, err := cfg.VMDNSServerList()
 	if err != nil {
@@ -69,7 +69,7 @@ func TestLoadParsesVMDNSServers(t *testing.T) {
 	if len(servers) != 2 || servers[0] != "10.0.0.2" || servers[1] != "8.8.8.8" {
 		t.Fatalf("unexpected servers: %#v", servers)
 	}
-	t.Setenv("KLOUDIA_VM_DNS_SERVERS", "dns.example.com")
+	t.Setenv("FJORD_VM_DNS_SERVERS", "dns.example.com")
 	if _, err := Load().VMDNSServerList(); err == nil {
 		t.Fatalf("expected error for a non-IP DNS server")
 	}
@@ -79,11 +79,11 @@ func TestLoadValidatesDiskAccessMode(t *testing.T) {
 	if mode, err := Load().DiskAccessMode(); err != nil || mode != "ReadWriteOnce" {
 		t.Fatalf("expected the ReadWriteOnce default, got %q (%v)", mode, err)
 	}
-	t.Setenv("KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE", "ReadWriteMany")
+	t.Setenv("FJORD_KUBEVIRT_DISK_ACCESS_MODE", "ReadWriteMany")
 	if mode, err := Load().DiskAccessMode(); err != nil || mode != "ReadWriteMany" {
 		t.Fatalf("expected ReadWriteMany, got %q (%v)", mode, err)
 	}
-	t.Setenv("KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE", "ReadOnlyMany")
+	t.Setenv("FJORD_KUBEVIRT_DISK_ACCESS_MODE", "ReadOnlyMany")
 	if _, err := Load().DiskAccessMode(); err == nil {
 		t.Fatal("a VM root disk cannot be ReadOnlyMany")
 	}
@@ -94,15 +94,15 @@ func TestEgressModeDefaultsToEIP(t *testing.T) {
 	if cfg.EgressMode != "eip" || cfg.CheckEgressMode() != nil {
 		t.Fatalf("default egress mode = %q", cfg.EgressMode)
 	}
-	t.Setenv("KLOUDIA_EGRESS_MODE", "nat")
+	t.Setenv("FJORD_EGRESS_MODE", "nat")
 	if Load().CheckEgressMode() == nil {
 		t.Fatal("expected an unknown egress mode to be refused")
 	}
 }
 
 func TestEgressBlockedListJoinsReservedExtraAndLinkLocal(t *testing.T) {
-	t.Setenv("KLOUDIA_RESERVED_CIDRS", "10.96.0.0/12")
-	t.Setenv("KLOUDIA_EGRESS_BLOCKED_CIDRS", " 172.31.50.7/24")
+	t.Setenv("FJORD_RESERVED_CIDRS", "10.96.0.0/12")
+	t.Setenv("FJORD_EGRESS_BLOCKED_CIDRS", " 172.31.50.7/24")
 	got, err := Load().EgressBlockedList()
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestEgressBlockedListJoinsReservedExtraAndLinkLocal(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("got %v, want %v", got, want)
 	}
-	t.Setenv("KLOUDIA_EGRESS_BLOCKED_CIDRS", "nope")
+	t.Setenv("FJORD_EGRESS_BLOCKED_CIDRS", "nope")
 	if _, err := Load().EgressBlockedList(); err == nil {
 		t.Fatal("expected an invalid blocked cidr to be refused")
 	}
@@ -134,13 +134,13 @@ func TestFloatingIPRanges(t *testing.T) {
 	if got, err := Load().FloatingIPRanges(); err != nil || len(got) != 0 {
 		t.Fatalf("default: %v %v", got, err)
 	}
-	t.Setenv("KLOUDIA_FLOATING_IP_RANGE", "172.31.50.243-172.31.50.249, 172.31.50.200")
+	t.Setenv("FJORD_FLOATING_IP_RANGE", "172.31.50.243-172.31.50.249, 172.31.50.200")
 	got, err := Load().FloatingIPRanges()
 	if err != nil || len(got) != 2 || got[0].First.String() != "172.31.50.243" || got[0].Last.String() != "172.31.50.249" || got[1].First != got[1].Last {
 		t.Fatalf("got %v %v", got, err)
 	}
 	for _, bad := range []string{"172.31.50.249-172.31.50.243", "172.31.50.0/24", "x", "::1"} {
-		t.Setenv("KLOUDIA_FLOATING_IP_RANGE", bad)
+		t.Setenv("FJORD_FLOATING_IP_RANGE", bad)
 		if _, err := Load().FloatingIPRanges(); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
@@ -148,11 +148,11 @@ func TestFloatingIPRanges(t *testing.T) {
 }
 
 func TestLoadReadsSnapshotClass(t *testing.T) {
-	t.Setenv("KLOUDIA_SNAPSHOT_CLASS", "")
+	t.Setenv("FJORD_SNAPSHOT_CLASS", "")
 	if cfg := Load(); cfg.SnapshotClass != "" {
 		t.Fatalf("default snapshot class %q, want empty (cluster default)", cfg.SnapshotClass)
 	}
-	t.Setenv("KLOUDIA_SNAPSHOT_CLASS", "csi-nfs-snapclass")
+	t.Setenv("FJORD_SNAPSHOT_CLASS", "csi-nfs-snapclass")
 	if cfg := Load(); cfg.SnapshotClass != "csi-nfs-snapclass" {
 		t.Fatalf("snapshot class %q", cfg.SnapshotClass)
 	}
@@ -162,12 +162,12 @@ func TestVPCDNS(t *testing.T) {
 	if image, address, err := Load().VPCDNS(); err != nil || image != "registry.k8s.io/coredns/coredns:v1.12.1" || address != "198.18.0.53" {
 		t.Errorf("default: %q %q %v", image, address, err)
 	}
-	t.Setenv("KLOUDIA_VPC_DNS_IMAGE", "none")
+	t.Setenv("FJORD_VPC_DNS_IMAGE", "none")
 	if image, address, err := Load().VPCDNS(); err != nil || image != "" || address != "198.18.0.53" {
 		t.Errorf("off: %q %q %v", image, address, err)
 	}
 	for _, bad := range []string{"dns", "10.0.0.53", "::1", "127.0.0.53"} {
-		t.Setenv("KLOUDIA_VPC_DNS_ADDRESS", bad)
+		t.Setenv("FJORD_VPC_DNS_ADDRESS", bad)
 		if _, address, err := Load().VPCDNS(); err == nil {
 			t.Errorf("%s accepted as %s", bad, address)
 		}

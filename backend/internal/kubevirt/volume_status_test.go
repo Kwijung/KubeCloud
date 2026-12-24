@@ -9,14 +9,14 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 func dvObject(volumeID, phase string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "cdi.kubevirt.io/v1beta1", "kind": "DataVolume",
-		"metadata": map[string]any{"name": VolumeDataVolumeName(volumeID), "namespace": "kloudia-vms",
-			"labels": map[string]any{"kloudia.io/volume": volumeHash(volumeID)}},
+		"metadata": map[string]any{"name": VolumeDataVolumeName(volumeID), "namespace": "fjord-vms",
+			"labels": map[string]any{"fjord-cloud.io/volume": volumeHash(volumeID)}},
 		"status": map[string]any{"phase": phase},
 	}}
 }
@@ -29,7 +29,7 @@ func vmiObject(vmID string, phases map[string]string) *unstructured.Unstructured
 	}
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "kubevirt.io/v1", "kind": "VirtualMachineInstance",
-		"metadata": map[string]any{"name": vmID, "namespace": "kloudia-vms"},
+		"metadata": map[string]any{"name": vmID, "namespace": "fjord-vms"},
 		"status":   map[string]any{"phase": "Running", "volumeStatus": statuses},
 	}}
 }
@@ -73,7 +73,7 @@ func TestVolumeStatesDetachingWhileOldVMIHoldsIt(t *testing.T) {
 		{Group: "cdi.kubevirt.io", Version: "v1beta1", Resource: "datavolumes"}:    "DataVolumeList",
 		{Group: "kubevirt.io", Version: "v1", Resource: "virtualmachineinstances"}: "VirtualMachineInstanceList",
 	}, dvObject("v1", "Succeeded"), dvObject("v2", "Succeeded"), vmiObject("vm-gone", map[string]string{"v1": "Ready"}))
-	r := NewStatusReader("kloudia-vms", "kvirt", client)
+	r := NewStatusReader("fjord-vms", "kvirt", client)
 	states, err := r.VolumeStates(context.Background(), []domain.Volume{{ID: "v1"}, {ID: "v2"}, {ID: "v3"}})
 	if err != nil {
 		t.Fatal(err)

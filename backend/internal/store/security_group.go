@@ -12,7 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 var (
@@ -91,7 +91,7 @@ WITH ids AS (
   WHERE NOT EXISTS (SELECT 1 FROM security_groups g WHERE g.network_id = n.id AND g.is_default)
 ), created AS (
   INSERT INTO security_groups (id, network_id, project_id, name, is_default, ovn_name)
-  SELECT id, network_id, project_id, 'default', true, 'kloudia-' || id FROM ids
+  SELECT id, network_id, project_id, 'default', true, 'fjord-' || id FROM ids
   ON CONFLICT DO NOTHING
   RETURNING id
 )
@@ -238,7 +238,7 @@ func (p *Postgres) CreateSecurityGroup(ctx context.Context, projectID, networkID
 	defer tx.Rollback(ctx)
 	tag, err := tx.Exec(ctx, `
 INSERT INTO security_groups (id, network_id, project_id, name, description, ovn_name)
-SELECT $1, id, project_id, $4, $5, 'kloudia-' || $1 FROM networks WHERE project_id = $2 AND id = $3`, id, projectID, networkID, name, description)
+SELECT $1, id, project_id, $4, $5, 'fjord-' || $1 FROM networks WHERE project_id = $2 AND id = $3`, id, projectID, networkID, name, description)
 	if isUniqueViolation(err) {
 		return domain.SecurityGroupDetail{}, ErrSecurityGroupNameTaken
 	}

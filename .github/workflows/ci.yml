@@ -21,18 +21,18 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: kloudia
-          POSTGRES_PASSWORD: kloudia
-          POSTGRES_DB: kloudia
+          POSTGRES_USER: fjord
+          POSTGRES_PASSWORD: fjord
+          POSTGRES_DB: fjord
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U kloudia -d kloudia"
+          --health-cmd "pg_isready -U fjord -d fjord"
           --health-interval 2s --health-timeout 5s --health-retries 20
     defaults:
       run:
         working-directory: backend
     env:
-      KLOUDIA_STORE_TEST_DATABASE_URL: postgres://kloudia:kloudia@localhost:5432/kloudia?sslmode=disable
+      FJORD_STORE_TEST_DATABASE_URL: postgres://fjord:fjord@localhost:5432/fjord?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,10 +82,10 @@ jobs:
     strategy:
       matrix:
         include:
-          - name: kloudia-api
+          - name: fjord-api
             context: backend
             build-args: VERSION=${{ github.sha }}
-          - name: kloudia-web
+          - name: fjord-web
             context: frontend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

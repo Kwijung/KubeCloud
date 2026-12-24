@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 type Config struct {
@@ -58,30 +58,30 @@ type Config struct {
 
 func Load() Config {
 	return Config{
-		Addr:                       env("KLOUDIA_API_ADDR", ":8080"),
-		Version:                    env("KLOUDIA_VERSION", "dev"),
-		DatabaseURL:                env("DATABASE_URL", "postgres://kloudia:kloudia@localhost:5432/kloudia?sslmode=disable"),
-		CORSOrigin:                 env("KLOUDIA_CORS_ORIGIN", "http://localhost:5173"),
-		KubeVirtEnabled:            env("KLOUDIA_KUBEVIRT_ENABLED", "false") == "true",
+		Addr:                       env("FJORD_API_ADDR", ":8080"),
+		Version:                    env("FJORD_VERSION", "dev"),
+		DatabaseURL:                env("DATABASE_URL", "postgres://fjord:fjord@localhost:5432/fjord?sslmode=disable"),
+		CORSOrigin:                 env("FJORD_CORS_ORIGIN", "http://localhost:5173"),
+		KubeVirtEnabled:            env("FJORD_KUBEVIRT_ENABLED", "false") == "true",
 		KubeconfigPath:             env("KUBECONFIG", ""),
-		KubeVirtNamespace:          env("KLOUDIA_KUBEVIRT_NAMESPACE", "kloudia-vms"),
-		KubeVirtStorageClassName:   env("KLOUDIA_KUBEVIRT_STORAGE_CLASS", "test-delete"),
-		NetworkProvisioningEnabled: env("KLOUDIA_NETWORK_PROVISIONING_ENABLED", "false") == "true",
-		OVNExternalNetwork:         env("KLOUDIA_OVN_EXTERNAL_NETWORK", "ovn-vpc-external-network"),
-		EgressMode:                 env("KLOUDIA_EGRESS_MODE", "eip"),
-		EgressGatewayImage:         env("KLOUDIA_EGRESS_GATEWAY_IMAGE", "docker.io/kubeovn/kube-ovn:v1.16.14"),
-		LoadBalancerImage:          env("KLOUDIA_LOAD_BALANCER_IMAGE", "docker.io/library/haproxy:3.4.10-alpine"),
-		ContainerNamespace:         env("KLOUDIA_CONTAINER_NAMESPACE", "kloudia-containers"),
-		ContainerRuntimeClass:      env("KLOUDIA_CONTAINER_RUNTIME_CLASS", "kata-qemu"),
-		VPCDNSImage:                env("KLOUDIA_VPC_DNS_IMAGE", "registry.k8s.io/coredns/coredns:v1.12.1"),
-		VPCDNSAddress:              env("KLOUDIA_VPC_DNS_ADDRESS", "198.18.0.53"),
-		EgressBlockedCIDRs:         env("KLOUDIA_EGRESS_BLOCKED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"),
-		FloatingIPRange:            env("KLOUDIA_FLOATING_IP_RANGE", ""),
+		KubeVirtNamespace:          env("FJORD_KUBEVIRT_NAMESPACE", "fjord-vms"),
+		KubeVirtStorageClassName:   env("FJORD_KUBEVIRT_STORAGE_CLASS", "test-delete"),
+		NetworkProvisioningEnabled: env("FJORD_NETWORK_PROVISIONING_ENABLED", "false") == "true",
+		OVNExternalNetwork:         env("FJORD_OVN_EXTERNAL_NETWORK", "ovn-vpc-external-network"),
+		EgressMode:                 env("FJORD_EGRESS_MODE", "eip"),
+		EgressGatewayImage:         env("FJORD_EGRESS_GATEWAY_IMAGE", "docker.io/kubeovn/kube-ovn:v1.16.14"),
+		LoadBalancerImage:          env("FJORD_LOAD_BALANCER_IMAGE", "docker.io/library/haproxy:3.4.10-alpine"),
+		ContainerNamespace:         env("FJORD_CONTAINER_NAMESPACE", "fjord-containers"),
+		ContainerRuntimeClass:      env("FJORD_CONTAINER_RUNTIME_CLASS", "kata-qemu"),
+		VPCDNSImage:                env("FJORD_VPC_DNS_IMAGE", "registry.k8s.io/coredns/coredns:v1.12.1"),
+		VPCDNSAddress:              env("FJORD_VPC_DNS_ADDRESS", "198.18.0.53"),
+		EgressBlockedCIDRs:         env("FJORD_EGRESS_BLOCKED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"),
+		FloatingIPRange:            env("FJORD_FLOATING_IP_RANGE", ""),
 		// Defaults: Cilium pod CIDR, Kubernetes service CIDR, kube-ovn default and join subnets.
-		VMDNSServers:           env("KLOUDIA_VM_DNS_SERVERS", ""),
-		KubeVirtDiskAccessMode: env("KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE", "ReadWriteOnce"),
-		SnapshotClass:          env("KLOUDIA_SNAPSHOT_CLASS", ""),
-		ReservedCIDRs:          env("KLOUDIA_RESERVED_CIDRS", "10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16"),
+		VMDNSServers:           env("FJORD_VM_DNS_SERVERS", ""),
+		KubeVirtDiskAccessMode: env("FJORD_KUBEVIRT_DISK_ACCESS_MODE", "ReadWriteOnce"),
+		SnapshotClass:          env("FJORD_SNAPSHOT_CLASS", ""),
+		ReservedCIDRs:          env("FJORD_RESERVED_CIDRS", "10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16"),
 	}
 }
 
@@ -90,11 +90,11 @@ func Load() Config {
 func (c Config) VPCDNS() (image, address string, err error) {
 	addr, err := netip.ParseAddr(c.VPCDNSAddress)
 	if err != nil || !addr.Is4() {
-		return "", "", fmt.Errorf("KLOUDIA_VPC_DNS_ADDRESS: invalid ipv4 address %q", c.VPCDNSAddress)
+		return "", "", fmt.Errorf("FJORD_VPC_DNS_ADDRESS: invalid ipv4 address %q", c.VPCDNSAddress)
 	}
 	if addr.IsPrivate() || addr.IsLoopback() || addr.IsMulticast() || addr.IsUnspecified() {
 		// VPC ranges are private, so a private address could be a VM's.
-		return "", "", fmt.Errorf("KLOUDIA_VPC_DNS_ADDRESS: %s cannot be used", addr)
+		return "", "", fmt.Errorf("FJORD_VPC_DNS_ADDRESS: %s cannot be used", addr)
 	}
 	if c.VPCDNSImage != "none" {
 		image = c.VPCDNSImage
@@ -116,7 +116,7 @@ func (c Config) FloatingIPRanges() ([]domain.IPRange, error) {
 		a, errA := netip.ParseAddr(strings.TrimSpace(first))
 		b, errB := netip.ParseAddr(strings.TrimSpace(last))
 		if errA != nil || errB != nil || !a.Is4() || !b.Is4() || b.Less(a) {
-			return nil, fmt.Errorf("KLOUDIA_FLOATING_IP_RANGE: %q must be an ipv4 address or first-last", raw)
+			return nil, fmt.Errorf("FJORD_FLOATING_IP_RANGE: %q must be an ipv4 address or first-last", raw)
 		}
 		ranges = append(ranges, domain.IPRange{First: a, Last: b})
 	}
@@ -125,7 +125,7 @@ func (c Config) FloatingIPRanges() ([]domain.IPRange, error) {
 
 // ReservedPrefixes parses ReservedCIDRs.
 func (c Config) ReservedPrefixes() ([]netip.Prefix, error) {
-	return parsePrefixes("KLOUDIA_RESERVED_CIDRS", c.ReservedCIDRs)
+	return parsePrefixes("FJORD_RESERVED_CIDRS", c.ReservedCIDRs)
 }
 
 func parsePrefixes(name string, list string) ([]netip.Prefix, error) {
@@ -151,7 +151,7 @@ func (c Config) EgressBlockedList() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	extra, err := parsePrefixes("KLOUDIA_EGRESS_BLOCKED_CIDRS", c.EgressBlockedCIDRs)
+	extra, err := parsePrefixes("FJORD_EGRESS_BLOCKED_CIDRS", c.EgressBlockedCIDRs)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func (c Config) CheckEgressMode() error {
 	case "eip", "node":
 		return nil
 	default:
-		return fmt.Errorf("KLOUDIA_EGRESS_MODE: %q must be eip or node", c.EgressMode)
+		return fmt.Errorf("FJORD_EGRESS_MODE: %q must be eip or node", c.EgressMode)
 	}
 }
 
@@ -179,7 +179,7 @@ func (c Config) DiskAccessMode() (string, error) {
 	case "ReadWriteOnce", "ReadWriteMany":
 		return c.KubeVirtDiskAccessMode, nil
 	default:
-		return "", fmt.Errorf("KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE: %q must be ReadWriteOnce or ReadWriteMany", c.KubeVirtDiskAccessMode)
+		return "", fmt.Errorf("FJORD_KUBEVIRT_DISK_ACCESS_MODE: %q must be ReadWriteOnce or ReadWriteMany", c.KubeVirtDiskAccessMode)
 	}
 }
 
@@ -193,7 +193,7 @@ func (c Config) VMDNSServerList() ([]string, error) {
 		}
 		addr, err := netip.ParseAddr(raw)
 		if err != nil {
-			return nil, fmt.Errorf("KLOUDIA_VM_DNS_SERVERS: invalid ip %q: %w", raw, err)
+			return nil, fmt.Errorf("FJORD_VM_DNS_SERVERS: invalid ip %q: %w", raw, err)
 		}
 		servers = append(servers, addr.String())
 	}

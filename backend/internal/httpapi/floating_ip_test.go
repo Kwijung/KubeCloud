@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/kloudia/kloudia/backend/internal/domain"
-	storepkg "github.com/kloudia/kloudia/backend/internal/store"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 func (s *fakeCatalogStore) floatingIP(match func(domain.FloatingIP) bool) *domain.FloatingIP {
@@ -60,7 +60,7 @@ func (s *fakeCatalogStore) AttachFloatingIP(ctx context.Context, projectID, id s
 	if f.Target != nil {
 		return domain.FloatingIP{}, storepkg.ErrFloatingIPAttached
 	}
-	target.OVNName = "kloudia-" + id
+	target.OVNName = "fjord-" + id
 	f.Target, f.Status = &target, "Provisioning"
 	return *f, nil
 }
@@ -91,7 +91,7 @@ func (p *recordingNetworkProvisioner) failOnce() error {
 }
 
 func (fakeNetworkStatusReader) ReadyFloatingIPs(context.Context) (map[string]bool, error) {
-	return map[string]bool{"kloudia-fip-1": true}, nil
+	return map[string]bool{"fjord-fip-1": true}, nil
 }
 
 // floatingIPReader has an external network and one running VM.
@@ -124,7 +124,7 @@ func newFloatingIPFixture(t *testing.T, change func(*Dependencies)) sgFixture {
 			change(d)
 		}
 	})
-	f.store.networks[0].OVNVPCName = "kloudia-vpc-app"
+	f.store.networks[0].OVNVPCName = "fjord-vpc-app"
 	f.store.subnets[0].Type, f.store.subnets[0].CIDR = "public", "10.20.1.0/24"
 	f.store.subnets = append(f.store.subnets, domain.Subnet{ID: "platform-app-b", NetworkID: "platform-app", ProjectID: "platform", Name: "b", Type: "private"})
 	f.store.vms = append(f.store.vms,
@@ -162,7 +162,7 @@ func TestFloatingIPRoutes(t *testing.T) {
 	f.expect("DELETE", target, "", 200, "")
 	f.expect("DELETE", target, "", 200, "") // already detached
 	f.expect("DELETE", "/floating-ips/fip-1", "", 204, "")
-	if want := []string{"attach 10.20.1.5 kloudia-vpc-app platform-app-a", "detach kloudia-fip-1"}; !reflect.DeepEqual(f.provisioner.floatingIPCalls, want) {
+	if want := []string{"attach 10.20.1.5 fjord-vpc-app platform-app-a", "detach fjord-fip-1"}; !reflect.DeepEqual(f.provisioner.floatingIPCalls, want) {
 		t.Errorf("cluster calls %v, want %v", f.provisioner.floatingIPCalls, want)
 	}
 }
@@ -208,7 +208,7 @@ func TestDeletingAVMDetachesItsFloatingIPFirst(t *testing.T) {
 	deleted := false
 	provisioner.onDelete = func() {
 		deleted = true
-		if calls := f.provisioner.floatingIPCalls; calls[len(calls)-1] != "detach kloudia-fip-1" {
+		if calls := f.provisioner.floatingIPCalls; calls[len(calls)-1] != "detach fjord-fip-1" {
 			t.Errorf("the vm went before its floating ip was detached: %v", calls)
 		}
 	}

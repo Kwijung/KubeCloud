@@ -77,7 +77,7 @@ func TestFloatingIPs(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, name := range list {
-				if strings.HasPrefix(name, "kloudia-fip") {
+				if strings.HasPrefix(name, "fjord-fip") {
 					out[gvr.Resource+"/"+name] = true
 				}
 			}

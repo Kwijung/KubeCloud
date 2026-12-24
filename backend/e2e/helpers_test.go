@@ -1,9 +1,9 @@
 //go:build e2e
 
-// Package e2e runs Kloudia end to end against a real cluster: the deployed API, Kubernetes, and the VMs'
+// Package e2e runs Fjord Cloud end to end against a real cluster: the deployed API, Kubernetes, and the VMs'
 // serial consoles.
 //
-//	KLOUDIA_E2E_API=http://192.168.160.64:30080/api/v1 KUBECONFIG=... go test -tags e2e ./e2e/ -v -timeout 30m
+//	FJORD_E2E_API=http://192.168.160.64:30080/api/v1 KUBECONFIG=... go test -tags e2e ./e2e/ -v -timeout 30m
 package e2e
 
 import (
@@ -29,7 +29,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-const vmNamespace = "kloudia-vms"
+const vmNamespace = "fjord-vms"
 
 type env struct {
 	api  string
@@ -38,9 +38,9 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	api := os.Getenv("KLOUDIA_E2E_API")
+	api := os.Getenv("FJORD_E2E_API")
 	if api == "" {
-		t.Skip("KLOUDIA_E2E_API is required for e2e tests")
+		t.Skip("FJORD_E2E_API is required for e2e tests")
 	}
 	cfg, err := clientcmd.BuildConfigFromFlags("", os.Getenv("KUBECONFIG"))
 	if err != nil {

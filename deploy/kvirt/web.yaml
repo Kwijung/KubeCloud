@@ -1,8 +1,8 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: kloudia-web
-  namespace: kloudia-system
+  name: fjord-web
+  namespace: fjord-system
 spec:
   template:
     spec:

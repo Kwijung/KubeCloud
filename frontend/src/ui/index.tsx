@@ -1,4 +1,4 @@
-// Kloudia's own small component set. Components are thin wrappers over native elements styled by ui.css.
+// Fjord Cloud's own small component set. Components are thin wrappers over native elements styled by ui.css.
 import { AlertCircle, CheckCircle2, Info, Loader2, TriangleAlert, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";

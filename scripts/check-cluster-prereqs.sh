@@ -5,8 +5,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/common.sh"
 
-NAMESPACE="${KLOUDIA_CHECK_NAMESPACE:-kloudia-prereq-check}"
-STORAGE_CLASS="${KLOUDIA_STORAGE_CLASS:-}"
+NAMESPACE="${FJORD_CHECK_NAMESPACE:-fjord-prereq-check}"
+STORAGE_CLASS="${FJORD_STORAGE_CLASS:-}"
 NAMESPACE_CREATED=false
 
 cleanup_owned_resource_on_success() {
@@ -19,8 +19,8 @@ cleanup_owned_resource_on_success() {
     return
   fi
 
-  managed="$(kubectl get -n "$NAMESPACE" "$kind/$name" -o jsonpath='{.metadata.labels.kloudia\.io/managed-by}' 2>/dev/null || true)"
-  [ "$managed" = "infra-spike" ] || die "Refusing to delete $kind/$name because it is not labeled kloudia.io/managed-by=infra-spike"
+  managed="$(kubectl get -n "$NAMESPACE" "$kind/$name" -o jsonpath='{.metadata.labels.fjord-cloud\.io/managed-by}' 2>/dev/null || true)"
+  [ "$managed" = "infra-spike" ] || die "Refusing to delete $kind/$name because it is not labeled fjord-cloud.io/managed-by=infra-spike"
 
   kubectl delete -n "$NAMESPACE" "$kind/$name" --ignore-not-found=true >/dev/null
   info "Deleted prereq check resource: $kind/$name"
@@ -30,8 +30,8 @@ cleanup() {
   local status=$?
 
   if [ "$status" -eq 0 ]; then
-    if [ "${KLOUDIA_KEEP_RESOURCES:-false}" = "true" ]; then
-      warn "KLOUDIA_KEEP_RESOURCES=true leaves prereq resources in place, including privileged hostPath DaemonSet kvm-device-check"
+    if [ "${FJORD_KEEP_RESOURCES:-false}" = "true" ]; then
+      warn "FJORD_KEEP_RESOURCES=true leaves prereq resources in place, including privileged hostPath DaemonSet kvm-device-check"
       info "Keeping namespace and prereq resources: $NAMESPACE"
     else
       cleanup_owned_resource_on_success daemonset kvm-device-check
@@ -91,7 +91,7 @@ if [ -z "$STORAGE_CLASS" ]; then
   fi
   STORAGE_CLASS="$(printf '%s\n' "$default_storage_classes" | sed -n '1p')"
 fi
-[ -n "$STORAGE_CLASS" ] || die "No StorageClass selected. Set KLOUDIA_STORAGE_CLASS to the NFS CSI StorageClass name"
+[ -n "$STORAGE_CLASS" ] || die "No StorageClass selected. Set FJORD_STORAGE_CLASS to the NFS CSI StorageClass name"
 info "Using StorageClass: $STORAGE_CLASS"
 
 if ! kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
@@ -107,7 +107,7 @@ kind: PersistentVolumeClaim
 metadata:
   name: pvc-provisioning-check
   labels:
-    kloudia.io/managed-by: infra-spike
+    fjord-cloud.io/managed-by: infra-spike
 spec:
   accessModes:
     - ReadWriteOnce
@@ -128,7 +128,7 @@ metadata:
   name: kvm-device-check
   labels:
     app: kvm-device-check
-    kloudia.io/managed-by: infra-spike
+    fjord-cloud.io/managed-by: infra-spike
 spec:
   selector:
     matchLabels:
@@ -137,7 +137,7 @@ spec:
     metadata:
       labels:
         app: kvm-device-check
-        kloudia.io/managed-by: infra-spike
+        fjord-cloud.io/managed-by: infra-spike
     spec:
       affinity:
         nodeAffinity:

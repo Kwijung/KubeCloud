@@ -55,7 +55,7 @@ func TestVPCEgressDNSAndLiveMigratableDisks(t *testing.T) {
 		"name": "priv", "cidr": fmt.Sprintf("10.%d.3.0/24", octet), "type": "private",
 	}, http.StatusCreated, nil)
 
-	vpc, err := e.get(t, gvrVPC, "", "kloudia-vpc-"+networkID)
+	vpc, err := e.get(t, gvrVPC, "", "fjord-vpc-"+networkID)
 	if err != nil {
 		t.Fatalf("vpc: %v", err)
 	}
@@ -75,8 +75,8 @@ func TestVPCEgressDNSAndLiveMigratableDisks(t *testing.T) {
 	e.waitRunning(t, project, pubVM)
 	e.waitRunning(t, project, privVM)
 
-	// The disk checks apply when the deployment uses ReadWriteMany root disks (KLOUDIA_KUBEVIRT_DISK_ACCESS_MODE).
-	wantMode := os.Getenv("KLOUDIA_E2E_DISK_ACCESS_MODE")
+	// The disk checks apply when the deployment uses ReadWriteMany root disks (FJORD_KUBEVIRT_DISK_ACCESS_MODE).
+	wantMode := os.Getenv("FJORD_E2E_DISK_ACCESS_MODE")
 	for _, id := range []string{pubVM, privVM} {
 		if wantMode == "" {
 			break
