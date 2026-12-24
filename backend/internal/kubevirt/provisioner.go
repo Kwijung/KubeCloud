@@ -41,6 +41,7 @@ type Provisioner struct {
 	applier          Applier
 	subnetDNSServers []string
 	diskAccessMode   string
+	snapshotClass    string
 }
 
 // SetDiskAccessMode sets the access mode of VM root disks. ReadWriteMany lets KubeVirt live-migrate a VM

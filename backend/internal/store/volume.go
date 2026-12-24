@@ -33,11 +33,11 @@ var (
 
 var volumeName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-const volumeSelectColumns = `id, project_id, name, size_bytes, COALESCE(vm_id, ''), created_at`
+const volumeSelectColumns = `id, project_id, name, size_bytes, COALESCE(vm_id, ''), COALESCE(source_snapshot_id, ''), created_at`
 
 func scanVolume(row pgx.Row) (domain.Volume, error) {
 	var v domain.Volume
-	err := row.Scan(&v.ID, &v.ProjectID, &v.Name, &v.SizeBytes, &v.VMID, &v.CreatedAt)
+	err := row.Scan(&v.ID, &v.ProjectID, &v.Name, &v.SizeBytes, &v.VMID, &v.SourceSnapshotID, &v.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Volume{}, ErrVolumeNotFound
 	}

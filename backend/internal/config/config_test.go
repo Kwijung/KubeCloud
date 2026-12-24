@@ -146,3 +146,14 @@ func TestFloatingIPRanges(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadReadsSnapshotClass(t *testing.T) {
+	t.Setenv("KLOUDIA_SNAPSHOT_CLASS", "")
+	if cfg := Load(); cfg.SnapshotClass != "" {
+		t.Fatalf("default snapshot class %q, want empty (cluster default)", cfg.SnapshotClass)
+	}
+	t.Setenv("KLOUDIA_SNAPSHOT_CLASS", "csi-nfs-snapclass")
+	if cfg := Load(); cfg.SnapshotClass != "csi-nfs-snapclass" {
+		t.Fatalf("snapshot class %q", cfg.SnapshotClass)
+	}
+}

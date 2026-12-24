@@ -25,6 +25,10 @@ rules:
   - apiGroups: ["cdi.kubevirt.io"]
     resources: ["datavolumes/source"]
     verbs: ["create"]
+  # Volume snapshots (CSI). A volume made from a snapshot is a DataVolume whose source is the snapshot.
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshots"]
+    verbs: ["get", "list", "watch", "create", "delete"]
   - apiGroups: ["kubeovn.io"]
     resources: ["vpcs", "subnets", "vpc-nat-gateways", "iptables-eips", "iptables-snat-rules", "iptables-fip-rules", "security-groups"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
@@ -128,8 +132,14 @@ spec:
             - name: http
               containerPort: 8080
           env:
+            # Goes into the URL below as is, so it must have no characters that need escaping there.
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: kloudia-postgres
+                  key: POSTGRES_PASSWORD
             - name: DATABASE_URL
-              value: postgres://kloudia:kloudia@kloudia-postgres:5432/kloudia?sslmode=disable
+              value: postgres://kloudia:$(POSTGRES_PASSWORD)@kloudia-postgres:5432/kloudia?sslmode=disable
             - name: KLOUDIA_KUBEVIRT_ENABLED
               value: "true"
             - name: KLOUDIA_KUBEVIRT_NAMESPACE

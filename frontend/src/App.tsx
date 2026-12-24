@@ -18,6 +18,8 @@ import { VMDetail } from "./pages/VMDetail";
 import { VMList } from "./pages/VMList";
 import { VPCDetail } from "./pages/VPCDetail";
 import { VPCList } from "./pages/VPCList";
+import { SnapshotDetail } from "./pages/SnapshotDetail";
+import { SnapshotList } from "./pages/SnapshotList";
 import { VolumeDetail } from "./pages/VolumeDetail";
 import { VolumeList } from "./pages/VolumeList";
 import { Alert, Button, Empty, Spinner } from "./ui";
@@ -44,6 +46,8 @@ export function App() {
         <Route path="floating-ips" element={<FloatingIPs />} />
         <Route path="volumes" element={<VolumeList />} />
         <Route path="volumes/:volumeId" element={<VolumeDetail />} />
+        <Route path="snapshots" element={<SnapshotList />} />
+        <Route path="snapshots/:snapshotId" element={<SnapshotDetail />} />
         <Route path="*" element={<NotFound />} />
       </Route>
       <Route path="/admin" element={<Layout />}>
