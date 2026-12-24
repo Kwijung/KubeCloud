@@ -1,14 +1,14 @@
 # 컨테이너 설계
 
 작성일: 2026-12-24
-상태: 초안. 방향(Kata 단일 컨테이너, 고정 IP, 재시작 정책, 콘솔)은 사용자가 정했다. 세부는 검토 전이다.
+상태: 2026-12-24 사용자 승인
 
 ## 1. 목표
 
 가상 머신이나 쿠버네티스를 다루지 않고 이미지 하나를 VPC에 띄운다. 쓰는 방법은 가상 머신과 비슷하고, 화면에 Pod나 Kata 같은 말은 나오지 않는다.
 
 - 범위: 이미지, 크기, 서브넷과 보안 그룹, 재시작 정책, 실행 명령, 환경 변수. 시작·중지·다시 시작·삭제, 로그, 콘솔. 플로팅 IP와 로드 밸런서 대상.
-- 하지 않는 것: 한 단위에 컨테이너 여러 개, 복제본, 자동 확장, 볼륨, 비공개 레지스트리, 만든 뒤 설정 바꾸기.
+- 하지 않는 것: 한 단위에 컨테이너 여러 개, 복제본, 자동 확장, 볼륨, 비공개 레지스트리, 만든 뒤 크기·명령·환경 변수 바꾸기.
 - 여러 개로 늘려 운영하려는 사용자는 이후의 관리형 쿠버네티스를 쓴다.
 
 ## 2. 방식
@@ -32,7 +32,7 @@
 | 재시작 정책 | 항상(기본), 실패 시, 안 함 | [Azure](https://learn.microsoft.com/en-us/azure/container-instances/container-instances-restart-policy)와 [Oracle](https://docs.oracle.com/en-us/iaas/Content/container-instances/creating-a-container-instance.htm)이 같은 셋에 기본값도 같다 |
 | 파일 | 중지하거나 다시 시작하면 사라진다 | [Azure](https://learn.microsoft.com/en-us/azure/container-instances/container-instances-stop-start)도 유지하지 않는다. 볼륨은 다음 버전이다 |
 | 이미지 받기 | Pod를 만들 때마다 레지스트리에서 태그를 확인한다(`Always`) | `latest` 같은 태그를 바꾼 뒤 다시 시작하면 새 이미지가 뜬다. Azure와 같다. 레지스트리에 닿지 않으면 시작하지 못한다 |
-| 설정 변경 | 첫 버전은 보안 그룹만 바꾼다. 나머지는 새로 만든다 | 보안 그룹은 실행 중에 적용된다(9절) |
+| 설정 변경 | 이미지 주소, 보안 그룹, 플로팅 IP를 바꿀 수 있다. 나머지는 새로 만든다 | 이미지를 바꿀 수 있어야 IP를 유지한 채 새 버전을 배포한다. 보안 그룹은 실행 중에 적용된다(9절) |
 
 ## 4. 상태
 
@@ -59,6 +59,7 @@
 | `POST /containers` | 만들기 |
 | `GET /containers/{id}` | 상세 |
 | `POST /containers/{id}/start`, `/stop`, `/restart` | 시작, 중지, 다시 시작 |
+| `PUT /containers/{id}/image` | 이미지 주소 교체. 중지 상태가 아니면 같은 IP로 다시 만든다 |
 | `PUT /containers/{id}/security-groups` | 보안 그룹 교체 |
 | `GET /containers/{id}/logs` | 지금 실행분의 로그. 마지막 1,000줄, `follow=1`이면 이어서 받는다 |
 | `GET /containers/{id}/console/stream` | 셸(WebSocket) |
@@ -82,7 +83,7 @@
 - **Pod:** 이름은 `kloudia-ctr-<id>`다. 서비스 계정 토큰과 서비스 환경 변수를 넣지 않고, 특권·호스트 네트워크·호스트 경로를 쓰지 않는다. 네임스페이스에 Pod Security `baseline`을 강제한다. DNS는 가상 머신과 같은 서버를 쓴다. VPC 내부 DNS(다른 작업)가 들어오면 그것을 따른다.
 - **네트워크:** 서브넷의 NAD를 기본 네트워크로 지정하고 IP·MAC·보안 그룹·`port_security`를 어노테이션으로 붙인다. 로드 밸런서와 같다. NAD는 `kloudia-vms`에 있어 네임스페이스를 넘어 참조한다. 실험은 같은 네임스페이스에서 했으므로 구현 첫 단계에서 확인한다.
 - **자원:** CPU와 메모리는 요청과 한도를 같게 둔다. `RuntimeClass`의 `overhead`는 메모리 320Mi, CPU 250m다([Kata 차트의 값](https://github.com/kata-containers/kata-containers/blob/4.5.0/tools/packaging/kata-deploy/helm-chart/kata-deploy/templates/runtimeclasses.yaml)).
-- **중지·시작:** 중지는 DB에 원하는 상태를 적고 Pod를 지운다. 시작은 같은 주소로 다시 만든다. 다시 시작은 둘을 이어서 한다.
+- **중지·시작:** 중지는 DB에 원하는 상태를 적고 Pod를 지운다. 시작은 같은 주소로 다시 만든다. 다시 시작과 이미지 교체는 둘을 이어서 한다. 새 이미지를 받지 못하면 `Error`로 두고, 이전 이미지로 되돌리지 않는다.
 - **다시 만들기:** API가 주기적으로 원하는 상태와 Pod를 비교한다. Pod가 없거나 쫓겨났으면 "항상"과 "실패 시"는 다시 만든다. "안 함"은 쫓겨난 경우 `Error`로 둔다. 같은 이유로 반복되면 간격을 늘린다(10초부터 5분까지).
 - **응답 없는 노드:** 옛 Pod가 사라지기 전에는 새로 만들지 않는다. 같은 주소가 둘이 되지 않게 하려는 것이다. 로드 밸런서의 삭제와 같은 제약이다.
 - **콘솔:** `pods/exec`로 `/bin/bash`를 열고 없으면 `/bin/sh`를 연다. 셸이 없는 이미지는 그 이유를 보여 준다. 여러 명이 동시에 열 수 있다.
