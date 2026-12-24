@@ -22,7 +22,7 @@ type Applier interface {
 	Patch(ctx context.Context, resource map[string]any) error
 	// PatchPods merge-patches every unfinished pod that matches selector; matching none is not an error.
 	PatchPods(ctx context.Context, namespace string, selector string, patch map[string]any) error
-	// ListSecurityGroups names the kube-ovn SecurityGroups Kloudia manages.
+	// ListSecurityGroups names the kube-ovn SecurityGroups Kloudia manages, load balancers' included.
 	ListSecurityGroups(ctx context.Context) ([]string, error)
 	// ListFloatingIPs names the floating IP attachments that have an EIP or a rule in the cluster.
 	ListFloatingIPs(ctx context.Context) ([]string, error)

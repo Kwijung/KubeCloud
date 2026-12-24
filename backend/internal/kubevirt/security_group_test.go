@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -174,7 +175,9 @@ func TestDynamicApplierPatchesPodsAndListsSecurityGroups(t *testing.T) {
 	applier := &DynamicApplier{client: client}
 	ctx := context.Background()
 	// Created through the client: given as objects, the fake would file them under the wrong plural.
-	for name, labels := range map[string]map[string]any{"ours": {"app.kubernetes.io/managed-by": "kloudia"}, "theirs": nil} {
+	for name, labels := range map[string]map[string]any{
+		"ours": {"app.kubernetes.io/managed-by": "kloudia"}, "lb": {"app.kubernetes.io/managed-by": "kloudia-load-balancer"}, "theirs": nil,
+	} {
 		if _, err := client.Resource(ovnSecurityGroups).Create(ctx, clusterObject("kubeovn.io/v1", "SecurityGroup", "", name, labels, nil), metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -191,7 +194,8 @@ func TestDynamicApplierPatchesPodsAndListsSecurityGroups(t *testing.T) {
 	if !reflect.DeepEqual(patched, map[string]bool{"running": true, "pending": true}) {
 		t.Errorf("patched %v", patched)
 	}
-	if got, err := applier.ListSecurityGroups(ctx); err != nil || !reflect.DeepEqual(got, []string{"ours"}) {
+	got, err := applier.ListSecurityGroups(ctx)
+	if slices.Sort(got); err != nil || !reflect.DeepEqual(got, []string{"lb", "ours"}) {
 		t.Errorf("security groups %v %v", got, err)
 	}
 }

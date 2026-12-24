@@ -94,8 +94,8 @@ func (s loadBalancerRoutes) lastApplied(id string) appliedState {
 	return state
 }
 
-// setTargetAddresses fills in the addresses of the targets that run. One reported without an address keeps the
-// last one written; known is false when there is a target for which that is not known either.
+// setTargetAddresses fills in the addresses of the targets that run. One reported without a valid address keeps
+// the last one written; known is false when there is a target for which that is not known either.
 func (s loadBalancerRoutes) setTargetAddresses(lb domain.LoadBalancer, reported map[string]string) (known bool) {
 	last := s.lastApplied(lb.ID).addresses
 	known = true
@@ -103,10 +103,14 @@ func (s loadBalancerRoutes) setTargetAddresses(lb domain.LoadBalancer, reported 
 		for i := range l.Targets {
 			t := &l.Targets[i]
 			address, running := reported[t.VMID]
-			if running && address == "" {
+			if running && !kubevirt.ValidTargetAddress(*t, address) {
 				var ok bool
 				address, ok = last[t.VMID]
 				known = known && ok
+				// A load balancer may have got that address since.
+				if !kubevirt.ValidTargetAddress(*t, address) {
+					address = ""
+				}
 			}
 			t.PrivateIP = address
 		}

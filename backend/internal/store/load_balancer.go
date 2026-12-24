@@ -108,7 +108,8 @@ type loadBalancerTargetRow struct {
 func scanLoadBalancerTarget(row pgx.CollectableRow) (loadBalancerTargetRow, error) {
 	// The cluster fills in the rest of a target.
 	r := loadBalancerTargetRow{target: domain.LoadBalancerTarget{Status: "unknown"}}
-	err := row.Scan(&r.loadBalancerID, &r.port, &r.target.VMID, &r.target.VMName)
+	subnet := &r.target.Subnet
+	err := row.Scan(&r.loadBalancerID, &r.port, &r.target.VMID, &r.target.VMName, &subnet.ID, &subnet.CIDR, &subnet.Gateway, &subnet.Type, &r.target.ReservedIPs)
 	return r, err
 }
 
@@ -135,8 +136,11 @@ WHERE load_balancer_id = ANY($1) ORDER BY load_balancer_id, port`, ids)
 		lb.Listeners = append(lb.Listeners, r.listener)
 	}
 	targets, err := queryAll(ctx, q, scanLoadBalancerTarget, `
-SELECT t.load_balancer_id, t.port, t.vm_id, v.name
-FROM load_balancer_targets t JOIN virtual_machines v ON v.id = t.vm_id
+SELECT t.load_balancer_id, t.port, t.vm_id, v.name, s.id, s.cidr, s.gateway, s.type,
+  ARRAY(SELECT o.private_ip FROM load_balancers o WHERE o.subnet_id = s.id)
+FROM load_balancer_targets t
+JOIN virtual_machines v ON v.id = t.vm_id
+JOIN subnets s ON s.id = v.subnet_id
 WHERE t.load_balancer_id = ANY($1) ORDER BY v.name, v.id`, ids)
 	if err != nil {
 		return nil, err

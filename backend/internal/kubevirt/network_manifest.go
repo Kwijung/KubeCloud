@@ -42,15 +42,7 @@ func BuildSubnetResource(namespace string, ovnVPCName string, subnet domain.Subn
 		"provider":  nadProvider(namespace, subnet),
 	}
 	var excluded []any
-	if subnet.Type == "public" {
-		if lanIP, err := natGatewayLanIP(subnet); err == nil {
-			excluded = append(excluded, lanIP)
-			if floating, err := floatingIPGatewayLanIP(subnet); err == nil {
-				excluded = append(excluded, floating)
-			}
-		}
-	}
-	for _, ip := range reserved {
+	for _, ip := range append(reservedGatewayIPs(subnet), reserved...) {
 		excluded = append(excluded, ip)
 	}
 	if len(excluded) > 0 {
@@ -69,6 +61,23 @@ func BuildSubnetResource(namespace string, ovnVPCName string, subnet domain.Subn
 		},
 		"spec": spec,
 	}
+}
+
+// reservedGatewayIPs are the addresses a public subnet keeps for the egress and floating IP gateways, as far as
+// it has room for them. On a private subnet VMs may get these.
+func reservedGatewayIPs(subnet domain.Subnet) []string {
+	if subnet.Type != "public" {
+		return nil
+	}
+	egress, err := natGatewayLanIP(subnet)
+	if err != nil {
+		return nil
+	}
+	floating, err := floatingIPGatewayLanIP(subnet)
+	if err != nil {
+		return []string{egress}
+	}
+	return []string{egress, floating}
 }
 
 func BuildNADResource(namespace string, subnet domain.Subnet) map[string]any {

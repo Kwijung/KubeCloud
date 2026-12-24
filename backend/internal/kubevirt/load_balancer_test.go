@@ -12,6 +12,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	k8slabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -310,6 +311,47 @@ func TestSyncSecurityGroupsKeepsLoadBalancerGroups(t *testing.T) {
 	}
 	if want := []string{"apply SecurityGroup/kloudia-lb-1", "delete SecurityGroup/kloudia-lb-gone"}; !reflect.DeepEqual(applier.calls, want) {
 		t.Errorf("calls %v, want %v", applier.calls, want)
+	}
+}
+
+// Versions from before load balancers delete, at startup, every group this selector finds that they do not know.
+// Without its group a load balancer is open to everyone.
+func TestOlderVersionsDoNotSeeLoadBalancerGroups(t *testing.T) {
+	users, err := k8slabels.Parse("app.kubernetes.io/managed-by=kloudia")
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches := func(group domain.SecurityGroupDetail) bool {
+		object := &unstructured.Unstructured{Object: BuildSecurityGroupResource(group)}
+		return users.Matches(k8slabels.Set(object.GetLabels()))
+	}
+	if matches(testLoadBalancer().SecurityGroup()) {
+		t.Error("the users' groups selector matches a load balancer's group")
+	}
+	if !matches(domain.SecurityGroupDetail{SecurityGroup: domain.SecurityGroup{ID: "sg-1", OVNName: "kloudia-sg-1"}}) {
+		t.Error("the users' groups selector does not match a user's group")
+	}
+}
+
+func TestValidTargetAddress(t *testing.T) {
+	for _, c := range []struct {
+		kind, address string
+		want          bool
+	}{
+		{"public", "10.0.0.5", true},
+		{"public", "10.0.0.1", false},
+		{"public", "10.0.0.252", false}, // a load balancer's
+		{"public", "10.0.0.254", false}, // kept for gateways
+		{"public", "10.0.0.253", false},
+		{"private", "10.0.0.254", true}, // no gateways there, so a VM can have it
+		{"private", "10.0.1.5", false},
+		{"private", "8.8.8.8", false},
+		{"private", "", false},
+	} {
+		target := domain.LoadBalancerTarget{Subnet: lbSubnet(c.kind), ReservedIPs: []string{"10.0.0.252"}}
+		if got := ValidTargetAddress(target, c.address); got != c.want {
+			t.Errorf("%s subnet, %q: %v", c.kind, c.address, got)
+		}
 	}
 }
 

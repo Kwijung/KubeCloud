@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +59,11 @@ func TestLoadBalancerLifecycle(t *testing.T) {
 	if web.Port != 80 || web.TargetPort != 8080 || web.Algorithm != "round_robin" || web.AllowedCIDRs[0] != "0.0.0.0/0" || len(web.Targets) != 2 ||
 		web.Targets[0].VMID != vm1 || web.Targets[0].VMName != "web-1" || web.Targets[0].Status != "unknown" || web.Targets[1].VMName != "web-2" {
 		t.Errorf("web listener %+v", web)
+	}
+	// What the reported address of a target is checked against.
+	if a, b := web.Targets[0], web.Targets[1]; a.Subnet.CIDR != subnet.CIDR || a.Subnet.Gateway != subnet.Gateway || a.Subnet.Type != subnet.Type ||
+		!slices.Equal(a.ReservedIPs, []string{"10.51.1.10"}) || b.Subnet.CIDR != "10.51.2.0/24" || len(b.ReservedIPs) != 0 {
+		t.Errorf("subnets of the targets %+v, %+v", a, b)
 	}
 	if tls.Algorithm != "source_ip" || tls.AllowedCIDRs[0] != "10.0.0.0/8" || tls.Targets == nil || len(tls.Targets) != 0 {
 		t.Errorf("tls listener %+v", tls)

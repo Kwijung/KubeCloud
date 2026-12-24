@@ -182,7 +182,7 @@ func (s floatingIPRoutes) attach(w http.ResponseWriter, r *http.Request) {
 	}
 	subnet := target.Subnet
 	if subnet.NetworkID != lockedNetwork {
-		writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the virtual machine was just replaced; try again")
+		writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the target was just replaced; try again")
 		return
 	}
 	network, err := s.store.GetNetwork(ctx, projectID, subnet.NetworkID)
@@ -199,7 +199,7 @@ func (s floatingIPRoutes) attach(w http.ResponseWriter, r *http.Request) {
 		privateIP = addresses[target.ID]
 	}
 	if !inSubnet(privateIP, subnet) {
-		writeError(w, http.StatusConflict, "TARGET_ADDRESS_UNKNOWN", "the virtual machine has no address yet; start it and try again")
+		writeError(w, http.StatusConflict, "TARGET_ADDRESS_UNKNOWN", "the target has no known address in its subnet; if it is a virtual machine, start it and try again")
 		return
 	}
 	publicSubnets, err := publicSubnetsOf(ctx, s.store, subnet, "")

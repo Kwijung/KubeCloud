@@ -28,11 +28,30 @@ func copyLB(lb domain.LoadBalancer) domain.LoadBalancer {
 	return lb
 }
 
+// read is copyLB with what a read adds to the targets.
+func (s *fakeCatalogStore) read(lb domain.LoadBalancer) domain.LoadBalancer {
+	lb = copyLB(lb)
+	for _, l := range lb.Listeners {
+		for i := range l.Targets {
+			t := &l.Targets[i]
+			for _, vm := range s.vms {
+				for _, subnet := range s.subnets {
+					if vm.ID == t.VMID && subnet.ID == vm.SubnetID {
+						t.Subnet = subnet
+						t.ReservedIPs, _ = s.ListSubnetLoadBalancerIPs(context.Background(), subnet.ID)
+					}
+				}
+			}
+		}
+	}
+	return lb
+}
+
 func (s *fakeCatalogStore) loadBalancersWhere(match func(domain.LoadBalancer) bool) []domain.LoadBalancer {
 	out := []domain.LoadBalancer{}
 	for _, lb := range s.loadBalancers {
 		if match(lb) {
-			lb = copyLB(lb)
+			lb = s.read(lb)
 			if f := s.floatingIP(func(f domain.FloatingIP) bool { return f.Target != nil && f.Target.ID == lb.ID }); f != nil {
 				lb.FloatingIP = &domain.FloatingIPRef{ID: f.ID, Address: f.Address}
 			}
@@ -122,7 +141,7 @@ func (s *fakeCatalogStore) CreateLoadBalancer(ctx context.Context, projectID, su
 	}
 	lb := domain.LoadBalancer{ID: "lb-" + name, ProjectID: projectID, NetworkID: subnet.NetworkID, SubnetID: subnetID, Name: name, PrivateIP: privateIP, Status: "Provisioning", Listeners: listeners, OVNName: "kloudia-lb-" + name}
 	s.loadBalancers = append(s.loadBalancers, lb)
-	return copyLB(lb), nil
+	return s.read(lb), nil
 }
 
 func (s *fakeCatalogStore) ReplaceLoadBalancerListeners(_ context.Context, projectID, id string, in []domain.LoadBalancerListenerInput) (domain.LoadBalancer, error) {
@@ -136,7 +155,7 @@ func (s *fakeCatalogStore) ReplaceLoadBalancerListeners(_ context.Context, proje
 				return domain.LoadBalancer{}, storepkg.ErrLoadBalancerDeleting
 			}
 			s.loadBalancers[i].Listeners = listeners
-			return copyLB(s.loadBalancers[i]), nil
+			return s.read(s.loadBalancers[i]), nil
 		}
 	}
 	return domain.LoadBalancer{}, storepkg.ErrNotFound
@@ -723,6 +742,62 @@ func TestReconcileWaitsForAnUnknownAddress(t *testing.T) {
 	}
 	f.wantCalls()
 	f.sync.round(context.Background())
+	f.sync.round(context.Background())
+	f.wantCalls("apply web 80:off=,vm=")
+}
+
+// A guest agent names its VM's address, so a guest could send the traffic anywhere. An address that is refused
+// counts as one that is not reported.
+func TestTargetAddressFromTheGuestIsChecked(t *testing.T) {
+	ctx := context.Background()
+	for name, address := range map[string]string{
+		"internet":               "8.8.8.8",
+		"another subnet":         "10.20.2.9",
+		"the load balancer":      "10.20.1.252",
+		"another load balancer":  "10.20.1.251",
+		"the subnet's gateway":   "10.20.1.1",
+		"the egress gateway":     "10.20.1.254",
+		"floating ips' gateway":  "10.20.1.253",
+		"not an address":         "10.20.1.9:80",
+		"an ipv6 way to say one": "::ffff:10.20.1.9",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLBFixture(t, nil)
+			f.store.subnets[0].Gateway = "10.20.1.1"
+			f = f.withWeb()
+			f.expect("POST", "/load-balancers", `{"name":"api","subnetId":"platform-app-a","listeners":[{"port":81,"targetPort":81}]}`, 201, "")
+			f.provisioner.loadBalancerCalls = nil
+
+			f.reader.ips["platform-vm"] = address
+			f.sync.round(ctx)
+			f.wantCalls()
+			if vm := targetsOf(f.expect("GET", "/load-balancers/lb-web", "", 200, ""))[1].(map[string]any); vm["privateIp"] != "10.20.1.5" {
+				t.Errorf("target %v", vm)
+			}
+			f.reader.ips["platform-vm"] = "10.20.1.9"
+			f.sync.round(ctx)
+			f.wantCalls("apply web 80:off=,vm=10.20.1.9")
+
+			f.reader.ips["platform-vm"] = address
+			_, f.sync = NewRouterWithLoadBalancerSync(f.deps) // the API restarts and knows no last address
+			for range 3 {
+				f.sync.round(ctx)
+			}
+			f.wantCalls("apply api 81:")
+			f.sync.round(ctx)
+			f.wantCalls("apply web 80:off=,vm=")
+		})
+	}
+}
+
+// An address the guest made up can go to a load balancer later. It must not live on as the last known one.
+func TestLastKnownAddressIsCheckedAgain(t *testing.T) {
+	f := newLBFixture(t, nil).withWeb()
+	f.reader.ips["platform-vm"] = "10.20.1.251"
+	f.sync.round(context.Background())
+	f.wantCalls("apply web 80:off=,vm=10.20.1.251")
+	f.expect("POST", "/load-balancers", `{"name":"api","subnetId":"platform-app-a","listeners":[{"port":81,"targetPort":81}]}`, 201, "")
+	f.provisioner.loadBalancerCalls = nil
 	f.sync.round(context.Background())
 	f.wantCalls("apply web 80:off=,vm=")
 }

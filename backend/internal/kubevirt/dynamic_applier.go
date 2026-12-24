@@ -318,7 +318,7 @@ func (a *DynamicApplier) ListSecurityGroups(ctx context.Context) ([]string, erro
 	if a == nil || a.client == nil {
 		return nil, fmt.Errorf("dynamic client is not configured")
 	}
-	list, err := a.client.Resource(ovnSecurityGroups).List(ctx, v1.ListOptions{LabelSelector: "app.kubernetes.io/managed-by=kloudia"})
+	list, err := a.client.Resource(ovnSecurityGroups).List(ctx, v1.ListOptions{LabelSelector: securityGroupSelector})
 	if err != nil {
 		return nil, err
 	}

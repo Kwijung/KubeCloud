@@ -71,6 +71,21 @@ func PickLoadBalancerIP(subnet domain.Subnet, used map[string]bool) (string, err
 	return "", ErrNoLoadBalancerAddress
 }
 
+// ValidTargetAddress says whether a load balancer may send a target's traffic to address. The guest agent of the
+// VM can report any, so only one of its own subnet is taken that is not a load balancer's or a gateway's.
+func ValidTargetAddress(target domain.LoadBalancerTarget, address string) bool {
+	addr, err := netip.ParseAddr(address)
+	if err != nil {
+		return false
+	}
+	prefix, err := netip.ParsePrefix(target.Subnet.CIDR)
+	if err != nil || !prefix.Contains(addr) {
+		return false
+	}
+	return address != target.Subnet.Gateway && !slices.Contains(reservedGatewayIPs(target.Subnet), address) &&
+		!slices.Contains(target.ReservedIPs, address)
+}
+
 func loadBalancerRef(apiVersion, kind, namespace string, lb domain.LoadBalancer) map[string]any {
 	return map[string]any{
 		"apiVersion": apiVersion,

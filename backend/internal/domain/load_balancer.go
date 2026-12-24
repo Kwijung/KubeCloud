@@ -66,6 +66,10 @@ type LoadBalancerTarget struct {
 	Status    string `json:"status"` // healthy | unhealthy | unknown
 	// BlockedBySecurityGroup is set when the VM's groups refuse the load balancer's connections to the target port.
 	BlockedBySecurityGroup bool `json:"blockedBySecurityGroup"`
+	// Subnet is the VM's, and ReservedIPs are the addresses load balancers hold in it. The address reported for
+	// the VM is checked against them.
+	Subnet      Subnet   `json:"-"`
+	ReservedIPs []string `json:"-"`
 }
 
 // LoadBalancerListenerInput is a listener as a caller gives it, with its targets as VM IDs.
@@ -155,7 +159,7 @@ func (lb LoadBalancer) SecurityGroup() SecurityGroupDetail {
 	g := SecurityGroupDetail{
 		SecurityGroup: SecurityGroup{
 			ID: lb.ID, ProjectID: lb.ProjectID, NetworkID: lb.NetworkID, NetworkName: lb.NetworkName,
-			Name: lb.Name, OVNName: lb.OVNName, CreatedAt: lb.CreatedAt,
+			Name: lb.Name, OVNName: lb.OVNName, CreatedAt: lb.CreatedAt, OfLoadBalancer: true,
 		},
 		Rules: []SecurityGroupRule{},
 	}

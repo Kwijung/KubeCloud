@@ -11,6 +11,16 @@ import (
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
 
+const (
+	managedByLabel = "app.kubernetes.io/managed-by"
+	// loadBalancerGroupManager is managedByLabel on load balancers' groups. Versions from before load balancers
+	// delete the "kloudia" groups they do not know when they start, so after a rollback the load balancers would
+	// be open to everyone.
+	loadBalancerGroupManager = "kloudia-load-balancer"
+	// securityGroupSelector finds the users' groups and the load balancers'.
+	securityGroupSelector = managedByLabel + " in (kloudia, " + loadBalancerGroupManager + ")"
+)
+
 // BuildSecurityGroupResource builds a group's kube-ovn SecurityGroup. Every rule allows, so they all have the
 // same priority. A VM with a group has everything else dropped, in both directions.
 func BuildSecurityGroupResource(group domain.SecurityGroupDetail) map[string]any {
@@ -31,9 +41,13 @@ func BuildSecurityGroupResource(group domain.SecurityGroupDetail) map[string]any
 			egress = append(egress, rule)
 		}
 	}
+	manager := "kloudia"
+	if group.OfLoadBalancer {
+		manager = loadBalancerGroupManager
+	}
 	resource := securityGroupReference(group.OVNName)
 	resource["metadata"].(map[string]any)["labels"] = map[string]any{
-		"app.kubernetes.io/managed-by": "kloudia",
+		managedByLabel:                 manager,
 		"kloudia.io/project":           group.ProjectID,
 		"kloudia.io/security-group-id": group.ID,
 	}
