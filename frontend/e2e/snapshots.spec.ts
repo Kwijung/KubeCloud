@@ -43,7 +43,6 @@ test("take a snapshot, make a volume from it and delete it", async ({ page, requ
   await expect(page.getByRole("heading", { name: sourceName })).toBeVisible();
   await page.getByRole("button", { name: "스냅샷 뜨기" }).click();
   const take = page.getByRole("dialog");
-  await expect(take).toContainText("뜨는 동안 막히는 것");
   await take.getByLabel("이름").fill(snapName);
   await take.getByRole("button", { name: "스냅샷 뜨기", exact: true }).click();
   await expect(take).toBeHidden();

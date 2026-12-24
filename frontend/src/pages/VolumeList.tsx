@@ -10,7 +10,7 @@ import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
 import { CreateVolumeDialog, useVolumeRefresh, VolumeStatus, volumeStatusText } from "./volumeParts";
 import { Alert, Breadcrumbs, Button, Empty, Input, ListCard, Select, Spinner, useSelection } from "../ui";
 
-const statuses = ["InUse", "Available", "Creating", "Attaching", "Detaching", "Failed", "Missing"];
+const statuses = ["InUse", "Available", "Creating", "Attaching", "Detaching", "Reverting", "Failed", "Missing"];
 
 export function VolumeList() {
   const { t, language, errorText } = useI18n();

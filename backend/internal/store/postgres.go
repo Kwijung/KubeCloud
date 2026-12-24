@@ -220,6 +220,14 @@ CREATE INDEX IF NOT EXISTS snapshots_volume_id ON snapshots (volume_id);
 ALTER TABLE volumes
   ADD COLUMN IF NOT EXISTS source_snapshot_id text;
 
+-- Reverting to a snapshot makes the volume a new disk; the generation names it. reverting_to is the snapshot
+-- a revert is under way to, revert_error why the last one failed, revert_disk the newest disk a revert made.
+ALTER TABLE volumes
+  ADD COLUMN IF NOT EXISTS disk_generation integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS reverting_to text,
+  ADD COLUMN IF NOT EXISTS revert_error text,
+  ADD COLUMN IF NOT EXISTS revert_disk integer NOT NULL DEFAULT 0;
+
 INSERT INTO projects (id, name, description)
 VALUES
   ('platform', 'Platform', 'Shared platform engineering workspace'),

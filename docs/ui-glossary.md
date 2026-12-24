@@ -27,6 +27,8 @@
 | 스냅샷 상태 | 만드는 중, 사용 가능, 오류, 클러스터에 없음 | Creating, Ready, Error, Not in cluster | |
 | 스냅샷이 실제로 차지하는 공간(압축) | 저장 크기 | Stored size | 사용량, 실제 크기 |
 | 스냅샷으로 새 볼륨을 만듦 | 이 스냅샷으로 볼륨 만들기 | Create volume from snapshot | 복원, 롤백 |
+| 볼륨을 스냅샷 시점으로 되돌림 | 스냅샷으로 되돌리기 | Revert to snapshot | 복원, 롤백, 원복 |
+| 되돌리는 동안의 볼륨 상태 | 되돌리는 중 | Reverting | |
 | 디스크 이미지 | 이미지 | Image | 템플릿 |
 | 모든 프로젝트가 쓰는 이미지 | 공용 이미지 | Public image | 퍼블릭 이미지 |
 | 한 프로젝트만 쓰는 이미지 | 프로젝트 이미지 | Project image | 개인 이미지 |

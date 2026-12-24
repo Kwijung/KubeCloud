@@ -333,6 +333,15 @@ func registerSnapshotRoutes(router chi.Router, store Store, provisioner Provisio
 			return
 		}
 		defer unlock()
+		reverting, err := store.ListVolumesRevertingTo(r.Context(), projectID, id)
+		if err != nil {
+			writeSnapshotError(w, err)
+			return
+		}
+		if len(reverting) > 0 {
+			writeError(w, http.StatusConflict, "SNAPSHOT_IN_USE", "volume "+reverting[0].Name+" is being reverted to this snapshot")
+			return
+		}
 		made, err := store.ListVolumesFromSnapshot(r.Context(), projectID, id)
 		if err != nil {
 			writeSnapshotError(w, err)

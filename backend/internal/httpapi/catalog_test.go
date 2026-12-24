@@ -15,6 +15,7 @@ import (
 )
 
 type fakeCatalogStore struct {
+	lastDisk        map[string]int // per volume, the newest disk a revert made
 	projects        []domain.Project
 	machineTypes    []domain.MachineType
 	images          []domain.Image

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strconv"
 
 	"github.com/kloudia/kloudia/backend/internal/domain"
 )
@@ -12,9 +13,18 @@ import (
 // ErrVirtualMachineNotFound is returned when the VirtualMachine does not exist in the cluster.
 var ErrVirtualMachineNotFound = errors.New("virtual machine not found in the cluster")
 
-// VolumeDataVolumeName is the DataVolume (and PVC) that holds a volume.
+// VolumeDataVolumeName is the DataVolume (and PVC) that holds a volume's first disk.
 func VolumeDataVolumeName(volumeID string) string {
-	return volumeID + "-volume"
+	return VolumeClaimName(volumeID, 0)
+}
+
+// VolumeClaimName is the DataVolume (and PVC) of a volume's disk of the given generation. Generation 0 keeps
+// the name volumes had before reverts existed; each revert to a snapshot makes the next one.
+func VolumeClaimName(volumeID string, generation int) string {
+	if generation == 0 {
+		return volumeID + "-volume"
+	}
+	return volumeID + "-volume-r" + strconv.Itoa(generation)
 }
 
 func volumeHash(volumeID string) string {
@@ -49,7 +59,7 @@ func BuildVolumeDataVolume(namespace string, storageClassName string, accessMode
 		"apiVersion": "cdi.kubevirt.io/v1beta1",
 		"kind":       "DataVolume",
 		"metadata": map[string]any{
-			"name":      VolumeDataVolumeName(v.ID),
+			"name":      VolumeClaimName(v.ID, v.DiskGeneration),
 			"namespace": namespace,
 			"labels": map[string]any{
 				"app.kubernetes.io/name":       "kloudia",
@@ -69,6 +79,15 @@ func BuildVolumeDataVolume(namespace string, storageClassName string, accessMode
 			},
 		},
 	}
+}
+
+// BuildRevertDataVolume builds the next disk of a volume being reverted, made from the snapshot it is
+// reverting to.
+func BuildRevertDataVolume(namespace string, storageClassName string, accessMode string, v domain.Volume) map[string]any {
+	next := v
+	next.DiskGeneration = v.RevertDisk
+	next.SourceSnapshotID = v.RevertingTo
+	return BuildVolumeDataVolume(namespace, storageClassName, accessMode, next)
 }
 
 // volumeSource is where a volume's data comes from: its snapshot, or nothing.
@@ -134,7 +153,7 @@ func AttachVolumeToSpec(vm map[string]any, v domain.Volume) bool {
 	})
 	spec["volumes"] = append(volumes, map[string]any{
 		"name":       name,
-		"dataVolume": map[string]any{"name": VolumeDataVolumeName(v.ID), "hotpluggable": true},
+		"dataVolume": map[string]any{"name": VolumeClaimName(v.ID, v.DiskGeneration), "hotpluggable": true},
 	})
 	return true
 }
@@ -163,20 +182,45 @@ func (p *Provisioner) CreateVolume(ctx context.Context, v domain.Volume) error {
 	return p.applier.Apply(ctx, BuildVolumeDataVolume(p.namespace, p.storageClassName, p.diskAccessMode, v))
 }
 
-// DeleteVolume deletes a volume's DataVolume and its PVC: CDI may already have removed a finished
-// DataVolume, leaving the PVC without an owner. Ones already gone count as deleted.
+// DeleteVolume deletes every disk the volume has had: the one in use, older ones and any a revert made, so
+// none outlives the volume. Disks already gone count as deleted.
 func (p *Provisioner) DeleteVolume(ctx context.Context, v domain.Volume) error {
+	last := max(v.DiskGeneration, v.RevertDisk)
+	var errs []error
+	for generation := 0; generation <= last; generation++ {
+		errs = append(errs, p.DeleteVolumeDisk(ctx, v, generation))
+	}
+	return errors.Join(errs...)
+}
+
+// DeleteVolumeDisk deletes one disk of a volume: its DataVolume and its PVC, since CDI may already have
+// removed a finished DataVolume and left the PVC without an owner.
+func (p *Provisioner) DeleteVolumeDisk(ctx context.Context, v domain.Volume, generation int) error {
 	if p == nil || p.applier == nil {
 		return errors.New("kubevirt applier is not configured")
 	}
-	name := VolumeDataVolumeName(v.ID)
+	disk := v
+	disk.DiskGeneration = generation
 	return errors.Join(
-		p.applier.Delete(ctx, BuildVolumeDataVolume(p.namespace, p.storageClassName, p.diskAccessMode, v)),
+		p.applier.Delete(ctx, BuildVolumeDataVolume(p.namespace, p.storageClassName, p.diskAccessMode, disk)),
 		p.applier.Delete(ctx, map[string]any{
 			"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-			"metadata": map[string]any{"name": name, "namespace": p.namespace},
+			"metadata": map[string]any{"name": VolumeClaimName(v.ID, generation), "namespace": p.namespace},
 		}),
 	)
+}
+
+// CreateRevertDisk makes the disk a volume being reverted moves onto.
+func (p *Provisioner) CreateRevertDisk(ctx context.Context, v domain.Volume) error {
+	if p == nil || p.applier == nil {
+		return errors.New("kubevirt applier is not configured")
+	}
+	return p.applier.Apply(ctx, BuildRevertDataVolume(p.namespace, p.storageClassName, p.diskAccessMode, v))
+}
+
+// DeleteRevertDisk removes the disk a revert made, when it failed or was cancelled.
+func (p *Provisioner) DeleteRevertDisk(ctx context.Context, v domain.Volume) error {
+	return p.DeleteVolumeDisk(ctx, v, v.RevertDisk)
 }
 
 // AttachVolume adds the volume to the VM's spec. KubeVirt hotplugs it into a running VM, and a stopped VM
