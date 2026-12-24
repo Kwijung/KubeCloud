@@ -97,6 +97,9 @@ func (a *DynamicApplier) Apply(ctx context.Context, resource map[string]any) err
 	})
 }
 
+// errLeftover is in the error of Ensure when an object of the same name is in the way.
+var errLeftover = errors.New("left from earlier")
+
 func (a *DynamicApplier) Ensure(ctx context.Context, resource map[string]any) error {
 	if a == nil || a.client == nil {
 		return fmt.Errorf("dynamic client is not configured")
@@ -119,7 +122,7 @@ func (a *DynamicApplier) Ensure(ctx context.Context, resource map[string]any) er
 		return err
 	}
 	if current.GetDeletionTimestamp() != nil {
-		return fmt.Errorf("%s %s is still being deleted", gvr.Resource, obj.GetName())
+		return fmt.Errorf("%s %s is still being deleted: %w", gvr.Resource, obj.GetName(), errLeftover)
 	}
 	// An EIP or rule left from an earlier attachment has the same name but leads elsewhere.
 	if gvr == ovnIptablesEIPs || gvr == ovnIptablesFIPRules {
@@ -127,7 +130,7 @@ func (a *DynamicApplier) Ensure(ctx context.Context, resource map[string]any) er
 		wanted, _ := resource["spec"].(map[string]any)
 		for key, value := range wanted {
 			if spec[key] != value {
-				return fmt.Errorf("%s %s exists with %s %v, not %v", gvr.Resource, obj.GetName(), key, spec[key], value)
+				return fmt.Errorf("%s %s exists with %s %v, not %v: %w", gvr.Resource, obj.GetName(), key, spec[key], value, errLeftover)
 			}
 		}
 	}
