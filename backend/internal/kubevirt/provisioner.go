@@ -20,6 +20,9 @@ type Applier interface {
 	DeleteAndWait(ctx context.Context, resource map[string]any, settle time.Duration) error
 	// Patch merge-patches resource onto the existing object with the same name.
 	Patch(ctx context.Context, resource map[string]any) error
+	// PatchVPCRoutes merge-patches a Vpc's policy routes, keeping the ones there whose priority this version
+	// does not use: a newer one that was rolled back may have put them there.
+	PatchVPCRoutes(ctx context.Context, patch map[string]any) error
 	// ReserveSubnetIPs adds addresses to those kube-ovn does not hand out in a Subnet, keeping the ones there.
 	ReserveSubnetIPs(ctx context.Context, name string, ips []string) error
 	// PatchPods merge-patches every unfinished pod that matches selector; matching none is not an error.

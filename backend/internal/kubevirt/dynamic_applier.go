@@ -291,6 +291,44 @@ func (a *DynamicApplier) Patch(ctx context.Context, resource map[string]any) err
 	return err
 }
 
+func (a *DynamicApplier) PatchVPCRoutes(ctx context.Context, patch map[string]any) error {
+	if a == nil || a.client == nil {
+		return fmt.Errorf("dynamic client is not configured")
+	}
+	name := (&unstructured.Unstructured{Object: patch}).GetName()
+	spec, _ := patch["spec"].(map[string]any)
+	routes, _ := spec["policyRoutes"].([]any)
+	client := a.client.Resource(ovnVPCs)
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		vpc, err := client.Get(ctx, name, v1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		existing, _, err := unstructured.NestedSlice(vpc.Object, "spec", "policyRoutes")
+		if err != nil {
+			return err
+		}
+		all := slices.Clone(routes)
+		for _, route := range existing {
+			r, _ := route.(map[string]any)
+			if priority, ok := r["priority"].(int64); ok && !slices.Contains(policyRoutePriorities, priority) {
+				all = append(all, route)
+			}
+		}
+		// The version makes this fail, and start over, when someone else wrote the Vpc in between. No routes
+		// gives a null, which removes the field.
+		raw, err := json.Marshal(map[string]any{
+			"metadata": map[string]any{"resourceVersion": vpc.GetResourceVersion()},
+			"spec":     map[string]any{"policyRoutes": all},
+		})
+		if err != nil {
+			return err
+		}
+		_, err = client.Patch(ctx, name, types.MergePatchType, raw, v1.PatchOptions{})
+		return err
+	})
+}
+
 func (a *DynamicApplier) ReserveSubnetIPs(ctx context.Context, name string, ips []string) error {
 	if a == nil || a.client == nil {
 		return fmt.Errorf("dynamic client is not configured")
