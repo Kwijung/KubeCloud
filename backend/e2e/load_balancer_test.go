@@ -276,6 +276,18 @@ func TestLoadBalancer(t *testing.T) {
 		for i, s := range subnets {
 			s["cidr"] = fmt.Sprintf("10.%d.%d.0/24", octet, i+1)
 		}
+		// The cleanups go by ID, so a VPC of someone else must not have it.
+		var networks struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		e.mustCall(t, http.MethodGet, base+"/networks", nil, http.StatusOK, &networks)
+		for _, n := range networks.Data {
+			if n.ID == id {
+				t.Fatalf("vpc %s exists already", id)
+			}
+		}
 		// Before the request, as an answer that gets lost would leave the VPC behind.
 		t.Cleanup(func() { e.deleteNetwork(t, base+"/networks/"+id) })
 		t.Cleanup(func() { e.deleteSubnets(t, base+"/networks/"+id+"/subnets") })
@@ -498,8 +510,11 @@ func TestLoadBalancer(t *testing.T) {
 	reloads = cluster.reloads(t, lb.ID)
 	setListeners("least_connections", anywhere, vmA, vmB)
 	waitReload(reloads)
-	// An even split first: it shows that source_ip, which sent all to one VM, is no longer in effect.
-	spread(answers(lb.PrivateIP, "least connections"), "least connections")
+	// Both answer at first: it shows that source_ip, which sent all to one VM, is no longer in effect. HAProxy
+	// picks at random among idle servers here, so an even split cannot be expected.
+	if got := answers(lb.PrivateIP, "least connections"); got[vmA] == 0 || got[vmB] == 0 {
+		t.Errorf("least connections: %v, want both vms to answer", got)
+	}
 	// One VM holds an open connection, so new ones go to the other.
 	guestA.run(fmt.Sprintf("(sleep 20 | nc %s %d >/dev/null 2>&1) & sleep 1", lb.PrivateIP, web), 10*time.Second)
 	if got := answers(lb.PrivateIP, "least connections with one held open"); got[vmA] < 9 && got[vmB] < 9 {
