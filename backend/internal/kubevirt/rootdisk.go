@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -40,8 +41,12 @@ func rootDiskGeneration(vmID string, name string) (int, bool) {
 	return n, true
 }
 
-// BuildRootRevertDataVolume builds the root disk a revert makes, copied from the snapshot it reverts to.
-func BuildRootRevertDataVolume(namespace string, storageClassName string, vm domain.VirtualMachine) map[string]any {
+// BuildRootRevertDataVolume builds the root disk a revert makes, copied from the snapshot it reverts to, with
+// the access mode root disks are made with (empty is ReadWriteOnce).
+func BuildRootRevertDataVolume(namespace string, storageClassName string, accessMode string, vm domain.VirtualMachine) map[string]any {
+	if accessMode == "" {
+		accessMode = "ReadWriteOnce"
+	}
 	return map[string]any{
 		"apiVersion": "cdi.kubevirt.io/v1beta1",
 		"kind":       "DataVolume",
@@ -58,7 +63,7 @@ func BuildRootRevertDataVolume(namespace string, storageClassName string, vm dom
 		"spec": map[string]any{
 			"source": map[string]any{"snapshot": map[string]any{"namespace": namespace, "name": SnapshotName(vm.RevertingTo)}},
 			"pvc": map[string]any{
-				"accessModes":      []any{"ReadWriteOnce"},
+				"accessModes":      []any{accessMode},
 				"resources":        map[string]any{"requests": map[string]any{"storage": formatBytes(vm.RootDiskBytes)}},
 				"storageClassName": storageClassName,
 			},
@@ -71,7 +76,7 @@ func (p *Provisioner) CreateRootRevertDisk(ctx context.Context, vm domain.Virtua
 	if p == nil || p.applier == nil {
 		return errors.New("kubevirt applier is not configured")
 	}
-	return p.applier.Apply(ctx, BuildRootRevertDataVolume(p.namespace, p.storageClassName, vm))
+	return p.applier.Apply(ctx, BuildRootRevertDataVolume(p.namespace, p.storageClassName, p.diskAccessMode, vm))
 }
 
 // DeleteRootDisk deletes one of a VM's root disks: its DataVolume and its PVC, since CDI may have removed a
@@ -117,6 +122,15 @@ func (p *Provisioner) UseRootDisk(ctx context.Context, vm domain.VirtualMachine,
 		return errors.New("virtual machine " + vm.ID + " has no root disk volume")
 	}
 	return err
+}
+
+// VirtualMachineExists says whether the VM's object is in the cluster.
+func (r *StatusReader) VirtualMachineExists(ctx context.Context, vmID string) (bool, error) {
+	_, err := r.get(ctx, schema.GroupVersionResource{Group: "kubevirt.io", Version: "v1", Resource: "virtualmachines"}, vmID)
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // RootDiskState is what the cluster says about a VM's root disks.

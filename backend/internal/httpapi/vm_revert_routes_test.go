@@ -127,6 +127,10 @@ func (p *recordingProvisioner) UseRootDisk(_ context.Context, vm domain.VirtualM
 	return p.roots.useErr
 }
 
+func (f *fakeSnapshotReader) VirtualMachineExists(_ context.Context, vmID string) (bool, error) {
+	return !f.missing[vmID], nil
+}
+
 func (f *fakeSnapshotReader) RootDiskStates(_ context.Context, vms []domain.VirtualMachine) (map[string]kubevirt.RootDiskState, error) {
 	out := map[string]kubevirt.RootDiskState{}
 	for _, vm := range vms {
@@ -380,5 +384,32 @@ func TestVolumeFromRootSnapshot(t *testing.T) {
 	code, body := e.do(t, http.MethodPost, "/volumes", `{"name":"rescue","snapshotId":"`+snap+`"}`)
 	if code != http.StatusCreated || body["data"].(map[string]any)["sizeBytes"] != float64(10<<30) {
 		t.Fatalf("volume from root snapshot: %d %v", code, body)
+	}
+}
+
+// A VM whose object is gone from the cluster could never be moved onto a reverted disk, so neither a
+// snapshot nor a revert starts, and a revert already under way can still be cancelled.
+func TestRootSnapshotNeedsTheVMInTheCluster(t *testing.T) {
+	e := newSnapEnv()
+	e.stoppedVM()
+	snap := e.rootSnapshot(t, "root-1")
+	e.ready(snap)
+	e.snaps.missing = map[string]bool{testVM: true}
+	if code, body := e.do(t, http.MethodPost, "/snapshots", `{"name":"root-2","vmId":"`+testVM+`"}`); code != http.StatusConflict || errCode(body) != "VM_DISK_NOT_READY" {
+		t.Fatalf("snapshot: %d %v", code, body)
+	}
+	if code, body := e.vmRevert(t, snap); code != http.StatusConflict || errCode(body) != "VM_DISK_NOT_READY" {
+		t.Fatalf("revert: %d %v", code, body)
+	}
+	e.snaps.missing = nil
+	if code, _ := e.vmRevert(t, snap); code != http.StatusAccepted {
+		t.Fatalf("revert: %d", code)
+	}
+	e.prov.roots.useErr = kubevirt.ErrVirtualMachineNotFound
+	if code, body := e.do(t, http.MethodDelete, "/vms/"+testVM+"/revert", ""); code != http.StatusNoContent {
+		t.Fatalf("cancel with the VM gone: %d %v", code, body)
+	}
+	if vm := e.vm(); vm.RevertingTo != "" {
+		t.Fatalf("still reverting %+v", vm)
 	}
 }

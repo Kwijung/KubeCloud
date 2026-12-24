@@ -22,6 +22,8 @@ type SnapshotStateReader interface {
 	VirtualMachineHalted(ctx context.Context, vmID string) (bool, error)
 	// SnapshotsSupported says whether the cluster serves volume snapshots at all.
 	SnapshotsSupported(ctx context.Context) (bool, error)
+	// VirtualMachineExists says whether the VM's object is in the cluster.
+	VirtualMachineExists(ctx context.Context, vmID string) (bool, error)
 	// RootDiskStates says, per VM, whether its root disk is ready and how a revert of it is going.
 	RootDiskStates(ctx context.Context, vms []domain.VirtualMachine) (map[string]kubevirt.RootDiskState, error)
 }

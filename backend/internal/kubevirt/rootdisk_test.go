@@ -70,7 +70,7 @@ func TestRootSnapshotSourceFollowsGeneration(t *testing.T) {
 
 func TestBuildRootRevertDataVolume(t *testing.T) {
 	vm := domain.VirtualMachine{ID: "platform-web-01", ProjectID: "platform", RootDiskBytes: 10 << 30, RootDiskGeneration: 1, RevertDisk: 3, RevertingTo: "platform-s1-abc"}
-	dv := BuildRootRevertDataVolume("kloudia-vms", "kvirt", vm)
+	dv := BuildRootRevertDataVolume("kloudia-vms", "kvirt", "", vm)
 	if name := dv["metadata"].(map[string]any)["name"]; name != "platform-web-01-rootdisk-r3" {
 		t.Fatalf("name %v", name)
 	}
@@ -173,4 +173,19 @@ func TestRootDiskStates(t *testing.T) {
 	check("p-e", RootDiskState{Ready: true, Message: "waiting for snapshot"})
 	check("p-f", RootDiskState{Ready: true, StaleDisks: []int{0, 3}})
 	check("p-g", RootDiskState{})
+}
+
+// A reverted root disk keeps the access mode root disks are made with, so the VM can still live-migrate.
+func TestRootRevertDiskKeepsAccessMode(t *testing.T) {
+	applier := &recordingApplier{}
+	p := NewProvisioner("kloudia-vms", "kvirt", applier)
+	p.SetDiskAccessMode("ReadWriteMany")
+	vm := domain.VirtualMachine{ID: "platform-web-01", RootDiskBytes: 10 << 30, RevertDisk: 1, RevertingTo: "platform-s1-abc"}
+	if err := p.CreateRootRevertDisk(context.Background(), vm); err != nil {
+		t.Fatal(err)
+	}
+	modes := applier.resources[0]["spec"].(map[string]any)["pvc"].(map[string]any)["accessModes"]
+	if !reflect.DeepEqual(modes, []any{"ReadWriteMany"}) {
+		t.Fatalf("access modes %v", modes)
+	}
 }

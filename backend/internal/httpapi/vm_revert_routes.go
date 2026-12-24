@@ -68,6 +68,27 @@ func refuseUnlessHalted(w http.ResponseWriter, r *http.Request, reader SnapshotS
 	return true
 }
 
+// refuseUnlessRootDiskReady answers the request and returns false unless the VM is in the cluster and its
+// root disk is made. A VM gone from the cluster counts as halted, but a revert could never move it onto
+// the new disk.
+func refuseUnlessRootDiskReady(w http.ResponseWriter, r *http.Request, reader SnapshotStateReader, vm domain.VirtualMachine) bool {
+	exists, err := reader.VirtualMachineExists(r.Context(), vm.ID)
+	var states map[string]kubevirt.RootDiskState
+	if err == nil && exists {
+		states, err = reader.RootDiskStates(r.Context(), []domain.VirtualMachine{vm})
+	}
+	if err != nil {
+		log.Printf("read root disk of %s: %v", vm.ID, err)
+		writeError(w, http.StatusServiceUnavailable, "VM_STATUS_UNAVAILABLE", "could not read the virtual machine's root disk; try again")
+		return false
+	}
+	if !exists || !states[vm.ID].Ready {
+		writeError(w, http.StatusConflict, "VM_DISK_NOT_READY", "the virtual machine is not in the cluster or its root disk is not ready")
+		return false
+	}
+	return true
+}
+
 // createRootDiskSnapshot takes a snapshot of a stopped VM's root disk, under the VM's lock so the VM cannot
 // start, be reverted or be deleted between the checks and the snapshot.
 func createRootDiskSnapshot(w http.ResponseWriter, r *http.Request, store Store, provisioner Provisioner, reader SnapshotStateReader, locks *vpcLocks, projectID string, name string, vmID string) {
@@ -81,17 +102,7 @@ func createRootDiskSnapshot(w http.ResponseWriter, r *http.Request, store Store,
 		writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
 		return
 	}
-	if !refuseWhileVMReverting(w, vm) || !refuseUnlessHalted(w, r, reader, vm) {
-		return
-	}
-	states, err := reader.RootDiskStates(r.Context(), []domain.VirtualMachine{vm})
-	if err != nil {
-		log.Printf("snapshot of %s: read root disk: %v", vm.ID, err)
-		writeError(w, http.StatusServiceUnavailable, "VM_STATUS_UNAVAILABLE", "could not read the virtual machine's root disk; try again")
-		return
-	}
-	if !states[vm.ID].Ready {
-		writeError(w, http.StatusConflict, "VM_DISK_NOT_READY", "the virtual machine's root disk is not ready")
+	if !refuseWhileVMReverting(w, vm) || !refuseUnlessHalted(w, r, reader, vm) || !refuseUnlessRootDiskReady(w, r, reader, vm) {
 		return
 	}
 	s, err := store.CreateRootDiskSnapshot(r.Context(), projectID, name, vm)
@@ -154,7 +165,7 @@ func registerVMRevertRoutes(router chi.Router, store Store, provisioner Provisio
 			writeError(w, http.StatusBadRequest, "SNAPSHOT_OF_OTHER_VM", "a virtual machine reverts only to snapshots of its own root disk")
 			return
 		}
-		if !refuseWhileVMReverting(w, vm) || !refuseUnlessHalted(w, r, snapshots, vm) {
+		if !refuseWhileVMReverting(w, vm) || !refuseUnlessHalted(w, r, snapshots, vm) || !refuseUnlessRootDiskReady(w, r, snapshots, vm) {
 			return
 		}
 		// A snapshot still copying the root disk, or failed and maybe still copying, reads the disk the
@@ -212,8 +223,8 @@ func registerVMRevertRoutes(router chi.Router, store Store, provisioner Provisio
 			return
 		}
 		// A finish that moved the VM onto the new disk but could not record it leaves the VM using that
-		// disk; point it back before removing the disk.
-		if err := provisioner.UseRootDisk(r.Context(), vm, vm.RootDiskGeneration); err != nil {
+		// disk; point it back before removing the disk. A VM gone from the cluster uses no disk.
+		if err := provisioner.UseRootDisk(r.Context(), vm, vm.RootDiskGeneration); err != nil && !errors.Is(err, kubevirt.ErrVirtualMachineNotFound) {
 			log.Printf("cancel revert of %s: keep root disk %d: %v", vmID, vm.RootDiskGeneration, err)
 			writeError(w, http.StatusBadGateway, "REVERT_CANCEL_FAILED", "the cluster could not keep the virtual machine on its disk; try again")
 			return
