@@ -140,8 +140,8 @@ type NetworkStatusReader interface {
 	GetSubnetStatus(ctx context.Context, subnet domain.Subnet) (status string, message string, err error)
 	// HasExternalNetwork says whether the kube-ovn external network that public subnets' NAT gateway uses exists.
 	HasExternalNetwork(ctx context.Context, name string) (bool, error)
-	// VirtualMachineIPs returns the address of each running VM of a project by VM ID, empty when it is not
-	// reported. A VM that is off is left out.
+	// VirtualMachineIPs returns the address the network gave each running VM of a project in its VPC, by VM ID,
+	// empty when it cannot be told. A VM that is off is left out.
 	VirtualMachineIPs(ctx context.Context, projectID string) (map[string]string, error)
 	// SecurityGroupsInUse says whether a VM instance of a project, one that is shutting down included, still has
 	// any of the groups.
