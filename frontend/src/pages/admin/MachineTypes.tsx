@@ -7,13 +7,13 @@ import type { CustomMachineTypeSettings, MachineType } from "../../api";
 import { keys, useCustomMachineType } from "../../app/queries";
 import { bytesToGib, fill, formatBytes, gibToBytes } from "../../format";
 import { useI18n } from "../../i18n";
-import { Alert, Button, Card, Empty, Field, IconButton, Input, Modal, PageHeader, Spinner, Switch, useConfirm } from "../../ui";
+import { Alert, Button, Card, Empty, Field, IconButton, Input, ListCard, Modal, Spinner, Switch, useSelection } from "../../ui";
+import { BulkDeleteDialog, useDeleteFailureText } from "../listParts";
 
 // MachineTypes lists the vCPU, memory and root disk combinations projects pick from when creating a VM.
 export function MachineTypes() {
   const { t, errorText } = useI18n();
   const queryClient = useQueryClient();
-  const confirm = useConfirm();
   const machineTypes = useQuery({ queryKey: keys.adminMachineTypes, queryFn: api.admin.machineTypes });
   const [editing, setEditing] = useState<MachineType | "new" | null>(null);
 
@@ -26,53 +26,53 @@ export function MachineTypes() {
     mutationFn: (machineType: MachineType) => api.admin.updateMachineType(machineType.id, { enabled: !machineType.enabled }),
     onSettled: invalidateMachineTypes,
   });
-  const remove = useMutation({
-    mutationFn: (machineType: MachineType) => api.admin.deleteMachineType(machineType.id),
-    onSettled: invalidateMachineTypes,
-  });
-
-  async function removeMachineType(machineType: MachineType) {
-    const ok = await confirm({
-      title: fill(t.adminMachineTypeDelete, { name: machineType.name }),
-      message: fill(t.adminMachineTypeDeleteConfirm, { name: machineType.name }),
-      confirmLabel: t.delete,
-      cancelLabel: t.cancel,
-      danger: true,
-    });
-    if (ok) {
-      remove.mutate(machineType);
-    }
-  }
-
-  const actionError = toggle.error ?? remove.error;
+  const all = machineTypes.data ?? [];
+  const selection = useSelection(all, (machineType) => machineType.id);
+  const failureText = useDeleteFailureText();
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   return (
     <>
-      <PageHeader
+      {machineTypes.isError && <Alert tone="error">{errorText(machineTypes.error)}</Alert>}
+      {toggle.isError && <Alert tone="error">{errorText(toggle.error)}</Alert>}
+      {deleteError && <Alert tone="error">{deleteError}</Alert>}
+      <ListCard
         title={t.adminMachineTypes}
-        subtitle={t.adminMachineTypesDesc}
+        count={machineTypes.isSuccess ? all.length : undefined}
+        description={t.adminMachineTypesDesc}
         actions={
-          <Button icon={Plus} variant="primary" onClick={() => setEditing("new")}>
-            {t.adminMachineTypeAdd}
-          </Button>
+          <>
+            {/* This list has no search row to hold the count, and one that appears would push the table down. */}
+            {selection.picked.length > 0 && <span className="muted small">{fill(t.selectedCount, { n: selection.picked.length })}</span>}
+            <Button
+              icon={Trash2}
+              disabled={selection.picked.length === 0}
+              onClick={() => {
+                setDeleteError("");
+                setDeleting(true);
+              }}
+            >
+              {t.delete}
+            </Button>
+            <Button icon={Plus} variant="primary" onClick={() => setEditing("new")}>
+              {t.adminMachineTypeAdd}
+            </Button>
+          </>
         }
-      />
-
-      <Card flush>
-        {actionError && (
-          <div style={{ padding: "12px 16px 0" }}>
-            <Alert tone="error">{errorText(actionError)}</Alert>
-          </div>
-        )}
+      >
         {machineTypes.isLoading ? (
           <Empty title={<Spinner label={t.loading} />} />
-        ) : (machineTypes.data ?? []).length === 0 ? (
+        ) : all.length === 0 ? (
           <Empty title={t.adminMachineTypeEmpty} />
         ) : (
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
+                  <th className="col-check">
+                    <input type="checkbox" aria-label={t.vmSelectAll} checked={selection.allPicked} onChange={selection.toggleAll} />
+                  </th>
                   <th>{t.adminMachineTypeName}</th>
                   <th>{t.vcpu}</th>
                   <th>{t.memory}</th>
@@ -85,11 +85,19 @@ export function MachineTypes() {
                 </tr>
               </thead>
               <tbody>
-                {(machineTypes.data ?? []).map((machineType) => {
+                {all.map((machineType) => {
                   // Show the new visibility while the change is saved and the list reloads.
                   const enabled = toggle.isPending && toggle.variables?.id === machineType.id ? !machineType.enabled : machineType.enabled;
                   return (
-                  <tr key={machineType.id}>
+                  <tr key={machineType.id} className={selection.isPicked(machineType) ? "is-selected" : undefined}>
+                    <td className="col-check">
+                      <input
+                        type="checkbox"
+                        aria-label={fill(t.vmSelect, { name: machineType.name })}
+                        checked={selection.isPicked(machineType)}
+                        onChange={() => selection.toggle(machineType)}
+                      />
+                    </td>
                     <td>
                       <div className="cell-main">
                         <span>{machineType.name}</span>
@@ -109,13 +117,6 @@ export function MachineTypes() {
                     </td>
                     <td className="col-actions">
                       <IconButton icon={Pencil} label={fill(t.adminMachineTypeEdit, { name: machineType.name })} onClick={() => setEditing(machineType)} />
-                      <IconButton
-                        variant="danger"
-                        icon={Trash2}
-                        label={fill(t.adminMachineTypeDelete, { name: machineType.name })}
-                        disabled={(machineType.vmCount ?? 0) > 0 || (remove.isPending && remove.variables?.id === machineType.id)}
-                        onClick={() => removeMachineType(machineType)}
-                      />
                     </td>
                   </tr>
                   );
@@ -124,9 +125,35 @@ export function MachineTypes() {
             </table>
           </div>
         )}
-      </Card>
+      </ListCard>
 
       <CustomSizeCard />
+
+      {deleting && (
+        <BulkDeleteDialog
+          noun={t.nounMachineType}
+          message={t.adminMachineTypeDeleteMessage}
+          picks={selection.picked.map((machineType) => {
+            const n = machineType.vmCount ?? 0;
+            return {
+              id: machineType.id,
+              name: machineType.name,
+              detail: `${machineType.cpu} vCPU · ${formatBytes(machineType.memoryBytes)}`,
+              skip: n > 0 ? fill(t.imgSkipVms, { n }) : undefined,
+            };
+          })}
+          skipTitle={t.adminMachineTypeSkipTitle}
+          skipBody={t.adminMachineTypeSkipBody}
+          remove={(pick) => api.admin.deleteMachineType(pick.id)}
+          onClose={() => setDeleting(false)}
+          onDone={(failures) => {
+            setDeleting(false);
+            setDeleteError(failureText(failures));
+            selection.clear();
+            void invalidateMachineTypes();
+          }}
+        />
+      )}
 
       {editing && (
         <MachineTypeDialog

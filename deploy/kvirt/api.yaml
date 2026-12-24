@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kloudia-api
+  namespace: kloudia-system
+spec:
+  template:
+    spec:
+      # The API does not start when this fails, so the schema never changes without a backup.
+      initContainers:
+        - name: backup
+          image: postgres:16-alpine
+          command: ["sh", "/scripts/backup.sh", "before-start"]
+          env:
+            - name: PGHOST
+              value: kloudia-postgres
+            - name: PGUSER
+              value: kloudia
+            - name: PGDATABASE
+              value: kloudia
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: kloudia-postgres
+                  key: POSTGRES_PASSWORD
+          volumeMounts:
+            - name: backup
+              mountPath: /backup
+            - name: scripts
+              mountPath: /scripts
+      volumes:
+        - name: backup
+          persistentVolumeClaim:
+            claimName: kloudia-postgres-backup
+        - name: scripts
+          configMap:
+            name: kloudia-postgres-backup
+      containers:
+        - name: api
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: KLOUDIA_KUBEVIRT_STORAGE_CLASS
+              value: kvirt
+            - name: KLOUDIA_FLOATING_IP_RANGE
+              value: 172.31.50.100-172.31.50.199
+            - name: KLOUDIA_EGRESS_MODE
+              value: node
+            - name: KLOUDIA_RESERVED_CIDRS
+              value: 10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16,172.31.50.0/24
+            - name: KLOUDIA_VM_DNS_SERVERS
+              value: 172.31.0.2

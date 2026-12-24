@@ -7,7 +7,8 @@ import { projectPath, useProject } from "../app/Layout";
 import { keys, useNetworks, useSecurityGroups, useVMs, useVPCNetworking, whileSettingUp } from "../app/queries";
 import { fill } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import { Alert, Badge, Button, Card, Empty, IconButton, PageHeader, Spinner, useConfirm } from "../ui";
+import { Alert, Badge, Button, Card, Empty, PageHeader, Spinner, useConfirm, useSelection } from "../ui";
+import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
 import { NetworkStatus, SubnetAddDialog } from "./subnetParts";
 
 export function VPCDetail() {
@@ -27,6 +28,10 @@ export function VPCDetail() {
     refetchInterval: whileSettingUp,
   });
   const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const selection = useSelection(subnets.data ?? [], (subnet) => subnet.id);
+  const failureText = useDeleteFailureText();
 
   const deleteVPC = useMutation({
     mutationFn: () => api.deleteNetwork(projectId, networkId),
@@ -36,11 +41,6 @@ export function VPCDetail() {
       navigate(projectPath(projectId, "vpcs"));
     },
   });
-  const deleteSubnet = useMutation({
-    mutationFn: (subnetId: string) => api.deleteSubnet(projectId, networkId, subnetId),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.subnets(projectId, networkId) }),
-  });
-
   const network = networks.data?.find((item) => item.id === networkId);
   if (networks.isLoading) {
     return <Empty title={<Spinner label={t.loading} />} />;
@@ -57,6 +57,7 @@ export function VPCDetail() {
   const subnetList = subnets.data ?? [];
   const subnetById = new Map(subnetList.map((subnet) => [subnet.id, subnet]));
   const attached = (vms.data ?? []).filter((vm) => vm.subnetId && subnetById.has(vm.subnetId));
+  const vmCount = (subnetId: string) => attached.filter((vm) => vm.subnetId === subnetId).length;
   const publicCount = subnetList.filter((subnet) => subnet.type === "public").length;
 
   async function removeVPC() {
@@ -70,19 +71,6 @@ export function VPCDetail() {
     });
     if (ok) {
       deleteVPC.mutate();
-    }
-  }
-
-  async function removeSubnet(subnetId: string, name: string) {
-    const ok = await confirm({
-      title: fill(t.subnetDelete, { name }),
-      message: fill(t.subnetDeleteConfirm, { name }),
-      confirmLabel: t.delete,
-      cancelLabel: t.cancel,
-      danger: true,
-    });
-    if (ok) {
-      deleteSubnet.mutate(subnetId);
     }
   }
 
@@ -104,21 +92,9 @@ export function VPCDetail() {
         }
         subtitle={network.cidr ? `${network.cidr} · ${t.vpcIsolated}` : t.vpcLegacy}
         actions={
-          <>
-            {/* The dialog suggests a free range from the subnet list, so wait for it. */}
-            <Button
-              variant="primary"
-              icon={Plus}
-              disabled={!networking || !subnets.isSuccess}
-              title={networking ? undefined : t.networkingOffTitle}
-              onClick={() => setCreating(true)}
-            >
-              {t.subnetAdd}
-            </Button>
-            <Button variant="danger" icon={Trash2} loading={deleteVPC.isPending} onClick={removeVPC}>
-              {t.vpcDelete}
-            </Button>
-          </>
+          <Button variant="danger" icon={Trash2} loading={deleteVPC.isPending} onClick={removeVPC}>
+            {t.vpcDelete}
+          </Button>
         }
       />
       {deleteVPC.isError && <Alert tone="error">{errorText(deleteVPC.error)}</Alert>}
@@ -141,11 +117,37 @@ export function VPCDetail() {
       <Card
         title={t.subnetTitle}
         description={network.cidr ? fill(t.subnetWithin, { cidr: network.cidr }) : undefined}
+        actions={
+          <>
+            {selection.picked.length > 0 && <span className="muted small">{fill(t.selectedCount, { n: selection.picked.length })}</span>}
+            {/* Whether a subnet has VMs is only known once the VM list is in. */}
+            <Button
+              icon={Trash2}
+              disabled={selection.picked.length === 0 || !vms.isSuccess}
+              onClick={() => {
+                setDeleteError("");
+                setDeleting(true);
+              }}
+            >
+              {t.delete}
+            </Button>
+            {/* The dialog suggests a free range from the subnet list, so wait for it. */}
+            <Button
+              variant="primary"
+              icon={Plus}
+              disabled={!networking || !subnets.isSuccess}
+              title={networking ? undefined : t.networkingOffTitle}
+              onClick={() => setCreating(true)}
+            >
+              {t.subnetAdd}
+            </Button>
+          </>
+        }
         flush
       >
-        {deleteSubnet.isError && (
+        {deleteError && (
           <div style={{ padding: "12px 16px 0" }}>
-            <Alert tone="error">{errorText(deleteSubnet.error)}</Alert>
+            <Alert tone="error">{deleteError}</Alert>
           </div>
         )}
         {subnets.isLoading ? (
@@ -157,6 +159,9 @@ export function VPCDetail() {
             <table className="table">
               <thead>
                 <tr>
+                  <th className="col-check">
+                    <input type="checkbox" aria-label={t.vmSelectAll} checked={selection.allPicked} onChange={selection.toggleAll} />
+                  </th>
                   <th>{t.subnetName}</th>
                   <th>{t.subnetType}</th>
                   <th>{t.status}</th>
@@ -164,14 +169,19 @@ export function VPCDetail() {
                   <th>{t.subnetGateway}</th>
                   <th>{t.subnetEgress}</th>
                   <th>{t.vpcVms}</th>
-                  <th className="col-actions">
-                    <span className="muted">{t.actions}</span>
-                  </th>
                 </tr>
               </thead>
               <tbody>
                 {subnetList.map((subnet) => (
-                  <tr key={subnet.id}>
+                  <tr key={subnet.id} className={selection.isPicked(subnet) ? "is-selected" : undefined}>
+                    <td className="col-check">
+                      <input
+                        type="checkbox"
+                        aria-label={fill(t.vmSelect, { name: subnet.name })}
+                        checked={selection.isPicked(subnet)}
+                        onChange={() => selection.toggle(subnet)}
+                      />
+                    </td>
                     <td>
                       <strong>{subnet.name}</strong>
                     </td>
@@ -186,16 +196,7 @@ export function VPCDetail() {
                     <td className="mono">{subnet.cidr}</td>
                     <td className="mono">{subnet.gateway}</td>
                     <td>{subnet.type === "public" ? t.subnetEgressPublic : t.subnetEgressPrivate}</td>
-                    <td>{attached.filter((vm) => vm.subnetId === subnet.id).length}</td>
-                    <td className="col-actions">
-                      <IconButton
-                        variant="danger"
-                        icon={Trash2}
-                        label={fill(t.subnetDelete, { name: subnet.name })}
-                        disabled={deleteSubnet.isPending}
-                        onClick={() => removeSubnet(subnet.id, subnet.name)}
-                      />
-                    </td>
+                    <td>{vmCount(subnet.id)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -242,6 +243,26 @@ export function VPCDetail() {
         )}
       </Card>
 
+      {deleting && (
+        <BulkDeleteDialog
+          noun={t.nounSubnet}
+          message={t.subnetDeleteMessage}
+          picks={selection.picked.map((subnet) => {
+            const n = vmCount(subnet.id);
+            return { id: subnet.id, name: subnet.name, detail: subnet.cidr, skip: n > 0 ? fill(t.subnetSkipVms, { n }) : undefined };
+          })}
+          skipTitle={t.subnetSkipTitle}
+          skipBody={t.subnetSkipBody}
+          remove={(pick) => api.deleteSubnet(projectId, networkId, pick.id)}
+          onClose={() => setDeleting(false)}
+          onDone={(failures) => {
+            setDeleting(false);
+            setDeleteError(failureText(failures));
+            selection.clear();
+            void queryClient.invalidateQueries({ queryKey: keys.subnets(projectId, networkId) });
+          }}
+        />
+      )}
       {creating && (
         <SubnetAddDialog
           projectId={projectId}

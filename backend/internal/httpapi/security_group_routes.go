@@ -61,7 +61,7 @@ func (s securityGroupRoutes) register(router chi.Router) {
 	router.Post(groups, s.create)
 	router.Get(groups+"/{groupID}", s.get)
 	router.Delete(groups+"/{groupID}", s.delete)
-	router.Post(groups+"/{groupID}/rules", s.addRule)
+	router.Post(groups+"/{groupID}/rules", s.addRules)
 	router.Delete(groups+"/{groupID}/rules/{ruleID}", s.deleteRule)
 	router.Put("/api/v1/projects/{projectID}/vms/{vmID}/security-groups", s.setVirtualMachineGroups)
 }
@@ -255,11 +255,14 @@ func (s securityGroupRoutes) delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s securityGroupRoutes) addRule(w http.ResponseWriter, r *http.Request) {
+// addRules adds the request's rules together: a refused one leaves the group as it was.
+func (s securityGroupRoutes) addRules(w http.ResponseWriter, r *http.Request) {
 	if refuseWithoutVPCNetworking(w, s.deps) {
 		return
 	}
-	var request domain.SecurityGroupRuleInput
+	var request struct {
+		Rules []domain.SecurityGroupRuleInput `json:"rules"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must be valid JSON")
 		return
@@ -271,18 +274,22 @@ func (s securityGroupRoutes) addRule(w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 	ctx, cancel := changeContext(r)
 	defer cancel()
-	rule, err := s.store.AddSecurityGroupRule(ctx, group.ProjectID, group.ID, request)
+	rules, err := s.store.AddSecurityGroupRules(ctx, group.ProjectID, group.ID, request.Rules)
 	if err != nil {
-		securityGroupError("add security group rule", err).write(w)
+		securityGroupError("add security group rules", err).write(w)
 		return
 	}
 	if !s.applyOrUndo(ctx, w, group, func(ctx context.Context) error {
-		_, err := s.store.DeleteSecurityGroupRule(ctx, group.ProjectID, group.ID, rule.ID)
-		return err
+		var errs []error
+		for _, rule := range rules {
+			_, err := s.store.DeleteSecurityGroupRule(ctx, group.ProjectID, group.ID, rule.ID)
+			errs = append(errs, err)
+		}
+		return errors.Join(errs...)
 	}) {
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"data": rule})
+	writeJSON(w, http.StatusCreated, map[string]any{"data": rules})
 }
 
 func (s securityGroupRoutes) deleteRule(w http.ResponseWriter, r *http.Request) {

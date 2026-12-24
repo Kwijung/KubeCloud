@@ -132,7 +132,39 @@ Every push to any branch runs the tests, including the store tests against Postg
 - `ghcr.io/kwijung/kloudia-web:<commit>`
 
 There is no `latest` or `dev` tag. An API image from CI reports its commit as `version` in `/api/v1/health`.
-The e2e tests need a real cluster and do not run in CI. CI does not deploy anything.
+The e2e tests need a real cluster and do not run in CI.
+
+## Deploying to the kvirt Cluster
+
+`deploy/kvirt` holds the settings of http://192.168.140.99 on top of `deploy/dev/kloudia.yaml`. When a commit on
+`main` passes CI and its images are pushed, CI renders these manifests with its hash and commits them to the
+`deploy` branch. Flux (`deploy/flux/kvirt.yaml`), once installed and connected, applies that branch to the cluster.
+Undo a deploy with `git revert` on `main`. If that takes a feature with database tables away, CI refuses to
+publish it: delete what users made with the feature first, then push a commit whose message has a line
+`Removes-Table: <table>` for each.
+
+Flux reverts what is changed by hand. To try a branch on this cluster, merge `main` into it, push, wait for CI, and:
+
+```bash
+./scripts/kvirt.sh try      # stops Flux and deploys the branch: images, settings and permissions
+./scripts/kvirt.sh done     # back to main, and Flux runs again if it did before
+./scripts/kvirt.sh status
+```
+
+Only one branch at a time gets the cluster; `try` refuses while another one holds it. `done` does not remove
+objects or database tables that only the branch adds, and refuses while such a table has rows.
+
+To apply by hand, set `newTag` in `deploy/kvirt/kustomization.yaml` to a commit whose CI passed, then:
+
+```bash
+kubectl diff -k deploy/kvirt
+kubectl apply -k deploy/kvirt
+```
+
+A starting API changes the database schema, and an older image may not run on the new one. The API therefore
+starts only after a backup is written to the volume `kloudia-postgres-backup`; there is a daily one too. Postgres
+and the namespaces are not part of `deploy/kvirt`. The API reads the database password from the Secret
+`kloudia-postgres`, which is only in the cluster.
 
 ## Test Cluster Development
 

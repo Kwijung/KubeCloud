@@ -9,6 +9,7 @@ import { Dashboard } from "./pages/Dashboard";
 import { FloatingIPs } from "./pages/FloatingIPs";
 import { Images } from "./pages/Images";
 import { SecurityGroupDetail } from "./pages/SecurityGroupDetail";
+import { SecurityGroupRuleAdd } from "./pages/SecurityGroupRuleAdd";
 import { SecurityGroups } from "./pages/SecurityGroups";
 import { Subnets } from "./pages/Subnets";
 import { ConsoleWindow } from "./pages/VMConsole";
@@ -43,6 +44,7 @@ export function App() {
         <Route path="subnets" element={<Subnets />} />
         <Route path="security-groups" element={<SecurityGroups />} />
         <Route path="security-groups/:groupId" element={<SecurityGroupDetail />} />
+        <Route path="security-groups/:groupId/rules/new" element={<SecurityGroupRuleAdd />} />
         <Route path="floating-ips" element={<FloatingIPs />} />
         <Route path="volumes" element={<VolumeList />} />
         <Route path="volumes/:volumeId" element={<VolumeDetail />} />

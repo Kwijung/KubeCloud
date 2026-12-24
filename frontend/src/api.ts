@@ -362,8 +362,9 @@ export const api = {
   createSecurityGroup: (projectId: string, group: { name: string; description: string; networkId: string }) =>
     data<SecurityGroup>("POST", `/projects/${projectId}/security-groups`, group),
   deleteSecurityGroup: (projectId: string, id: string) => request<void>("DELETE", `/projects/${projectId}/security-groups/${id}`),
-  addSecurityGroupRule: (projectId: string, groupId: string, rule: SecurityGroupRuleInput) =>
-    data<SecurityGroupRule>("POST", `/projects/${projectId}/security-groups/${groupId}/rules`, rule),
+  // All of the rules are added, or none.
+  addSecurityGroupRules: (projectId: string, groupId: string, rules: SecurityGroupRuleInput[]) =>
+    data<SecurityGroupRule[]>("POST", `/projects/${projectId}/security-groups/${groupId}/rules`, { rules }),
   deleteSecurityGroupRule: (projectId: string, groupId: string, ruleId: string) =>
     request<void>("DELETE", `/projects/${projectId}/security-groups/${groupId}/rules/${ruleId}`),
   setVMSecurityGroups: (projectId: string, vmId: string, securityGroupIds: string[]) =>

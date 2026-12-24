@@ -793,3 +793,53 @@ func TestPostgresImageCacheStates(t *testing.T) {
 		t.Fatalf("a 1.5GiB disk cannot clone a 2GiB cache, got %v", err)
 	}
 }
+
+// A newer version that was rolled back leaves its tables, whose rows may refer to a subnet.
+func TestPostgresRefusesDeletingSubnetAnUnknownTableUses(t *testing.T) {
+	databaseURL := os.Getenv("KLOUDIA_STORE_TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("KLOUDIA_STORE_TEST_DATABASE_URL is required for store integration tests")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	db, err := NewPostgres(databaseURL)
+	if err != nil {
+		t.Fatalf("new postgres: %v", err)
+	}
+	defer db.Close()
+	if err := db.ApplySchema(ctx); err != nil {
+		t.Fatalf("apply schema: %v", err)
+	}
+	network, err := db.CreateNetwork(ctx, "platform", "newer-"+time.Now().Format("150405.000000"), "10.0.0.0/16")
+	if err != nil {
+		t.Fatalf("create network: %v", err)
+	}
+	subnet, err := db.CreateSubnet(ctx, "platform", network.ID, "a", "10.0.0.0/24", "private", "")
+	if err != nil {
+		t.Fatalf("create subnet: %v", err)
+	}
+	if _, err := db.pool.Exec(ctx, `CREATE TABLE newer_version (subnet_id text REFERENCES subnets(id))`); err != nil {
+		t.Fatal(err)
+	}
+	dropped := false
+	drop := func() {
+		if !dropped {
+			_, err := db.pool.Exec(context.Background(), `DROP TABLE newer_version`)
+			dropped = err == nil
+		}
+	}
+	defer drop()
+	if _, err := db.pool.Exec(ctx, `INSERT INTO newer_version VALUES ($1)`, subnet.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID); !errors.Is(err, ErrSubnetInUse) {
+		t.Fatalf("delete subnet: %v, want ErrSubnetInUse", err)
+	}
+	drop()
+	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID); err != nil {
+		t.Fatalf("delete subnet: %v", err)
+	}
+	if _, err := db.DeleteNetwork(ctx, "platform", network.ID); err != nil {
+		t.Fatalf("delete network: %v", err)
+	}
+}
