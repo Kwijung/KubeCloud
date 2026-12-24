@@ -35,6 +35,8 @@ func withVolumeState(ctx context.Context, reader VolumeStateReader, volumes []do
 		v := &volumes[i]
 		if st, ok := states[v.ID]; ok {
 			v.Status, v.StatusMessage = st.Status, st.Message
+		} else if v.RevertingTo != "" {
+			v.Status = kubevirt.VolumeReverting
 		} else if v.VMID != "" {
 			v.Status = kubevirt.VolumeInUse
 		} else {
@@ -132,6 +134,8 @@ func writeVolumeError(w http.ResponseWriter, code int, err error) {
 		writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
 	case errors.Is(err, storepkg.ErrVolumeAttached):
 		writeError(w, http.StatusConflict, "VOLUME_ATTACHED", "detach the volume before deleting it")
+	case errors.Is(err, storepkg.ErrVolumeReverting):
+		writeError(w, http.StatusConflict, "VOLUME_REVERTING", "the volume is being reverted to a snapshot")
 	case errors.Is(err, storepkg.ErrVolumeOtherVM):
 		writeError(w, http.StatusConflict, "VOLUME_ATTACHED_ELSEWHERE", err.Error())
 	case errors.Is(err, storepkg.ErrVolumeLimitReached):
@@ -180,19 +184,33 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 	const base = "/api/v1/projects/{projectID}/volumes"
 
 	router.Get(base, func(w http.ResponseWriter, r *http.Request) {
-		volumes, err := store.ListVolumes(r.Context(), chi.URLParam(r, "projectID"))
+		projectID := chi.URLParam(r, "projectID")
+		volumes, err := store.ListVolumes(r.Context(), projectID)
 		if err != nil {
 			writeVolumeError(w, 0, err)
 			return
+		}
+		if settleReverts(r.Context(), store, provisioner, reader, vmLocks, projectID, volumes) {
+			if volumes, err = store.ListVolumes(r.Context(), projectID); err != nil {
+				writeVolumeError(w, 0, err)
+				return
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"data": withVolumeState(r.Context(), reader, volumes)})
 	})
 
 	router.Get(base+"/{volumeID}", func(w http.ResponseWriter, r *http.Request) {
-		v, err := store.GetVolume(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "volumeID"))
+		projectID := chi.URLParam(r, "projectID")
+		v, err := store.GetVolume(r.Context(), projectID, chi.URLParam(r, "volumeID"))
 		if err != nil {
 			writeVolumeError(w, 0, err)
 			return
+		}
+		if settleReverts(r.Context(), store, provisioner, reader, vmLocks, projectID, []domain.Volume{v}) {
+			if v, err = store.GetVolume(r.Context(), projectID, v.ID); err != nil {
+				writeVolumeError(w, 0, err)
+				return
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"data": withVolumeState(r.Context(), reader, []domain.Volume{v})[0]})
 	})
@@ -380,7 +398,7 @@ func deletable(status string) bool {
 // isStoreVolumeError says whether err is one of the store's own refusals rather than a cluster failure
 // passed back from the delete callback.
 func isStoreVolumeError(err error) bool {
-	for _, known := range []error{storepkg.ErrVolumeNotFound, storepkg.ErrVolumeAttached} {
+	for _, known := range []error{storepkg.ErrVolumeNotFound, storepkg.ErrVolumeAttached, storepkg.ErrVolumeReverting} {
 		if errors.Is(err, known) {
 			return true
 		}

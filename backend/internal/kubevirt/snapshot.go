@@ -32,7 +32,7 @@ func SnapshotName(snapshotID string) string {
 // the cluster's default VolumeSnapshotClass.
 func BuildVolumeSnapshot(namespace string, className string, s domain.Snapshot) map[string]any {
 	spec := map[string]any{
-		"source": map[string]any{"persistentVolumeClaimName": VolumeDataVolumeName(s.VolumeID)},
+		"source": map[string]any{"persistentVolumeClaimName": VolumeClaimName(s.VolumeID, s.VolumeDiskGeneration)},
 	}
 	if className != "" {
 		spec["volumeSnapshotClassName"] = className

@@ -10,6 +10,8 @@ type Snapshot struct {
 	Name       string `json:"name"`
 	VolumeID   string `json:"volumeId"`
 	VolumeName string `json:"volumeName"`
+	// VolumeDiskGeneration is the disk of the volume the snapshot is taken from; only creating it uses it.
+	VolumeDiskGeneration int `json:"-"`
 	// SizeBytes is the volume's size, which a volume made from the snapshot also gets.
 	SizeBytes int64 `json:"sizeBytes"`
 	// StoredBytes is the space the snapshot takes, compressed; the cluster reports it once the snapshot is ready.

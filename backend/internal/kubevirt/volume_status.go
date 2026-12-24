@@ -20,6 +20,13 @@ const (
 	VolumeDetaching = "Detaching"
 	VolumeFailed    = "Failed"
 	VolumeMissing   = "Missing"
+	VolumeReverting = "Reverting"
+)
+
+// How the disk a revert makes has turned out, in VolumeState.Revert; empty while it is still being made.
+const (
+	RevertSucceeded = "Succeeded"
+	RevertFailed    = "Failed"
 )
 
 // VolumeState is a volume's status worked out from the cluster, with the cluster's reason when it failed or
@@ -27,6 +34,8 @@ const (
 type VolumeState struct {
 	Status  string
 	Message string
+	// Revert says how a revert's new disk turned out, for the caller to finish or end the revert.
+	Revert string
 }
 
 // VolumeStates works out the status of each volume, keyed by volume ID. It lists the namespace's volume
@@ -52,9 +61,28 @@ func (r *StatusReader) VolumeStates(ctx context.Context, volumes []domain.Volume
 	}
 	states := make(map[string]VolumeState, len(volumes))
 	for _, v := range volumes {
-		states[v.ID] = volumeState(v, byName[VolumeDataVolumeName(v.ID)], vmis)
+		if v.RevertingTo != "" {
+			states[v.ID] = revertState(byName[VolumeClaimName(v.ID, v.RevertDisk)])
+			continue
+		}
+		states[v.ID] = volumeState(v, byName[VolumeClaimName(v.ID, v.DiskGeneration)], vmis)
 	}
 	return states, nil
+}
+
+// revertState is the status of a volume being reverted, from the new disk the revert is making. A disk not
+// listed yet is still being made.
+func revertState(dv *unstructured.Unstructured) VolumeState {
+	if dv == nil {
+		return VolumeState{Status: VolumeReverting}
+	}
+	switch statusField(dv, "phase") {
+	case "Succeeded":
+		return VolumeState{Status: VolumeReverting, Revert: RevertSucceeded}
+	case "Failed":
+		return VolumeState{Status: VolumeReverting, Revert: RevertFailed, Message: conditionMessage(dv)}
+	}
+	return VolumeState{Status: VolumeReverting}
 }
 
 // volumeState works out one volume's status from its DataVolume and the namespace's VMIs.

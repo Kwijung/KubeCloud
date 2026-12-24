@@ -55,6 +55,10 @@ type Store interface {
 	ListVolumesOfVM(ctx context.Context, projectID string, vmID string) ([]domain.Volume, error)
 	CreateVolumeFromSnapshot(ctx context.Context, projectID string, name string, s domain.Snapshot) (domain.Volume, error)
 	ListVolumesFromSnapshot(ctx context.Context, projectID string, snapshotID string) ([]domain.Volume, error)
+	StartRevert(ctx context.Context, projectID string, volumeID string, snapshotID string, clusterCreate func(domain.Volume) error) (domain.Volume, error)
+	FinishRevert(ctx context.Context, projectID string, volumeID string, disk int) (domain.Volume, error)
+	EndRevert(ctx context.Context, projectID string, volumeID string, disk int, message string) error
+	ListVolumesRevertingTo(ctx context.Context, projectID string, snapshotID string) ([]domain.Volume, error)
 	CreateSnapshot(ctx context.Context, projectID string, name string, v domain.Volume) (domain.Snapshot, error)
 	ListSnapshots(ctx context.Context, projectID string) ([]domain.Snapshot, error)
 	ListSnapshotsOfVolume(ctx context.Context, projectID string, volumeID string) ([]domain.Snapshot, error)
@@ -98,6 +102,8 @@ type Provisioner interface {
 	DetachVolume(ctx context.Context, vmID string, volumeID string) error
 	CreateSnapshot(ctx context.Context, s domain.Snapshot) error
 	DeleteSnapshot(ctx context.Context, s domain.Snapshot) error
+	CreateRevertDisk(ctx context.Context, v domain.Volume) error
+	DeleteRevertDisk(ctx context.Context, v domain.Volume) error
 }
 
 // ImageCache keeps registered images imported in the cluster so VMs clone them instead of downloading.
@@ -167,6 +173,8 @@ func (noopProvisioner) AttachVolume(context.Context, string, domain.Volume) erro
 func (noopProvisioner) DetachVolume(context.Context, string, string) error        { return nil }
 func (noopProvisioner) CreateSnapshot(context.Context, domain.Snapshot) error     { return nil }
 func (noopProvisioner) DeleteSnapshot(context.Context, domain.Snapshot) error     { return nil }
+func (noopProvisioner) CreateRevertDisk(context.Context, domain.Volume) error     { return nil }
+func (noopProvisioner) DeleteRevertDisk(context.Context, domain.Volume) error     { return nil }
 
 type noopStatusReader struct{}
 
@@ -823,6 +831,7 @@ func NewRouterWithDependencies(deps Dependencies) http.Handler {
 
 	registerVolumeRoutes(router, store, provisioner, deps.VolumeStateReader, deps.SnapshotStateReader, vmLocks)
 	registerSnapshotRoutes(router, store, provisioner, deps.SnapshotStateReader, deps.VolumeStateReader, vmLocks)
+	registerRevertRoutes(router, store, provisioner, deps.VolumeStateReader, deps.SnapshotStateReader, vmLocks)
 
 	router.Get("/api/v1/projects/{projectID}/networks", func(w http.ResponseWriter, r *http.Request) {
 		networks, err := store.ListNetworks(r.Context(), chi.URLParam(r, "projectID"))
