@@ -110,6 +110,8 @@ KLOUDIA_LOAD_BALANCER_IMAGE=docker.io/library/haproxy:3.4.10-alpine
 # Containers run as Kata pods: the RuntimeClass they use, and the namespace they are in. Without the
 # RuntimeClass (deploy/kvirt/containers.yaml has one) or without VPCs there are no containers. That one runs them on
 # nodes with Kata and hardware virtualization, which you mark: kubectl label node NODE kloudia.io/kvm=true
+# Set serializeImagePulls: false in the kubelet configuration of these nodes. By default a node pulls one image at
+# a time, so an address that does not answer keeps every other container there from starting for minutes.
 KLOUDIA_CONTAINER_RUNTIME_CLASS=kata-qemu
 KLOUDIA_CONTAINER_NAMESPACE=kloudia-containers
 ```
