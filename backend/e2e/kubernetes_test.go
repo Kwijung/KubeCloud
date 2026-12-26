@@ -141,7 +141,7 @@ func TestKubernetes(t *testing.T) {
 	var made struct {
 		Data kubernetesView `json:"data"`
 	}
-	e.mustCall(t, http.MethodPost, clusters, request, http.StatusAccepted, &made)
+	e.mustCall(t, http.MethodPost, clusters, request, http.StatusCreated, &made)
 	id, path := made.Data.ID, clusters+"/"+made.Data.ID
 	t.Cleanup(func() { e.deleteUntilGoneIn(t, path, 10*time.Minute) })
 	read := func() kubernetesView {
