@@ -103,6 +103,12 @@ export type VirtualMachine = {
   privateIp?: string; // in the VM list only, while the VM runs
   revertingTo?: string; // the snapshot its root disk is being reverted to
   revertError?: string; // why the last revert of its root disk failed
+  osType: string; // linux or windows
+  firmware: string; // bios or efi
+  // A VM installed from an ISO: imageId is the install ISO, still in CD-ROM 0 while installIsoAttached, and
+  // driverIsoImageId the driver ISO in CD-ROM 1.
+  installIsoAttached: boolean;
+  driverIsoImageId?: string;
 };
 
 export type MachineSize = {
@@ -306,7 +312,9 @@ export type PreflightResult = {
 
 export type CreateVirtualMachineRequest = {
   name: string;
-  imageId: string;
+  // Exactly one of the two: a disk image, or an ISO install onto a blank root disk (no cloud-init then).
+  imageId?: string;
+  boot?: { iso: string; driverIso?: string; osType: "linux" | "windows" };
   // Exactly one of the two.
   machineTypeId?: string;
   custom?: MachineSize;
@@ -470,6 +478,8 @@ export const api = {
   startVM: (projectId: string, vmId: string) => request<void>("POST", `${vmPath(projectId, vmId)}/start`),
   stopVM: (projectId: string, vmId: string) => request<void>("POST", `${vmPath(projectId, vmId)}/stop`),
   restartVM: (projectId: string, vmId: string) => request<void>("POST", `${vmPath(projectId, vmId)}/restart`),
+  // Takes an ISO out of a stopped VM: CD-ROM 0 holds the install ISO, 1 the driver ISO.
+  ejectCdrom: (projectId: string, vmId: string, index: 0 | 1) => request<void>("DELETE", `${vmPath(projectId, vmId)}/cdroms/${index}`),
   console: (projectId: string, vmId: string) => data<ConsoleCapability>("GET", `${vmPath(projectId, vmId)}/console`),
   bootLog: (projectId: string, vmId: string) => data<{ log: string }>("GET", `${vmPath(projectId, vmId)}/console/log`),
 

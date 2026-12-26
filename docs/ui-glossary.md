@@ -72,6 +72,9 @@
 | 시리얼 콘솔 접속 | 콘솔 연결 | Connect console | 콘솔 열기 |
 | 가상 머신의 그래픽 화면을 보고 조작함 | 화면 | Screen | VNC, 그래픽 콘솔 |
 | 화면에 Ctrl+Alt+Del을 보냄 | Ctrl+Alt+Del 보내기 | Send Ctrl+Alt+Del | - |
+| 설치 ISO로 빈 디스크에 운영체제를 설치함 | ISO에서 설치 | Install from ISO | ISO 부팅 |
+| Windows 설치에 쓰는 virtio 드라이버 ISO | 드라이버 ISO | Driver ISO | virtio-win(화면 라벨) |
+| 가상 머신의 CD-ROM에서 ISO를 꺼냄 | 빼기 | Eject | 분리, 떼기(볼륨에만 씀) |
 | 첫 부팅 때 만드는 로그인 계정 | 접속 계정 (cloud-init) | Login account (cloud-init) | 유저 데이터, 초기 설정 |
 | 시리얼 출력 기록 | 부팅 로그 | Boot log | 콘솔 로그 |
 | 관리자 전용 화면 묶음 | 관리 | Admin | 어드민 |

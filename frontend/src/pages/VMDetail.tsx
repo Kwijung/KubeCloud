@@ -36,8 +36,8 @@ export function VMDetail() {
   const images = useImages(projectId);
   const snapshotsOn = useSnapshotsOn();
   const [makingImage, setMakingImage] = useState(false);
-  // Serial by default; VMs installed from an ISO will open on the screen.
-  const [consoleView, setConsoleView] = useState<ConsoleView>("serial");
+  // Unset until the user picks: VMs installed from an ISO open on the screen, others on the serial console.
+  const [pickedConsoleView, setConsoleView] = useState<ConsoleView>();
   const detail = useQuery({
     queryKey: keys.vm(projectId, vmId),
     queryFn: () => api.vm(projectId, vmId),
@@ -86,6 +86,16 @@ export function VMDetail() {
   const reverting = status === "Reverting";
   const machineTypeLabel = machineTypeName(vm, machineTypeMap(machineTypes.data), t.vmCustomSize);
   const image = images.data?.find((item) => item.id === vm.imageId);
+  const fromIso = image?.format === "iso";
+  const imageLabel = fromIso ? fill(t.vmIsoInstall, { name: image.name }) : image?.name ?? vm.imageId;
+  const consoleView: ConsoleView = pickedConsoleView ?? (fromIso ? "screen" : "serial");
+  const nameOf = (id: string) => images.data?.find((item) => item.id === id)?.name ?? id;
+  const cdroms = [
+    ...(vm.installIsoAttached ? [{ index: 0 as const, name: nameOf(vm.imageId), sizeBytes: image?.virtualSizeBytes }] : []),
+    ...(vm.driverIsoImageId
+      ? [{ index: 1 as const, name: nameOf(vm.driverIsoImageId), sizeBytes: images.data?.find((item) => item.id === vm.driverIsoImageId)?.virtualSizeBytes }]
+      : []),
+  ];
   const setTab = (next: Tab) => navigate(projectPath(projectId, `vms/${vmId}${next === "overview" ? "" : `/${next}`}`), { replace: true });
 
   async function run(kind: "start" | "stop" | "restart" | "delete") {
@@ -204,7 +214,7 @@ export function VMDetail() {
             <DescriptionList
               items={[
                 { label: t.status, value: statusText(status) },
-                { label: t.detailImage, value: image?.name ?? vm.imageId },
+                { label: t.detailImage, value: imageLabel },
                 {
                   label: t.detailMachineType,
                   value: fill(t.detailMachineTypeValue, { name: machineTypeLabel, cpu: vm.cpu, mem: formatBytes(vm.memoryBytes) }),
@@ -240,6 +250,9 @@ export function VMDetail() {
           vm={vm}
           rootSize={data.pvcCapacity || formatBytes(vm.rootDiskBytes)}
           imageName={image?.name ?? vm.imageId}
+          fromIso={fromIso}
+          cdroms={cdroms}
+          stopped={stopped}
           rootImport={data.dataVolumePhase && data.dataVolumePhase !== "Succeeded" ? [data.dataVolumePhase, data.dataVolumeStatus].filter(Boolean).join(" · ") : ""}
         />
       )}
