@@ -13,10 +13,12 @@ func TestImageSnapshotSourceReadsTheSnapshotsState(t *testing.T) {
 		{ID: "s-ready", ProjectID: "platform", Name: "a"},
 		{ID: "s-making", ProjectID: "platform", Name: "b"},
 		{ID: "s-failed", ProjectID: "platform", Name: "c"},
+		{ID: "s-missing", ProjectID: "platform", Name: "d"},
 	}}
 	reader := &fakeSnapshotReader{states: map[string]kubevirt.SnapshotState{
-		"s-ready":  {Status: kubevirt.SnapshotReady},
-		"s-failed": {Status: kubevirt.SnapshotFailed},
+		"s-ready":   {Status: kubevirt.SnapshotReady},
+		"s-failed":  {Status: kubevirt.SnapshotFailed},
+		"s-missing": {Status: kubevirt.SnapshotMissing},
 	}}
 	source := NewImageSnapshotSource(store, reader)
 	check := func(id string, exists, ready, failed bool) {
@@ -30,4 +32,6 @@ func TestImageSnapshotSourceReadsTheSnapshotsState(t *testing.T) {
 	check("s-making", true, false, false)
 	check("s-failed", true, false, true)
 	check("s-gone", false, false, false)
+	// Gone from the cluster: it will never turn ready.
+	check("s-missing", false, false, false)
 }

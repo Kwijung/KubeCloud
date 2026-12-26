@@ -472,6 +472,10 @@ WHERE id = $1 AND (project_id = $2 OR scope = 'public')`, imageID, projectID).
 	if image.Status != "Ready" {
 		return domain.VirtualMachineProvisioningPlan{}, fmt.Errorf("image %s is %s: %w", image.ID, image.Status, ErrImageNotReady)
 	}
+	if image.SourceKind != domain.ImageSourceURL && image.CacheStatus != domain.ImageCacheReady {
+		// No URL to download instead: the disk is cloned from the cache only.
+		return domain.VirtualMachineProvisioningPlan{}, fmt.Errorf("image %s cache is %s: %w", image.ID, image.CacheStatus, ErrImageNotReady)
+	}
 
 	size, err := resolveVirtualMachineSize(ctx, tx, machineTypeID, input.Custom)
 	if err != nil {

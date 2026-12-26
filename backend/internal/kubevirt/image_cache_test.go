@@ -316,7 +316,8 @@ func TestSnapshotImageStartsWhenItsSnapshotIsReady(t *testing.T) {
 func TestLostSnapshotImageCacheRefillsFromTheSnapshot(t *testing.T) {
 	store, applier := reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true, ready: true}},
 		[]domain.Image{snapshotImage("platform-lost", "snap-1", "Ready", domain.ImageCacheReady)})
-	if got := store.states["platform-lost"]; got.CacheStatus != domain.ImageCacheImporting || got.Status != "Ready" {
+	// Importing again: VMs cannot be made from it meanwhile, as it has no URL to download instead.
+	if got := store.states["platform-lost"]; got.CacheStatus != domain.ImageCacheImporting || got.Status != "Importing" {
 		t.Fatalf("%#v", got)
 	}
 	if len(applier.resources) != 1 {
@@ -350,5 +351,23 @@ func TestImageCacheRecordsProgress(t *testing.T) {
 	store, _ = reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true, ready: true}}, []domain.Image{image}, done)
 	if p, written := store.progress["platform-prog"]; !written || p != nil {
 		t.Fatalf("progress after done %v (written %v)", p, written)
+	}
+}
+
+func TestFailedRefillFailsASnapshotImage(t *testing.T) {
+	image := snapshotImage("platform-refill", "snap-1", "Importing", domain.ImageCacheImporting)
+	dv := cacheObject("cdi.kubevirt.io/v1beta1", "DataVolume", image.CacheVolume, "uid-refill", "snapshot:snap-1", map[string]any{"phase": "Failed"})
+	store, _ := reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true, ready: true}}, []domain.Image{image}, dv)
+	if got := store.states["platform-refill"]; got.Status != "Failed" || got.CacheStatus != domain.ImageCacheFailed {
+		t.Fatalf("%#v", got)
+	}
+}
+
+// A snapshot image Ready before its cache was lost fails, not stays Ready, when the refill cannot start.
+func TestSnapshotImageFailsWhenItsSnapshotFailsDuringARefill(t *testing.T) {
+	image := snapshotImage("platform-refail", "snap-1", "Ready", domain.ImageCachePending)
+	store, _ := reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true, failed: true}}, []domain.Image{image})
+	if got := store.states["platform-refail"]; got.Status != "Failed" || got.CacheStatus != domain.ImageCacheFailed {
+		t.Fatalf("%#v", got)
 	}
 }

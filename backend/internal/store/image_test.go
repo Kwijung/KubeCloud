@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
@@ -157,5 +158,23 @@ func TestImageFirmwareOfVM(t *testing.T) {
 	osType, firmware, err := db.ImageFirmwareOfVM(context.Background(), "platform", vm.ID)
 	if err != nil || osType != "linux" || firmware != domain.FirmwareBIOS {
 		t.Fatalf("%v %q %q", err, osType, firmware)
+	}
+}
+
+// A snapshot image has no URL to download, so VMs are made from it only while its cache is ready.
+func TestVMFromSnapshotImageNeedsItsCache(t *testing.T) {
+	db, ctx, sfx := openVolumeTestDB(t)
+	s := rootSnapshotOf(t, db, ctx, sfx)
+	image, err := db.CreateSnapshotImage(ctx, "platform", domain.CreateSnapshotImageInput{Name: "cache-" + sfx, OSType: "linux", Snapshot: s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetImageCacheState(ctx, image.ID, domain.ImageCachePending, domain.ImageCacheState{
+		CacheVolume: image.CacheVolume, CacheStatus: domain.ImageCacheImporting, Status: "Ready"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.CreateVirtualMachine(ctx, "platform", domain.CreateVirtualMachineInput{Name: "fromimg-" + sfx, ImageID: image.ID, MachineTypeID: "small"})
+	if !errors.Is(err, ErrImageNotReady) {
+		t.Fatalf("expected ErrImageNotReady, got %v", err)
 	}
 }

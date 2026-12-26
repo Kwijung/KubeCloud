@@ -172,8 +172,9 @@ func (c *ImageCache) reconcileImage(ctx context.Context, image domain.Image) err
 	fail := func(message string) {
 		state.CacheStatus = domain.ImageCacheFailed
 		state.StatusMessage = message
-		// A new image cannot be used; one that was already Ready keeps working by downloading its URL.
-		if state.Status == "Importing" {
+		// A new image cannot be used; a URL image that was already Ready keeps working by downloading its URL.
+		// Any other image has only its cache.
+		if state.Status == "Importing" || image.SourceKind != domain.ImageSourceURL {
 			state.Status = "Failed"
 		}
 	}
@@ -197,7 +198,9 @@ func (c *ImageCache) reconcileImage(ctx context.Context, image domain.Image) err
 					return err
 				} else if !exists {
 					fail(imageDataLost)
-					state.Status = "Failed"
+				} else {
+					// No URL to download meanwhile: VMs wait until it is filled again.
+					state.Status = "Importing"
 				}
 			}
 		} else if err != nil {
