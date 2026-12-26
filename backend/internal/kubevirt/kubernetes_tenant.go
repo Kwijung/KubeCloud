@@ -25,6 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -38,8 +39,9 @@ const (
 	tenantTimeout = 10 * time.Second
 	// tenantAnswerLimit is the most that is read of an answer. In memory it grows about twentyfold.
 	tenantAnswerLimit = 4 << 20
-	// tenantPodLimit is more than a node may run.
-	tenantPodLimit = 500
+	// Pods are read in pages that stay below tenantAnswerLimit; together they are more than a node may run.
+	tenantPodPage  = 50
+	tenantPodPages = 20
 	// joinTokenWorkerLabel says for which worker a join token is.
 	joinTokenWorkerLabel = "fjord-cloud.io/worker-id"
 	kubeSystem           = "kube-system"
@@ -106,6 +108,7 @@ func dialTenant(kubeconfig []byte) (dynamic.Interface, string, error) {
 	}
 	cfg.Timeout = tenantTimeout
 	cfg.QPS, cfg.Burst = 50, 100
+	cfg.WarningHandler = rest.NoWarnings{} // the users write them, and they would go to our log
 	cfg.Wrap(func(next http.RoundTripper) http.RoundTripper { return tenantTransport{next} })
 	client, err := dynamic.NewForConfig(cfg)
 	if err != nil {
@@ -267,17 +270,33 @@ func (c *ControlPlanes) Drain(ctx context.Context, id, node string) (int, error)
 	} else if err != nil {
 		return 0, fmt.Errorf("close node %s: %w", node, err)
 	}
-	list, err := client.Resource(pods).List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + node, Limit: tenantPodLimit})
-	if err != nil {
-		return 0, fmt.Errorf("list pods on %s: %w", node, err)
-	}
-	left := 0
-	var errs []error
-	for _, pod := range list.Items {
-		if !leavesNode(pod) {
-			continue
+	// Finished pods stay in the list for long and can be many.
+	options := metav1.ListOptions{FieldSelector: "spec.nodeName=" + node + ",status.phase!=Succeeded,status.phase!=Failed", Limit: tenantPodPage}
+	var found []unstructured.Unstructured
+	for page := 0; ; page++ {
+		if page == tenantPodPages {
+			return 0, fmt.Errorf("too many pods on %s", node)
 		}
-		left++
+		list, err := client.Resource(pods).List(ctx, options)
+		if err != nil {
+			return 0, fmt.Errorf("list pods on %s: %w", node, err)
+		}
+		for _, pod := range list.Items {
+			// Only this much of a pod is needed, and a page of them can be megabytes.
+			if leavesNode(pod) {
+				short := unstructured.Unstructured{Object: map[string]any{}}
+				short.SetNamespace(pod.GetNamespace())
+				short.SetName(pod.GetName())
+				short.SetDeletionTimestamp(pod.GetDeletionTimestamp())
+				found = append(found, short)
+			}
+		}
+		if options.Continue = list.GetContinue(); options.Continue == "" {
+			break
+		}
+	}
+	var errs []error
+	for _, pod := range found {
 		if pod.GetDeletionTimestamp() != nil {
 			continue
 		}
@@ -291,7 +310,7 @@ func (c *ControlPlanes) Drain(ctx context.Context, id, node string) (int, error)
 			errs = append(errs, fmt.Errorf("evict a pod from %s: %w", node, err))
 		}
 	}
-	return left, errors.Join(errs...)
+	return len(found), errors.Join(errs...)
 }
 
 // leavesNode says whether a pod has to go before its node does.

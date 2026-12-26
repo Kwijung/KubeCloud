@@ -43,13 +43,23 @@ func (s *KubernetesSync) removeLateWorkers(ctx context.Context, k domain.Kuberne
 		if w.DeletingAt.IsZero() || time.Since(w.DeletingAt) < domain.KubernetesDrainTimeout {
 			continue
 		}
-		if gone, err := s.deleteWorkerVM(ctx, w.ID); err != nil {
+		if gone, err := s.deleteWorkerVM(ctx, w.ID); err != nil || !gone {
 			errs = append(errs, err)
-		} else if gone && w.Joined {
-			// A node without a machine only looks bad, so this is tried once and may fail.
+			continue
+		}
+		if w.Joined {
+			// Kubernetes waits for the pods of a node without a machine until the node goes too, so this is tried
+			// for a while.
 			nodeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			_ = s.k.Tenants.DeleteNode(nodeCtx, k.ID, w.ID)
+			err := s.k.Tenants.DeleteNode(nodeCtx, k.ID, w.ID)
 			cancel()
+			if err != nil && time.Since(w.DeletingAt) < 2*domain.KubernetesDrainTimeout {
+				errs = append(errs, tenantError(err))
+				continue
+			}
+		}
+		if err := s.k.Store.DeleteKubernetesWorker(ctx, w.ID); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
@@ -128,11 +138,13 @@ func (s *KubernetesSync) removeWorker(ctx context.Context, k domain.KubernetesCl
 			return tenantError(err)
 		}
 	}
-	_, err := s.deleteWorkerVM(ctx, w.ID)
-	return err
+	if gone, err := s.deleteWorkerVM(ctx, w.ID); err != nil || !gone {
+		return err
+	}
+	return s.k.Store.DeleteKubernetesWorker(ctx, w.ID)
 }
 
-// deleteWorkerVM says whether a worker's VM and record are gone.
+// deleteWorkerVM says whether a worker's VM and disk are gone.
 func (s *KubernetesSync) deleteWorkerVM(ctx context.Context, id string) (bool, error) {
 	if err := s.k.Workers.Delete(ctx, id); err != nil {
 		return false, fmt.Errorf("delete worker %s: %w", id, err)
@@ -140,7 +152,7 @@ func (s *KubernetesSync) deleteWorkerVM(ctx context.Context, id string) (bool, e
 	if vm, disk, _, err := s.k.Workers.Exists(ctx, id); err != nil || vm || disk {
 		return false, err
 	}
-	return true, s.k.Store.DeleteKubernetesWorker(ctx, id)
+	return true, nil
 }
 
 // removeWorkers takes away all workers of a cluster that goes, and says whether they are gone. Their pods get no
@@ -150,10 +162,13 @@ func (s *KubernetesSync) removeWorkers(ctx context.Context, k domain.KubernetesC
 	var errs []error
 	for _, w := range k.Workers {
 		gone, err := s.deleteWorkerVM(ctx, w.ID)
+		if gone {
+			err = s.k.Store.DeleteKubernetesWorker(ctx, w.ID)
+		}
 		if err != nil {
 			errs = append(errs, err)
 		}
-		all = all && gone
+		all = all && gone && err == nil
 	}
 	return all, errors.Join(errs...)
 }
@@ -187,13 +202,13 @@ func (s *KubernetesSync) changeWorkers(ctx context.Context, k domain.KubernetesC
 		if w.Joined || !w.DeletingAt.IsZero() || leaves[w.ID] {
 			continue
 		}
-		vm, _, finished, err := s.k.Workers.Exists(ctx, w.ID)
+		vm, disk, finished, err := s.k.Workers.Exists(ctx, w.ID)
 		if err != nil {
 			return err
 		}
-		if vm {
-			if !finished {
-				// The API stopped, or failed, in between. The next round makes it anew.
+		if vm || disk {
+			if !vm || !finished {
+				// The API stopped, or failed, in between. It is made anew once all of it is gone.
 				if err := s.k.Workers.Delete(ctx, w.ID); err != nil {
 					return fmt.Errorf("delete the unfinished worker %s: %w", w.ID, err)
 				}

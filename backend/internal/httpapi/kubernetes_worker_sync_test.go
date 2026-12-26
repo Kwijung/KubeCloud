@@ -176,6 +176,13 @@ func TestKubernetesUsersCannotKeepAWorker(t *testing.T) {
 			t.Errorf("%s: the vm stays, or its record went before the disk", name)
 		}
 		f.k.diskStays = false
+		if f.k.tenantErr != nil {
+			f.loop.round(context.Background())
+			if len(f.k.clusters[0].Workers) != 1 {
+				t.Errorf("%s: gives up on the node at once", name)
+			}
+			f.k.worker("w1").DeletingAt = time.Now().Add(-2 * domain.KubernetesDrainTimeout)
+		}
 		f.loop.round(context.Background())
 		if len(f.k.clusters[0].Workers) != 0 {
 			t.Errorf("%s: the record stays", name)
@@ -200,7 +207,10 @@ func TestKubernetesUnfinishedWorkerIsMadeAnew(t *testing.T) {
 	f.expect("PUT", clusterPath+"/worker-count", `{"workerCount":1}`, 202, "")
 	f.wantWorkerCalls("the vm is made, its secret is not", "network", "token w1")
 	f.k.createErr = nil
+	f.k.diskStays = true
 	f.wantWorkerCalls("it goes", "unvm w1")
+	f.wantWorkerCalls("its disk is still there", "unvm w1")
+	f.k.diskStays = false
 	f.wantWorkerCalls("and comes", "token w1", "vm w1 v1.36.0")
 }
 

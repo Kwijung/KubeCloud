@@ -1,10 +1,12 @@
 package kubevirt
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +25,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/klog/v2"
 )
 
 // testTenant is a user's cluster with these objects, behind control planes that lead to it.
@@ -164,7 +167,7 @@ func TestDrain(t *testing.T) {
 		t.Error("new pods still come")
 	}
 	for _, action := range tenant.Actions() {
-		if list, ok := action.(k8stesting.ListAction); ok && action.GetResource() == pods && list.GetListRestrictions().Fields.String() != "spec.nodeName=w1" {
+		if list, ok := action.(k8stesting.ListAction); ok && action.GetResource() == pods && list.GetListRestrictions().Fields.String() != "spec.nodeName=w1,status.phase!=Failed,status.phase!=Succeeded" {
 			t.Errorf("asks for the pods of %q", list.GetListRestrictions().Fields)
 		}
 	}
@@ -175,6 +178,30 @@ func TestDrain(t *testing.T) {
 		if err := c.DeleteNode(ctx, "k8s-1", "w1"); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+func TestDrainReadsAllPages(t *testing.T) {
+	c, tenant := testTenant(object("v1", "Node", "", "w1", nil))
+	endless, page := false, 0
+	tenant.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		page++
+		list := &unstructured.UnstructuredList{Object: map[string]any{"apiVersion": "v1", "kind": "PodList"}}
+		list.Items = []unstructured.Unstructured{*object("v1", "Pod", "a", fmt.Sprint("p", page), nil)}
+		if endless || page < 3 {
+			list.SetContinue("more")
+		}
+		return true, list, nil
+	})
+	tenant.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, action.(k8stesting.CreateAction).GetObject(), nil
+	})
+	if left, err := c.Drain(context.Background(), "k8s-1", "w1"); err != nil || left != 3 {
+		t.Errorf("three pages: %d %v", left, err)
+	}
+	endless = true
+	if _, err := c.Drain(context.Background(), "k8s-1", "w1"); err == nil {
+		t.Error("reads for ever")
 	}
 }
 
@@ -193,6 +220,7 @@ func TestDialTenantTakesNoFloodAndNoRedirect(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Warning", `299 - "written by a user"`)
 		_, _ = io.WriteString(w, body)
 	}))
 	defer server.Close()
@@ -206,9 +234,16 @@ func TestDialTenantTakesNoFloodAndNoRedirect(t *testing.T) {
 		_, err := client.Resource(nodes).Get(context.Background(), "a", metav1.GetOptions{})
 		return err
 	}
+	var logged bytes.Buffer
+	klog.LogToStderr(false)
+	klog.SetOutput(&logged)
+	defer klog.LogToStderr(true)
 	body = `{"apiVersion":"v1","kind":"Node","metadata":{"name":"a"}}`
 	if err := get(); err != nil {
 		t.Errorf("a small answer: %v", err)
+	}
+	if klog.Flush(); logged.Len() > 0 {
+		t.Errorf("in our log: %s", &logged)
 	}
 	body = `{"apiVersion":"v1","kind":"Node","metadata":{"name":"a","annotations":{"a":"` + strings.Repeat("x", tenantAnswerLimit) + `"}}}`
 	if err := get(); err == nil || !strings.Contains(err.Error(), "too long") {
