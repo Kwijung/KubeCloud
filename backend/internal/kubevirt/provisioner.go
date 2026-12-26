@@ -29,6 +29,8 @@ type Applier interface {
 	ReleaseSubnetIP(ctx context.Context, name string, ip string) error
 	// SubnetIPState says whether kube-ovn may still hand out an address of a Subnet, and whether it has.
 	SubnetIPState(ctx context.Context, name string, ip string) (available, used bool, err error)
+	// WaitSubnetUnused returns once no pod or VM has an address in a Subnet any more, or fails when ctx ends first.
+	WaitSubnetUnused(ctx context.Context, name string) error
 	// PatchPods merge-patches every unfinished pod that matches selector; matching none is not an error.
 	PatchPods(ctx context.Context, namespace string, selector string, patch map[string]any) error
 	// ListSecurityGroups names the kube-ovn SecurityGroups Fjord Cloud manages, load balancers' included.
