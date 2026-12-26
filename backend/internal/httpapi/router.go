@@ -597,8 +597,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 		writeImageDeleteResult(w, imageID, err)
 	})
 
-	// Public images. These admin routes are unauthenticated until accounts and roles land; then only the
-	// admin role may call them.
+	// Public images. Only admins get to /api/v1/admin (WithAccounts).
 	registerMachineTypeRoutes(router, store)
 
 	router.Get("/api/v1/admin/images", func(w http.ResponseWriter, r *http.Request) {
