@@ -32,7 +32,7 @@ func TestVMWithoutSubnet(t *testing.T) {
 	password := fmt.Sprintf("e2e-%d", time.Now().UnixNano())
 	t.Cleanup(func() { e.deleteVM(t, project, id) })
 	e.mustCall(t, http.MethodPost, "/projects/"+project+"/vms", map[string]any{
-		"name": name, "imageId": image, "machineTypeId": "small", "cloudInit": map[string]string{"username": "ops", "password": password},
+		"name": name, "imageId": image, "machineTypeId": "medium", "cloudInit": map[string]string{"username": "ops", "password": password},
 	}, http.StatusCreated, nil)
 
 	secrets := func() []unstructured.Unstructured {
