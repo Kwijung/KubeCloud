@@ -406,6 +406,20 @@ spec:
               name: fjord-postgres
         - name: DATABASE_URL
           value: postgres://fjord:$(POSTGRES_PASSWORD)@fjord-postgres:5432/fjord?sslmode=disable
+        - name: FJORD_BOOTSTRAP_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: fjord-bootstrap-admin
+              optional: true
+        - name: FJORD_BOOTSTRAP_ADMIN_KEEP_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: keep-password
+              name: fjord-bootstrap-admin
+              optional: true
+        - name: FJORD_COOKIE_SECURE
+          value: "false"
         - name: FJORD_KUBEVIRT_ENABLED
           value: "true"
         - name: FJORD_KUBEVIRT_NAMESPACE
@@ -416,7 +430,7 @@ spec:
           value: "true"
         - name: FJORD_OVN_EXTERNAL_NETWORK
           value: ovn-vpc-external-network
-        image: ghcr.io/vldskj/fjord-api:9b06306b02a0910addc3d969f1296fce60334ae8
+        image: ghcr.io/vldskj/fjord-api:3de5195895fbd8c9ea3d388a87e88451b6d70812
         imagePullPolicy: IfNotPresent
         name: api
         ports:
@@ -488,7 +502,7 @@ spec:
                 operator: DoesNotExist
             weight: 100
       containers:
-      - image: ghcr.io/vldskj/fjord-web:9b06306b02a0910addc3d969f1296fce60334ae8
+      - image: ghcr.io/vldskj/fjord-web:3de5195895fbd8c9ea3d388a87e88451b6d70812
         imagePullPolicy: IfNotPresent
         name: web
         ports:
