@@ -3,7 +3,7 @@
 // Package e2e runs Fjord Cloud end to end against a real cluster: the deployed API, Kubernetes, and the VMs'
 // serial consoles.
 //
-//	FJORD_E2E_API=http://192.168.160.64:30080/api/v1 KUBECONFIG=... go test -tags e2e ./e2e/ -v -timeout 30m
+//	FJORD_E2E_API=http://192.168.160.64:30080/api/v1 FJORD_E2E_USER=admin FJORD_E2E_PASSWORD=... KUBECONFIG=... go test -tags e2e ./e2e/ -v -timeout 30m
 package e2e
 
 import (
@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,8 +33,10 @@ import (
 const vmNamespace = "fjord-vms"
 
 type env struct {
-	api  string
-	kube dynamic.Interface
+	api string
+	// session is the cookie of whoever the requests come from.
+	session *http.Cookie
+	kube    dynamic.Interface
 }
 
 func newEnv(t *testing.T) *env {
@@ -51,7 +54,44 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatalf("kubernetes client: %v", err)
 	}
-	return &env{api: strings.TrimRight(api, "/"), kube: kube}
+	e := &env{api: strings.TrimRight(api, "/"), kube: kube}
+	adminLogin.Do(func() {
+		adminSession, adminLoginErr = e.login(os.Getenv("FJORD_E2E_USER"), os.Getenv("FJORD_E2E_PASSWORD"))
+	})
+	if adminLoginErr != nil {
+		t.Fatalf("log in with FJORD_E2E_USER and FJORD_E2E_PASSWORD: %v", adminLoginErr)
+	}
+	e.session = adminSession
+	return e
+}
+
+// One login serves all tests.
+var (
+	adminLogin    sync.Once
+	adminSession  *http.Cookie
+	adminLoginErr error
+)
+
+// login returns the session cookie of a user.
+func (e *env) login(id, password string) (*http.Cookie, error) {
+	body, err := json.Marshal(map[string]string{"id": id, "password": password})
+	if err != nil {
+		return nil, err
+	}
+	resp, err := apiClient.Post(e.api+"/auth/login", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode == http.StatusOK {
+		for _, cookie := range resp.Cookies() {
+			if cookie.Name == "fjord_session" {
+				return cookie, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("%d: %s", resp.StatusCode, raw)
 }
 
 // apiClient gives up on an API that does not answer, so that no test waits for ever. The slowest requests change
@@ -74,6 +114,7 @@ func (e *env) request(method, path string, body any, out any) (int, error) {
 		return 0, fmt.Errorf("request %s %s: %w", method, path, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(e.session)
 	resp, err := apiClient.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("%s %s: %w", method, path, err)
@@ -301,7 +342,7 @@ func (e *env) openStream(t *testing.T, path string) *console {
 		t.Fatal(err)
 	}
 	u.Scheme = strings.Replace(u.Scheme, "http", "ws", 1)
-	conn, _, err := websocket.DefaultDialer.Dial(u.String(), nil)
+	conn, _, err := websocket.DefaultDialer.Dial(u.String(), http.Header{"Cookie": {e.session.String()}})
 	if err != nil {
 		t.Fatalf("console %s: %v", path, err)
 	}
@@ -351,7 +392,9 @@ func (c *console) waitFor(timeout time.Duration, subs ...string) string {
 }
 
 // login waits for the guest to boot and logs in as cirros.
-func (c *console) login() {
+func (c *console) login() { c.loginAs("cirros", "gocubsgo") }
+
+func (c *console) loginAs(user, password string) {
 	deadline := time.Now().Add(4 * time.Minute)
 	for time.Now().Before(deadline) {
 		c.buf.Reset()
@@ -362,11 +405,11 @@ func (c *console) login() {
 		case "login:":
 			time.Sleep(time.Second)
 			c.buf.Reset()
-			c.send("cirros\n")
+			c.send(user + "\n")
 			if c.waitFor(10*time.Second, "assword:") == "" {
 				continue
 			}
-			c.send("gocubsgo\n")
+			c.send(password + "\n")
 			if c.waitFor(20*time.Second, "$ ") != "" {
 				return
 			}

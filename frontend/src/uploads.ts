@@ -29,7 +29,7 @@ export function useUploads(): Upload[] {
 }
 
 async function firstBytes(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.slice(0, 32).arrayBuffer());
+  const bytes = new Uint8Array(await file.slice(0, 512).arrayBuffer());
   let binary = "";
   bytes.forEach((b) => (binary += String.fromCharCode(b)));
   return btoa(binary);

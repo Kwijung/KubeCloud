@@ -125,6 +125,7 @@ func (s *fakeCatalogStore) ListVolumesOfVM(_ context.Context, projectID string, 
 type snapshotCalls struct {
 	created, deleted []string
 	createErr        error
+	deleteCtxErrs    []error // the state of each DeleteSnapshot's context
 }
 
 func (p *recordingProvisioner) CreateSnapshot(_ context.Context, s domain.Snapshot) error {
@@ -132,8 +133,9 @@ func (p *recordingProvisioner) CreateSnapshot(_ context.Context, s domain.Snapsh
 	return p.snaps.createErr
 }
 
-func (p *recordingProvisioner) DeleteSnapshot(_ context.Context, s domain.Snapshot) error {
+func (p *recordingProvisioner) DeleteSnapshot(ctx context.Context, s domain.Snapshot) error {
 	p.snaps.deleted = append(p.snaps.deleted, s.ID)
+	p.snaps.deleteCtxErrs = append(p.snaps.deleteCtxErrs, ctx.Err())
 	return nil
 }
 

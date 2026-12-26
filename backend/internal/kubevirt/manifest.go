@@ -1,6 +1,7 @@
 package kubevirt
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -12,6 +13,8 @@ import (
 type Resources struct {
 	DataVolume     map[string]any
 	VirtualMachine map[string]any
+	// FirstBoot is the Secret with what cloud-init sets up in the VM, its password included; nil without any.
+	FirstBoot map[string]any
 	// CDROMs are the DataVolumes of an ISO install's CD-ROMs, cloned from the ISOs' caches; made before the VM.
 	CDROMs []map[string]any
 }
@@ -108,8 +111,21 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 			vm["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)["annotations"] = annotations
 		}
 	}
+	var firstBoot map[string]any
 	if plan.CloudInit != nil && plan.InstallISO == nil {
-		applyCloudInit(vm, *plan.CloudInit)
+		firstBoot = map[string]any{
+			"apiVersion": "v1",
+			"kind":       "Secret",
+			"metadata": map[string]any{
+				// A deleted VM's Secret goes a moment later than the VM, so one of the same name needs another.
+				"name":      vmName + "-first-boot-" + strings.ToLower(rand.Text()[:8]),
+				"namespace": namespace,
+				"labels":    labels(plan),
+			},
+			"immutable":  true,
+			"stringData": map[string]any{"userdata": buildCloudInitUserData(*plan.CloudInit)},
+		}
+		applyCloudInit(vm, firstBoot)
 	}
 	var cdroms []map[string]any
 	if plan.InstallISO != nil {
@@ -142,6 +158,7 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 		DataVolume:     dataVolume,
 		VirtualMachine: vm,
 		CDROMs:         cdroms,
+		FirstBoot:      firstBoot,
 	}
 }
 
@@ -214,7 +231,9 @@ func imageCacheBytes(image domain.Image) int64 {
 	return int64(1) << 30
 }
 
-func applyCloudInit(vm map[string]any, cloudInit domain.CloudInitConfig) {
+// applyCloudInit gives the VM a disk with the user data of a Secret. In the VM itself everybody who may read VMs
+// would see the password.
+func applyCloudInit(vm map[string]any, firstBoot map[string]any) {
 	templateSpec := vm["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	devices := templateSpec["domain"].(map[string]any)["devices"].(map[string]any)
 	disks := devices["disks"].([]any)
@@ -226,7 +245,7 @@ func applyCloudInit(vm map[string]any, cloudInit domain.CloudInitConfig) {
 	templateSpec["volumes"] = append(volumes, map[string]any{
 		"name": "cloudinitdisk",
 		"cloudInitNoCloud": map[string]any{
-			"userData": buildCloudInitUserData(cloudInit),
+			"secretRef": map[string]any{"name": firstBoot["metadata"].(map[string]any)["name"]},
 		},
 	})
 }
@@ -246,13 +265,15 @@ func buildCloudInitUserData(cloudInit domain.CloudInitConfig) string {
 		fmt.Fprintf(&b, "  - name: %s\n", username)
 		b.WriteString("    sudo: ALL=(ALL) NOPASSWD:ALL\n")
 		b.WriteString("    shell: /bin/sh\n")
-		b.WriteString("    lock_passwd: false\n")
+		if password != "" {
+			b.WriteString("    lock_passwd: false\n")
+		}
 		if sshPublicKey != "" {
 			b.WriteString("    ssh_authorized_keys:\n")
 			fmt.Fprintf(&b, "      - %s\n", sshPublicKey)
 		}
 	}
-	b.WriteString("ssh_pwauth: true\n")
+	fmt.Fprintf(&b, "ssh_pwauth: %t\n", password != "")
 	if password != "" {
 		b.WriteString("chpasswd:\n")
 		b.WriteString("  expire: false\n")

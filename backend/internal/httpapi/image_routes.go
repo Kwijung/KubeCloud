@@ -101,6 +101,11 @@ func createImage(w http.ResponseWriter, r *http.Request, prober ImageProber, cac
 		switch {
 		case err == nil:
 			input.VirtualSizeBytes = &size
+		case errors.Is(err, imageprobe.ErrBlocked):
+			// Without the address, which would tell what a name inside resolves to.
+			log.Printf("image %q: %v", input.Name, err)
+			writeError(w, http.StatusBadRequest, "IMAGE_SOURCE_BLOCKED", "the image url leads to an internal address")
+			return
 		case errors.Is(err, imageprobe.ErrUnreachable):
 			writeError(w, http.StatusBadRequest, "IMAGE_SOURCE_UNREACHABLE", "the image url cannot be fetched: "+err.Error())
 			return
@@ -209,22 +214,33 @@ func createImageFromSnapshot(w http.ResponseWriter, r *http.Request, store Store
 		}
 		snapshot = s
 	}
+	// The snapshot taken for this image goes again when no image is made, also when the client has left.
+	rollBack := func() {
+		if !fresh {
+			return
+		}
+		cleanup := context.WithoutCancel(ctx)
+		if derr := store.DeleteSnapshot(cleanup, projectID, snapshot.ID, func(s domain.Snapshot) error { return provisioner.DeleteSnapshot(cleanup, s) }); derr != nil {
+			log.Printf("roll back snapshot %s: %v", snapshot.ID, derr)
+		}
+	}
 	osType, firmware, err := store.ImageFirmwareOfVM(ctx, projectID, snapshot.VMID)
-	if err != nil {
+	switch {
+	case errors.Is(err, storepkg.ErrNotFound):
 		// The VM, or the image it was made from, is gone: nothing booted with UEFI exists without it yet.
-		log.Printf("image from snapshot %s: firmware of vm %s: %v", snapshot.ID, snapshot.VMID, err)
 		osType, firmware = "linux", domain.FirmwareBIOS
+	case err != nil:
+		log.Printf("image from snapshot %s: firmware of vm %s: %v", snapshot.ID, snapshot.VMID, err)
+		rollBack()
+		writeError(w, http.StatusInternalServerError, "IMAGE_CREATE_FAILED", "failed to create image")
+		return
 	}
 	if request.OSType != "" {
 		osType = request.OSType
 	}
 	image, err := store.CreateSnapshotImage(ctx, projectID, domain.CreateSnapshotImageInput{Name: request.Name, OSType: osType, Firmware: firmware, Snapshot: snapshot})
 	if err != nil {
-		if fresh {
-			if derr := store.DeleteSnapshot(ctx, projectID, snapshot.ID, func(s domain.Snapshot) error { return provisioner.DeleteSnapshot(ctx, s) }); derr != nil {
-				log.Printf("roll back snapshot %s: %v", snapshot.ID, derr)
-			}
-		}
+		rollBack()
 		switch {
 		case errors.Is(err, storepkg.ErrImageNameTaken):
 			writeError(w, http.StatusConflict, "IMAGE_NAME_TAKEN", "an image with this name already exists")

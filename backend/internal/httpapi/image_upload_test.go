@@ -13,8 +13,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/imageprobe"
+	"github.com/vldskj/fjord-cloud/backend/internal/kubevirt"
 	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
@@ -117,7 +120,10 @@ type uploadFixture struct {
 }
 
 func newUploadFixture(maxBytes int64) *uploadFixture {
-	f := &uploadFixture{store: &fakeCatalogStore{}, uploader: &fakeUploader{}, cache: &recordingImageCache{}}
+	// A machine type with a disk any test image fits.
+	store := &fakeCatalogStore{machineTypes: []domain.MachineType{{ID: "huge", Name: "Huge", CPU: 2, MemoryBytes: 4 << 30,
+		RootDiskBytes: 4 << 40, Enabled: true}}}
+	f := &uploadFixture{store: store, uploader: &fakeUploader{}, cache: &recordingImageCache{}}
 	f.router = NewRouterWithDependencies(Dependencies{Version: "test", Store: f.store, ImageCache: f.cache,
 		ImageUploader: f.uploader, ImageUploads: NewUploadTable(), ImageUploadMaxBytes: maxBytes})
 	return f
@@ -126,8 +132,8 @@ func newUploadFixture(maxBytes int64) *uploadFixture {
 func (f *uploadFixture) register(t *testing.T, path string, file []byte, extra map[string]any) (*httptest.ResponseRecorder, domain.Image) {
 	t.Helper()
 	header := file
-	if len(header) > 32 {
-		header = header[:32]
+	if len(header) > imageprobe.HeaderLen {
+		header = header[:imageprobe.HeaderLen]
 	}
 	body := map[string]any{"name": "alpine", "osType": "linux", "source": "upload", "fileName": "alpine.qcow2",
 		"fileBytes": len(file), "header": base64.StdEncoding.EncodeToString(header)}
@@ -399,5 +405,54 @@ func TestUploadTableEndKeepsANewerRegistration(t *testing.T) {
 	want, ok, busy := table.Begin("a")
 	if !ok || busy || string(want.header) != "new" {
 		t.Fatalf("the new registration was lost: %v %v %q", ok, busy, want.header)
+	}
+}
+
+// A registration whose file never came, or whose image was deleted, is forgotten once the upload could no longer
+// start: by then the image cache has failed it.
+func TestUploadTableForgetsRegistrationsPastTheStartWindow(t *testing.T) {
+	table := NewUploadTable()
+	now := time.Now()
+	table.now = func() time.Time { return now }
+	table.Expect("never-sent", []byte("head"), 10)
+	table.Expect("streaming", []byte("head"), 10)
+	if _, ok, _ := table.Begin("streaming"); !ok {
+		t.Fatal("begin")
+	}
+	now = now.Add(kubevirt.UploadStartWindow + time.Second)
+	table.Expect("fresh", []byte("head"), 10)
+	if _, left := table.expected["never-sent"]; left {
+		t.Fatal("a registration past the start window is still kept")
+	}
+	if _, kept := table.expected["streaming"]; !kept {
+		t.Fatal("the registration of a running stream was dropped")
+	}
+	if _, ok, _ := table.Begin("fresh"); !ok {
+		t.Fatal("the new registration was dropped")
+	}
+}
+
+// A small qcow2 can claim any disk size, and the claim becomes the size of the image's volume. The file limit
+// does not apply to it (a 40 GB Windows disk is often a few GB of file); the largest root disk a VM may have does.
+func TestRegisterUploadLimitsTheClaimedDiskToTheLargestRootDisk(t *testing.T) {
+	qcow2 := func(virtualSize uint64) []byte {
+		file := make([]byte, 4096)
+		copy(file, []byte{'Q', 'F', 'I', 0xfb})
+		binary.BigEndian.PutUint32(file[4:8], 3)
+		binary.BigEndian.PutUint64(file[24:32], virtualSize)
+		return file
+	}
+	f := newUploadFixture(1 << 30)
+	f.store.machineTypes = []domain.MachineType{{ID: "large", Name: "Large", CPU: 4, MemoryBytes: 8 << 30, RootDiskBytes: 80 << 30, Enabled: true}}
+	if rec, _ := f.register(t, "/api/v1/projects/platform/images", qcow2(40<<30), map[string]any{"name": "win"}); rec.Code != http.StatusCreated {
+		t.Fatalf("40 GiB disk in a small file: %d %s", rec.Code, rec.Body.String())
+	}
+	rec, _ := f.register(t, "/api/v1/projects/platform/images", qcow2(1<<40), map[string]any{"name": "huge"})
+	if rec.Code != http.StatusRequestEntityTooLarge || errorCode(t, rec) != "IMAGE_DISK_TOO_LARGE" {
+		t.Fatalf("1 TiB disk: %d %s", rec.Code, rec.Body.String())
+	}
+	f.store.customSettings = domain.CustomMachineTypeSettings{Enabled: true, MaxCPU: 8, MaxMemoryBytes: 16 << 30, MaxRootDiskBytes: 2 << 40}
+	if rec, _ := f.register(t, "/api/v1/projects/platform/images", qcow2(1<<40), map[string]any{"name": "custom"}); rec.Code != http.StatusCreated {
+		t.Fatalf("1 TiB disk with custom sizes up to 2 TiB: %d %s", rec.Code, rec.Body.String())
 	}
 }

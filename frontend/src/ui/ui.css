@@ -906,6 +906,12 @@ code,
   font-size: 12.5px;
 }
 
+.menu-header {
+  padding: 6px 10px 8px;
+  color: var(--c-text-2);
+  font-size: 13px;
+}
+
 .menu-separator {
   height: 1px;
   margin: 6px 4px;
@@ -948,4 +954,57 @@ code,
   color: var(--c-text-2);
   white-space: normal;
   text-align: right;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.plain-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.check-field {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.check-field legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.check-list {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+}
+
+.check-list .check {
+  padding: 8px 12px;
+}
+
+/* A value to read out or copy */
+.secret {
+  justify-content: space-between;
+  padding: 12px 14px;
+  background: var(--c-surface-2);
+  border-radius: var(--radius);
+}
+
+.secret code {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  user-select: all;
 }

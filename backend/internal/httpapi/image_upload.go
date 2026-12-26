@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 	"github.com/vldskj/fjord-cloud/backend/internal/imageprobe"
+	"github.com/vldskj/fjord-cloud/backend/internal/kubevirt"
 	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
@@ -38,6 +39,7 @@ type expectedUpload struct {
 	header []byte
 	size   int64
 	seq    uint64 // which registration, when an image is registered again under the same ID
+	at     time.Time
 }
 
 // UploadTable remembers the uploads this process registered and which of them are being streamed. The API
@@ -47,18 +49,27 @@ type UploadTable struct {
 	expected map[string]expectedUpload
 	active   map[string]bool
 	seq      uint64
+	now      func() time.Time
 }
 
 func NewUploadTable() *UploadTable {
-	return &UploadTable{expected: map[string]expectedUpload{}, active: map[string]bool{}}
+	return &UploadTable{expected: map[string]expectedUpload{}, active: map[string]bool{}, now: time.Now}
 }
 
 // Expect records a registered upload's file.
 func (t *UploadTable) Expect(imageID string, header []byte, size int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	now := t.now()
+	// A file that has not come by the end of the start window never will: the image cache has failed it, or the
+	// image was deleted.
+	for id, want := range t.expected {
+		if !t.active[id] && now.Sub(want.at) > kubevirt.UploadStartWindow {
+			delete(t.expected, id)
+		}
+	}
 	t.seq++
-	t.expected[imageID] = expectedUpload{header: header, size: size, seq: t.seq}
+	t.expected[imageID] = expectedUpload{header: header, size: size, seq: t.seq, at: now}
 }
 
 // Begin starts streaming an upload. ok is false when this process did not register it, busy when it is
@@ -113,6 +124,18 @@ func registerUpload(w http.ResponseWriter, r *http.Request, deps Dependencies, s
 	size, err := imageprobe.ReadHeader(header, request.FileBytes)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "IMAGE_FORMAT_UNSUPPORTED", "upload qcow2, raw or iso files")
+		return
+	}
+	// The disk a qcow2 claims becomes the size of the image's volume, whatever the file's own size: it may be
+	// no larger than a VM's root disk may be, since no VM could be made from it otherwise.
+	largest, err := largestRootDiskBytes(r.Context(), store)
+	if err != nil {
+		log.Printf("register upload %q: root disk sizes: %v", request.Name, err)
+		writeError(w, http.StatusInternalServerError, "IMAGE_CREATE_FAILED", "failed to create image")
+		return
+	}
+	if domain.ImageCacheBytes(domain.MinRootDiskBytes(size)) > largest {
+		writeError(w, http.StatusRequestEntityTooLarge, "IMAGE_DISK_TOO_LARGE", "the image's disk is larger than a VM's root disk may be")
 		return
 	}
 	if request.OSType == "" {
@@ -248,4 +271,25 @@ func (p *progressReader) Read(b []byte) (int, error) {
 		p.report(int(min(p.sent*100/p.size, 99)))
 	}
 	return n, err
+}
+
+// largestRootDiskBytes is the largest root disk a VM may get: that of the largest machine type users may pick,
+// or the custom size limit when custom sizes are on.
+func largestRootDiskBytes(ctx context.Context, store Store) (int64, error) {
+	types, err := store.ListMachineTypes(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var largest int64
+	for _, machineType := range types {
+		largest = max(largest, machineType.RootDiskBytes)
+	}
+	custom, err := store.GetCustomMachineTypeSettings(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if custom.Enabled {
+		largest = max(largest, custom.MaxRootDiskBytes)
+	}
+	return largest, nil
 }

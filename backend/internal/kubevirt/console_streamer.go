@@ -1,6 +1,7 @@
 package kubevirt
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net/http"
@@ -79,6 +80,11 @@ func (s *ConsoleStreamer) stream(w http.ResponseWriter, r *http.Request, vm doma
 	}
 	defer client.Close()
 	defer upstream.Close()
+	// A hijacked connection does not end with its request, which is cancelled when the user loses access.
+	defer context.AfterFunc(r.Context(), func() {
+		_ = client.Close()
+		_ = upstream.Close()
+	})()
 	proxyWebSockets(client, upstream, session.closeCode)
 	return nil
 }
@@ -203,6 +209,8 @@ func (s *ConsoleStreamer) ScreenInUse(vmID string) bool {
 // proxyWebSockets copies messages both ways until either side closes. clientCloseCode is evaluated when
 // closing, so a session replaced meanwhile tells its browser why.
 func proxyWebSockets(client *websocket.Conn, upstream *websocket.Conn, clientCloseCode func() int) {
+	// Keys, pointer moves and serial input are small; a larger message is read whole into memory first.
+	client.SetReadLimit(consoleReadLimit)
 	var once sync.Once
 	closeBoth := func() {
 		code := clientCloseCode()

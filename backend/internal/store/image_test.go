@@ -265,3 +265,10 @@ func TestVMFromISOImageIsRefused(t *testing.T) {
 		t.Fatalf("expected ErrImageIsISO, got %v", err)
 	}
 }
+
+func TestImageFirmwareOfMissingVMIsNotFound(t *testing.T) {
+	db, ctx, sfx := openVolumeTestDB(t)
+	if _, _, err := db.ImageFirmwareOfVM(ctx, "platform", "no-such-vm-"+sfx); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
+}
