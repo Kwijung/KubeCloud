@@ -174,6 +174,20 @@ func TestVPCDNS(t *testing.T) {
 	}
 }
 
+func TestImageAllowedPrefixes(t *testing.T) {
+	if prefixes, err := Load().ImageAllowedPrefixes(); err != nil || len(prefixes) != 0 {
+		t.Errorf("default: %v %v, want none", prefixes, err)
+	}
+	t.Setenv("FJORD_IMAGE_ALLOWED_CIDRS", "10.1.2.0/24, 192.168.7.9/32")
+	if prefixes, err := Load().ImageAllowedPrefixes(); err != nil || len(prefixes) != 2 || prefixes[1].String() != "192.168.7.9/32" {
+		t.Errorf("got %v %v", prefixes, err)
+	}
+	t.Setenv("FJORD_IMAGE_ALLOWED_CIDRS", "images.example")
+	if _, err := Load().ImageAllowedPrefixes(); err == nil {
+		t.Error("a name was accepted")
+	}
+}
+
 func TestKubernetes(t *testing.T) {
 	if versions, limit, err := Load().Kubernetes(); err != nil || len(versions) != 0 || limit != 5 {
 		t.Errorf("default: %v, %d, %v", versions, limit, err)
