@@ -191,7 +191,8 @@ export function VMDetail() {
       )}
       {(data.failureReason || data.failureMessage) && (
         <Alert tone="error" title={t.detailFailure}>
-          {data.failureReason && <strong className="mono">{data.failureReason}</strong>} {data.failureMessage}
+          {data.failureReason && <strong className="mono">{data.failureReason}</strong>}{" "}
+          {data.failureReason === "FailedBackendStorageCreate" ? t.detailNoVMStateStorage : data.failureMessage}
         </Alert>
       )}
       <Tabs

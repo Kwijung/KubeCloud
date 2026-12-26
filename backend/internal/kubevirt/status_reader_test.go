@@ -249,3 +249,16 @@ func TestRuntimeStatusFailsWhenAFinishedRootDiskVolumeIsGone(t *testing.T) {
 		t.Fatalf("expected Failed, got %q", status)
 	}
 }
+
+// A UEFI VM on a cluster without a storage class for VM state: KubeVirt cannot make the state volume and says so
+// on the VMI (kubevirt v1.9.1 pkg/virt-controller/watch/vmi/storage.go:128-133, lifecycle.go:592-596).
+func TestDetailReportsMissingVMStateStorage(t *testing.T) {
+	vmi := objectWithStatus("VirtualMachineInstance", "", "Pending")
+	vmi.Object["status"].(map[string]any)["conditions"] = []any{map[string]any{
+		"type": "Synchronized", "status": "False", "reason": "FailedBackendStorageCreate", "message": "no default storage class found",
+	}}
+	detail := runtimeDetail(testVirtualMachine(), objectWithStatus("VirtualMachine", "", ""), vmi, objectWithStatus("DataVolume", "", "Succeeded"), nil, nil, nil)
+	if detail.FailureReason != "FailedBackendStorageCreate" || detail.FailureMessage != "no default storage class found" {
+		t.Fatalf("failure %q %q", detail.FailureReason, detail.FailureMessage)
+	}
+}

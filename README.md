@@ -213,8 +213,10 @@ variables and TPM in a volume KubeVirt makes. KubeVirt needs a storage class for
 are not part of `deploy/kvirt`; without one, and without a default storage class, it refuses such a VM:
 
 ```bash
-kubectl -n kubevirt patch kubevirt kubevirt --type merge -p '{"spec":{"configuration":{"vmStateStorageClass":"kvirt"}}}'
+KUBEVIRT_VM_STATE_STORAGE_CLASS=kvirt ./scripts/install-kubevirt.sh   # sets it on a new or existing KubeVirt
 ```
+
+The VM detail then says so for such a VM. The state volume belongs to the VM and goes when it is deleted.
 
 ## Test Cluster Development
 
