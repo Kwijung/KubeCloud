@@ -169,6 +169,8 @@ FJORD_E2E_USER=<admin> FJORD_E2E_PASSWORD=<password> \
   deletes the pod of its own load balancer.
 - `FJORD_E2E_USER`, `FJORD_E2E_PASSWORD`: an admin who has changed the temporary password. The console tests in
   `frontend/e2e` take the same two.
+  On the kvirt cluster put `scripts/kvirt-e2e.py` before the command instead: it logs in as an account for tests,
+  whose password is only in the cluster.
 - `FJORD_E2E_DISK_ACCESS_MODE`: the access mode root disks must have. Empty skips that check.
 - `TestLoadBalancer` starts three small VMs. It and `TestFloatingIPs` are skipped when the cluster has no
   floating IP range.
