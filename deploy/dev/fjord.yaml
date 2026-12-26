@@ -16,7 +16,7 @@ rules:
     resources: ["virtualmachines", "virtualmachineinstances"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["subresources.kubevirt.io"]
-    resources: ["virtualmachineinstances/console", "virtualmachineinstances/vnc", "virtualmachines/start", "virtualmachines/stop", "virtualmachines/restart"]
+    resources: ["virtualmachineinstances/console", "virtualmachines/start", "virtualmachines/stop", "virtualmachines/restart"]
     verbs: ["get", "update", "put"]
   - apiGroups: ["cdi.kubevirt.io"]
     resources: ["datavolumes"]
@@ -24,10 +24,6 @@ rules:
   # VM disks are cloned from image cache DataVolumes; CDI checks that the cloner may read the source.
   - apiGroups: ["cdi.kubevirt.io"]
     resources: ["datavolumes/source"]
-    verbs: ["create"]
-  # An uploaded image's file goes to CDI's upload proxy with a token CDI hands out for the cache volume.
-  - apiGroups: ["upload.cdi.kubevirt.io"]
-    resources: ["uploadtokenrequests"]
     verbs: ["create"]
   # Volume snapshots (CSI). A volume made from a snapshot is a DataVolume whose source is the snapshot.
   - apiGroups: ["snapshot.storage.k8s.io"]
@@ -68,7 +64,8 @@ rules:
 ---
 # Rights the API needs only in the VM namespace: egress gateways (FJORD_EGRESS_MODE=node) and load balancers
 # are Deployments there, a load balancer's config is a ConfigMap, and a running VM's security groups and a load
-# balancer's new config are announced through a pod annotation.
+# balancer's new config are announced through a pod annotation. VM screens and upload tokens are only needed
+# here too.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -84,6 +81,14 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "list", "create", "update", "patch", "delete"]
+  # A VM's screen, which KubeVirt serves to a GET like its own edit role allows.
+  - apiGroups: ["subresources.kubevirt.io"]
+    resources: ["virtualmachineinstances/vnc"]
+    verbs: ["get"]
+  # An uploaded image's file goes to CDI's upload proxy with a token CDI hands out for the cache volume.
+  - apiGroups: ["upload.cdi.kubevirt.io"]
+    resources: ["uploadtokenrequests"]
+    verbs: ["create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

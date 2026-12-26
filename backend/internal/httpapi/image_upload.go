@@ -126,9 +126,16 @@ func registerUpload(w http.ResponseWriter, r *http.Request, deps Dependencies, s
 		writeError(w, http.StatusBadRequest, "IMAGE_FORMAT_UNSUPPORTED", "upload qcow2, raw or iso files")
 		return
 	}
-	// The disk a qcow2 claims becomes the size of the image's volume, whatever the file's own size.
-	if deps.ImageUploadMaxBytes > 0 && size > deps.ImageUploadMaxBytes {
-		writeError(w, http.StatusRequestEntityTooLarge, "IMAGE_TOO_LARGE", "the file is larger than uploads may be")
+	// The disk a qcow2 claims becomes the size of the image's volume, whatever the file's own size: it may be
+	// no larger than a VM's root disk may be, since no VM could be made from it otherwise.
+	largest, err := largestRootDiskBytes(r.Context(), store)
+	if err != nil {
+		log.Printf("register upload %q: root disk sizes: %v", request.Name, err)
+		writeError(w, http.StatusInternalServerError, "IMAGE_CREATE_FAILED", "failed to create image")
+		return
+	}
+	if domain.ImageCacheBytes(domain.MinRootDiskBytes(size)) > largest {
+		writeError(w, http.StatusRequestEntityTooLarge, "IMAGE_DISK_TOO_LARGE", "the image's disk is larger than a VM's root disk may be")
 		return
 	}
 	if request.OSType == "" {
@@ -264,4 +271,25 @@ func (p *progressReader) Read(b []byte) (int, error) {
 		p.report(int(min(p.sent*100/p.size, 99)))
 	}
 	return n, err
+}
+
+// largestRootDiskBytes is the largest root disk a VM may get: that of the largest machine type users may pick,
+// or the custom size limit when custom sizes are on.
+func largestRootDiskBytes(ctx context.Context, store Store) (int64, error) {
+	types, err := store.ListMachineTypes(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var largest int64
+	for _, machineType := range types {
+		largest = max(largest, machineType.RootDiskBytes)
+	}
+	custom, err := store.GetCustomMachineTypeSettings(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if custom.Enabled {
+		largest = max(largest, custom.MaxRootDiskBytes)
+	}
+	return largest, nil
 }

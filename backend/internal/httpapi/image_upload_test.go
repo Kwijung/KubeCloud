@@ -120,7 +120,10 @@ type uploadFixture struct {
 }
 
 func newUploadFixture(maxBytes int64) *uploadFixture {
-	f := &uploadFixture{store: &fakeCatalogStore{}, uploader: &fakeUploader{}, cache: &recordingImageCache{}}
+	// A machine type with a disk any test image fits.
+	store := &fakeCatalogStore{machineTypes: []domain.MachineType{{ID: "huge", Name: "Huge", CPU: 2, MemoryBytes: 4 << 30,
+		RootDiskBytes: 4 << 40, Enabled: true}}}
+	f := &uploadFixture{store: store, uploader: &fakeUploader{}, cache: &recordingImageCache{}}
 	f.router = NewRouterWithDependencies(Dependencies{Version: "test", Store: f.store, ImageCache: f.cache,
 		ImageUploader: f.uploader, ImageUploads: NewUploadTable(), ImageUploadMaxBytes: maxBytes})
 	return f
@@ -429,16 +432,27 @@ func TestUploadTableForgetsRegistrationsPastTheStartWindow(t *testing.T) {
 	}
 }
 
-// A small qcow2 can claim any disk size, and the claim becomes the size of the image's volume: it may not be
-// larger than an upload may be.
-func TestRegisterUploadRefusesAClaimedDiskLargerThanTheLimit(t *testing.T) {
+// A small qcow2 can claim any disk size, and the claim becomes the size of the image's volume. The file limit
+// does not apply to it (a 40 GB Windows disk is often a few GB of file); the largest root disk a VM may have does.
+func TestRegisterUploadLimitsTheClaimedDiskToTheLargestRootDisk(t *testing.T) {
+	qcow2 := func(virtualSize uint64) []byte {
+		file := make([]byte, 4096)
+		copy(file, []byte{'Q', 'F', 'I', 0xfb})
+		binary.BigEndian.PutUint32(file[4:8], 3)
+		binary.BigEndian.PutUint64(file[24:32], virtualSize)
+		return file
+	}
 	f := newUploadFixture(1 << 30)
-	file := make([]byte, 4096)
-	copy(file, []byte{'Q', 'F', 'I', 0xfb})
-	binary.BigEndian.PutUint32(file[4:8], 3)
-	binary.BigEndian.PutUint64(file[24:32], 1<<40)
-	rec, _ := f.register(t, "/api/v1/projects/platform/images", file, nil)
-	if rec.Code != http.StatusRequestEntityTooLarge || errorCode(t, rec) != "IMAGE_TOO_LARGE" {
-		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	f.store.machineTypes = []domain.MachineType{{ID: "large", Name: "Large", CPU: 4, MemoryBytes: 8 << 30, RootDiskBytes: 80 << 30, Enabled: true}}
+	if rec, _ := f.register(t, "/api/v1/projects/platform/images", qcow2(40<<30), map[string]any{"name": "win"}); rec.Code != http.StatusCreated {
+		t.Fatalf("40 GiB disk in a small file: %d %s", rec.Code, rec.Body.String())
+	}
+	rec, _ := f.register(t, "/api/v1/projects/platform/images", qcow2(1<<40), map[string]any{"name": "huge"})
+	if rec.Code != http.StatusRequestEntityTooLarge || errorCode(t, rec) != "IMAGE_DISK_TOO_LARGE" {
+		t.Fatalf("1 TiB disk: %d %s", rec.Code, rec.Body.String())
+	}
+	f.store.customSettings = domain.CustomMachineTypeSettings{Enabled: true, MaxCPU: 8, MaxMemoryBytes: 16 << 30, MaxRootDiskBytes: 2 << 40}
+	if rec, _ := f.register(t, "/api/v1/projects/platform/images", qcow2(1<<40), map[string]any{"name": "custom"}); rec.Code != http.StatusCreated {
+		t.Fatalf("1 TiB disk with custom sizes up to 2 TiB: %d %s", rec.Code, rec.Body.String())
 	}
 }
