@@ -4,18 +4,7 @@ import { useState } from "react";
 import type { CreateImageRequest, Image } from "../api";
 import { fill, formatBytes } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import {
-  Alert,
-  Badge,
-  Button,
-  Empty,
-  Field,
-  Input,
-  Modal,
-  Segmented,
-  Select,
-  Spinner,
-} from "../ui";
+import { Alert, Badge, Button, Empty, Field, Input, Modal, Segmented, Select, Spinner } from "../ui";
 
 // Public images to start from: cloud images that boot with cloud-init on KubeVirt, and the Windows driver ISO.
 export const imagePresets: ReadonlyArray<{
@@ -56,8 +45,7 @@ type Source = "url" | "upload";
 type Format = "disk" | "iso";
 
 // A name or path that ends in .iso is an install ISO; anything else may still be one, so it stays a choice.
-const formatOf = (path: string): Format =>
-  /\.iso$/i.test(path.split(/[?#]/)[0]) ? "iso" : "disk";
+const formatOf = (path: string): Format => (/\.iso$/i.test(path.split(/[?#]/)[0]) ? "iso" : "disk");
 
 // ImageRegisterDialog asks for an image to register; onSubmit is called with a close function to call
 // once the image is saved, and with the file to upload when the image comes from one.
@@ -86,9 +74,7 @@ export function ImageRegisterDialog({
   const [file, setFile] = useState<File | null>(null);
   const [format, setFormat] = useState<Format>("disk");
   const [osType, setOsType] = useState("linux");
-  const valid =
-    name.trim() !== "" &&
-    (source === "url" ? url.trim() !== "" : file !== null);
+  const valid = name.trim() !== "" && (source === "url" ? url.trim() !== "" : file !== null);
 
   function choosePreset(value: string) {
     setPreset(value);
@@ -135,10 +121,7 @@ export function ImageRegisterDialog({
         file,
       );
     } else {
-      onSubmit(
-        { name: name.trim(), sourceUrl: url.trim(), osType, format },
-        onClose,
-      );
+      onSubmit({ name: name.trim(), sourceUrl: url.trim(), osType, format }, onClose);
     }
   }
 
@@ -149,14 +132,7 @@ export function ImageRegisterDialog({
       footer={
         <>
           <Button onClick={onClose}>{t.cancel}</Button>
-          <Button
-            type="submit"
-            form="image-form"
-            variant="primary"
-            icon={Plus}
-            disabled={!valid}
-            loading={pending}
-          >
+          <Button type="submit" form="image-form" variant="primary" icon={Plus} disabled={!valid} loading={pending}>
             {submitLabel}
           </Button>
         </>
@@ -183,11 +159,7 @@ export function ImageRegisterDialog({
         {source === "url" && (
           <Field label={t.imgPreset}>
             {(id) => (
-              <Select
-                id={id}
-                value={preset}
-                onChange={(event) => choosePreset(event.target.value)}
-              >
+              <Select id={id} value={preset} onChange={(event) => choosePreset(event.target.value)}>
                 <option value="">{t.imgPresetCustom}</option>
                 {imagePresets.map((item) => (
                   <option key={item.name} value={item.name}>
@@ -227,20 +199,14 @@ export function ImageRegisterDialog({
                 id={id}
                 type="file"
                 accept=".qcow2,.img,.raw,.iso"
-                onChange={(event) =>
-                  chooseFile(event.target.files?.[0] ?? null)
-                }
+                onChange={(event) => chooseFile(event.target.files?.[0] ?? null)}
               />
             )}
           </Field>
         )}
         <Field label={t.imgFormat}>
           {(id) => (
-            <Select
-              id={id}
-              value={format}
-              onChange={(event) => setFormat(event.target.value as Format)}
-            >
+            <Select id={id} value={format} onChange={(event) => setFormat(event.target.value as Format)}>
               <option value="disk">{t.imgFormatDisk}</option>
               <option value="iso">{t.imgFormatIso}</option>
             </Select>
@@ -248,11 +214,7 @@ export function ImageRegisterDialog({
         </Field>
         <Field label={t.imgOs}>
           {(id) => (
-            <Select
-              id={id}
-              value={osType}
-              onChange={(event) => setOsType(event.target.value)}
-            >
+            <Select id={id} value={osType} onChange={(event) => setOsType(event.target.value)}>
               <option value="linux">Linux</option>
               <option value="windows">Windows</option>
             </Select>
@@ -292,21 +254,11 @@ export function ImageTable({
     image.status === "Uploading" && image.progress != null
       ? fill(t.imgUploadingPct, { n: image.progress })
       : image.status === "Importing" && image.progress != null
-        ? fill(
-            image.sourceKind === "snapshot"
-              ? t.imgMakingPct
-              : t.imgImportingPct,
-            { n: image.progress },
-          )
+        ? fill(image.sourceKind === "snapshot" ? t.imgMakingPct : t.imgImportingPct, { n: image.progress })
         : statusText(image.status);
   const sourceKindText = (image: Image) =>
-    image.sourceKind === "snapshot"
-      ? t.imgSourceSnapshot
-      : image.sourceKind === "upload"
-        ? t.imgSourceUpload
-        : t.imgSourceUrl;
-  const sourceText = (image: Image) =>
-    image.sourceKind === "url" ? image.sourceUrl : (image.sourceName ?? "");
+    image.sourceKind === "snapshot" ? t.imgSourceSnapshot : image.sourceKind === "upload" ? t.imgSourceUpload : t.imgSourceUrl;
+  const sourceText = (image: Image) => (image.sourceKind === "url" ? image.sourceUrl : image.sourceName ?? "");
   if (loading) {
     return <Empty title={<Spinner label={t.loading} />} />;
   }
@@ -342,10 +294,7 @@ export function ImageTable({
         </thead>
         <tbody>
           {images.map((image) => (
-            <tr
-              key={image.id}
-              className={selection?.isPicked(image) ? "is-selected" : undefined}
-            >
+            <tr key={image.id} className={selection?.isPicked(image) ? "is-selected" : undefined}>
               {selection && (
                 <td className="col-check">
                   <input
@@ -360,9 +309,7 @@ export function ImageTable({
               )}
               <td>{image.name}</td>
               <td>{image.osType}</td>
-              <td>
-                {image.format === "iso" ? t.imgFormatIso : t.imgFormatDisk}
-              </td>
+              <td>{image.format === "iso" ? t.imgFormatIso : t.imgFormatDisk}</td>
               <td>
                 <div className="cell-main">
                   <span>
@@ -371,33 +318,15 @@ export function ImageTable({
                     </Badge>
                   </span>
                   {image.status === "Failed" && image.statusMessage && (
-                    <span
-                      className="cell-sub"
-                      style={{ color: "var(--c-error)" }}
-                    >
+                    <span className="cell-sub" style={{ color: "var(--c-error)" }}>
                       {fill(t.imgFailedReason, { reason: image.statusMessage })}
                     </span>
                   )}
                 </div>
               </td>
-              <td className="num">
-                {image.virtualSizeBytes ? (
-                  formatBytes(image.virtualSizeBytes)
-                ) : (
-                  <span className="muted">{t.imgSizeUnknown}</span>
-                )}
-              </td>
+              <td className="num">{image.virtualSizeBytes ? formatBytes(image.virtualSizeBytes) : <span className="muted">{t.imgSizeUnknown}</span>}</td>
               {usageLabel && <td className="num">{usage?.(image)}</td>}
-              <td
-                className="cell-sub"
-                style={{
-                  maxWidth: 320,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-                title={sourceText(image)}
-              >
+              <td className="cell-sub" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={sourceText(image)}>
                 <strong>{sourceKindText(image)}</strong> {sourceText(image)}
               </td>
             </tr>

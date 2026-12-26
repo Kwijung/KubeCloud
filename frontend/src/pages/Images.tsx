@@ -8,15 +8,7 @@ import { projectPath, useProject } from "../app/Layout";
 import { keys, useImages, useVMs } from "../app/queries";
 import { fill } from "../format";
 import { useI18n } from "../i18n";
-import {
-  Alert,
-  Breadcrumbs,
-  Button,
-  Input,
-  ListCard,
-  Tabs,
-  useSelection,
-} from "../ui";
+import { Alert, Breadcrumbs, Button, Input, ListCard, Tabs, useSelection } from "../ui";
 import { ImageRegisterDialog, ImageTable } from "./imageParts";
 import { BulkDeleteDialog, useDeleteFailureText } from "./listParts";
 
@@ -34,25 +26,12 @@ export function Images() {
   const [registering, setRegistering] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: keys.images(projectId) });
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: keys.images(projectId) });
   const uploads = useUploads();
   const create = useMutation({
-    mutationFn: ({
-      image,
-      file,
-    }: {
-      image: CreateImageRequest;
-      reset: () => void;
-      file?: File;
-    }) =>
+    mutationFn: ({ image, file }: { image: CreateImageRequest; reset: () => void; file?: File }) =>
       file
-        ? startUpload(
-            file,
-            (header) => api.createImage(projectId, { ...image, header }),
-            (id) => imageUploadPath(projectId, id),
-            () => void invalidate(),
-          )
+        ? startUpload(file, (header) => api.createImage(projectId, { ...image, header }), (id) => imageUploadPath(projectId, id), () => void invalidate())
         : api.createImage(projectId, image),
     onSuccess: (_, { reset }) => {
       reset();
@@ -61,27 +40,18 @@ export function Images() {
   });
 
   const all = images.data ?? [];
-  const inScope = (value: Scope) =>
-    all.filter((image) => image.scope === value);
+  const inScope = (value: Scope) => all.filter((image) => image.scope === value);
   const query = search.trim().toLowerCase();
-  const visible = inScope(scope).filter(
-    (image) => !query || image.name.toLowerCase().includes(query),
-  );
+  const visible = inScope(scope).filter((image) => !query || image.name.toLowerCase().includes(query));
   const isPublic = scope === "public";
   // Public images are deleted in admin mode, so only project images can be picked here.
   const selection = useSelection(isPublic ? [] : visible, (image) => image.id);
   // VM counts in this project; the API only counts across projects for admins.
-  const used = (image: Image) =>
-    (vms.data ?? []).filter((vm) => vm.imageId === image.id).length;
+  const used = (image: Image) => (vms.data ?? []).filter((vm) => vm.imageId === image.id).length;
 
   return (
     <>
-      <Breadcrumbs
-        crumbs={[
-          { label: projectName, to: projectPath(projectId) },
-          { label: t.navImages },
-        ]}
-      />
+      <Breadcrumbs crumbs={[{ label: projectName, to: projectPath(projectId) }, { label: t.navImages }]} />
       {images.isError && <Alert tone="error">{errorText(images.error)}</Alert>}
       {deleteError && <Alert tone="error">{deleteError}</Alert>}
       {uploads.length > 0 && <Alert tone="warning">{t.imgUploadKeepTab}</Alert>}
@@ -116,13 +86,7 @@ export function Images() {
         filters={
           <div className="toolbar-search row" style={{ flexWrap: "nowrap" }}>
             <Search size={16} className="muted" aria-hidden />
-            <Input
-              type="search"
-              aria-label={t.imgSearch}
-              placeholder={t.imgSearch}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
+            <Input type="search" aria-label={t.imgSearch} placeholder={t.imgSearch} value={search} onChange={(event) => setSearch(event.target.value)} />
           </div>
         }
         tabs={
@@ -131,22 +95,12 @@ export function Images() {
             value={scope}
             onChange={setScope}
             tabs={[
-              {
-                value: "project",
-                label: `${t.imgProject} ${inScope("project").length}`,
-              },
-              {
-                value: "public",
-                label: `${t.imgPublic} ${inScope("public").length}`,
-              },
+              { value: "project", label: `${t.imgProject} ${inScope("project").length}` },
+              { value: "public", label: `${t.imgPublic} ${inScope("public").length}` },
             ]}
           />
         }
-        selected={
-          selection.picked.length > 0
-            ? fill(t.selectedCount, { n: selection.picked.length })
-            : undefined
-        }
+        selected={selection.picked.length > 0 ? fill(t.selectedCount, { n: selection.picked.length }) : undefined}
       >
         {isPublic && (
           <div className="list-card-note">
@@ -156,15 +110,10 @@ export function Images() {
         <ImageTable
           images={visible}
           loading={images.isLoading}
-          empty={
-            query ? t.noMatch : isPublic ? t.imgPublicEmpty : t.imgProjectEmpty
-          }
+          empty={query ? t.noMatch : isPublic ? t.imgPublicEmpty : t.imgProjectEmpty}
           usageLabel={t.imgInUse}
           usage={used}
-          selection={{
-            ...selection,
-            locked: isPublic ? t.imgPublicReadOnly : undefined,
-          }}
+          selection={{ ...selection, locked: isPublic ? t.imgPublicReadOnly : undefined }}
         />
       </ListCard>
 
@@ -175,9 +124,7 @@ export function Images() {
           submitLabel={t.imgRegister}
           pending={create.isPending}
           error={create.error}
-          onSubmit={(image, close, file) =>
-            create.mutate({ image, reset: close, file })
-          }
+          onSubmit={(image, close, file) => create.mutate({ image, reset: close, file })}
           onClose={() => {
             // Closing while saving would let the save's success close a dialog opened again.
             if (!create.isPending) {
@@ -194,12 +141,7 @@ export function Images() {
           message={t.imgDeleteMessage}
           picks={selection.picked.map((image) => {
             const n = used(image);
-            return {
-              id: image.id,
-              name: image.name,
-              detail: image.osType,
-              skip: n > 0 ? fill(t.imgSkipVms, { n }) : undefined,
-            };
+            return { id: image.id, name: image.name, detail: image.osType, skip: n > 0 ? fill(t.imgSkipVms, { n }) : undefined };
           })}
           skipTitle={t.imgSkipTitle}
           skipBody={t.imgSkipBody}

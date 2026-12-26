@@ -63,11 +63,7 @@ export type Subnet = {
   createdAt: string;
 };
 
-export type SubnetInput = {
-  name: string;
-  cidr: string;
-  type: "private" | "public";
-};
+export type SubnetInput = { name: string; cidr: string; type: "private" | "public" };
 
 export type Image = {
   id: string;
@@ -204,11 +200,7 @@ export type SecurityGroupVM = {
   securityGroups: SecurityGroupRef[];
 };
 
-export type SecurityGroupDetail = SecurityGroup & {
-  rules: SecurityGroupRule[];
-  vms: SecurityGroupVM[];
-  containers: SecurityGroupVM[];
-};
+export type SecurityGroupDetail = SecurityGroup & { rules: SecurityGroupRule[]; vms: SecurityGroupVM[]; containers: SecurityGroupVM[] };
 
 export type FloatingIP = {
   id: string;
@@ -216,20 +208,12 @@ export type FloatingIP = {
   address: string;
   status: string; // Available (not attached) | Provisioning | Ready
   createdAt: string;
-  target: {
-    type: string;
-    id: string;
-    name: string;
-    networkId: string;
-    networkName: string;
-    privateIp: string;
-  } | null;
+  target: { type: string; id: string; name: string; networkId: string; networkName: string; privateIp: string } | null;
 };
 
 export type FloatingIPTargetType = "vm" | "load_balancer" | "container";
 
-export type BalancingAlgorithm =
-  "round_robin" | "least_connections" | "source_ip";
+export type BalancingAlgorithm = "round_robin" | "least_connections" | "source_ip";
 
 export type LoadBalancerTarget = {
   // Either the VM or the container is set; the other two are empty.
@@ -250,10 +234,7 @@ export type LoadBalancerListener = {
   targets: LoadBalancerTarget[];
 };
 
-export type LoadBalancerListenerInput = Omit<
-  LoadBalancerListener,
-  "targets"
-> & { vmIds: string[]; containerIds: string[] };
+export type LoadBalancerListenerInput = Omit<LoadBalancerListener, "targets"> & { vmIds: string[]; containerIds: string[] };
 
 export type LoadBalancer = {
   id: string;
@@ -410,35 +391,23 @@ export class ApiError extends Error {
 }
 
 // send answers with a response that is not an error.
-async function send(
-  method: string,
-  path: string,
-  body?: unknown,
-  signal?: AbortSignal,
-): Promise<Response> {
+async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`${apiBaseUrl}/api/v1${path}`, {
       method,
-      headers:
-        body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     });
   } catch (error) {
-    throw new ApiError(
-      "NETWORK_ERROR",
-      0,
-      error instanceof Error ? error.message : "network error",
-    );
+    throw new ApiError("NETWORK_ERROR", 0, error instanceof Error ? error.message : "network error");
   }
   if (!response.ok) {
     let code = "";
     let message = `${method} ${path}: ${response.status}`;
     try {
-      const payload = (await response.json()) as {
-        error?: { code?: string; message?: string };
-      };
+      const payload = (await response.json()) as { error?: { code?: string; message?: string } };
       code = payload.error?.code ?? "";
       message = payload.error?.message ?? message;
     } catch {
@@ -449,11 +418,7 @@ async function send(
   return response;
 }
 
-async function request<T>(
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await send(method, path, body);
   if (response.status === 204 || response.status === 202) {
     return undefined as T;
@@ -462,19 +427,13 @@ async function request<T>(
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
-async function data<T>(
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<T> {
+async function data<T>(method: string, path: string, body?: unknown): Promise<T> {
   const payload = await request<{ data: T }>(method, path, body);
   return payload.data;
 }
 
-const vmPath = (projectId: string, vmId: string) =>
-  `/projects/${projectId}/vms/${vmId}`;
-const containerPath = (projectId: string, id: string) =>
-  `/projects/${projectId}/containers/${id}`;
+const vmPath = (projectId: string, vmId: string) => `/projects/${projectId}/vms/${vmId}`;
+const containerPath = (projectId: string, id: string) => `/projects/${projectId}/containers/${id}`;
 
 export const api = {
   health: () => request<HealthResponse>("GET", "/health"),
@@ -482,277 +441,120 @@ export const api = {
   projects: () => data<Project[]>("GET", "/projects"),
   machineTypes: () => data<MachineType[]>("GET", "/machine-types"),
   // Includes hidden machine types, for showing the size of VMs created before a machine type was hidden.
-  allMachineTypes: () =>
-    data<MachineType[]>("GET", "/machine-types?includeDisabled=true"),
-  customMachineType: () =>
-    data<CustomMachineTypeSettings>("GET", "/machine-types/custom"),
+  allMachineTypes: () => data<MachineType[]>("GET", "/machine-types?includeDisabled=true"),
+  customMachineType: () => data<CustomMachineTypeSettings>("GET", "/machine-types/custom"),
 
-  networks: (projectId: string) =>
-    data<Network[]>("GET", `/projects/${projectId}/networks`),
+  networks: (projectId: string) => data<Network[]>("GET", `/projects/${projectId}/networks`),
   // The subnets are created with the VPC; if one fails, the API removes the VPC again.
-  createNetwork: (
-    projectId: string,
-    network: { name: string; cidr: string; subnets: SubnetInput[] },
-  ) =>
-    data<Network & { subnets: Subnet[] }>(
-      "POST",
-      `/projects/${projectId}/networks`,
-      network,
-    ),
+  createNetwork: (projectId: string, network: { name: string; cidr: string; subnets: SubnetInput[] }) =>
+    data<Network & { subnets: Subnet[] }>("POST", `/projects/${projectId}/networks`, network),
   deleteNetwork: (projectId: string, networkId: string) =>
     request<void>("DELETE", `/projects/${projectId}/networks/${networkId}`),
   subnets: (projectId: string, networkId: string) =>
-    data<Subnet[]>(
-      "GET",
-      `/projects/${projectId}/networks/${networkId}/subnets`,
-    ),
+    data<Subnet[]>("GET", `/projects/${projectId}/networks/${networkId}/subnets`),
   createSubnet: (projectId: string, networkId: string, subnet: SubnetInput) =>
-    data<Subnet>(
-      "POST",
-      `/projects/${projectId}/networks/${networkId}/subnets`,
-      subnet,
-    ),
+    data<Subnet>("POST", `/projects/${projectId}/networks/${networkId}/subnets`, subnet),
   deleteSubnet: (projectId: string, networkId: string, subnetId: string) =>
-    request<void>(
-      "DELETE",
-      `/projects/${projectId}/networks/${networkId}/subnets/${subnetId}`,
-    ),
+    request<void>("DELETE", `/projects/${projectId}/networks/${networkId}/subnets/${subnetId}`),
 
-  images: (projectId: string) =>
-    data<Image[]>("GET", `/projects/${projectId}/images`),
-  createImage: (projectId: string, image: CreateImageRequest) =>
-    data<Image>("POST", `/projects/${projectId}/images`, image),
-  deleteImage: (projectId: string, imageId: string) =>
-    request<void>("DELETE", `/projects/${projectId}/images/${imageId}`),
+  images: (projectId: string) => data<Image[]>("GET", `/projects/${projectId}/images`),
+  createImage: (projectId: string, image: CreateImageRequest) => data<Image>("POST", `/projects/${projectId}/images`, image),
+  deleteImage: (projectId: string, imageId: string) => request<void>("DELETE", `/projects/${projectId}/images/${imageId}`),
 
-  vms: (projectId: string) =>
-    data<VirtualMachine[]>("GET", `/projects/${projectId}/vms`),
-  vm: (projectId: string, vmId: string) =>
-    data<VirtualMachineDetail>("GET", vmPath(projectId, vmId)),
+  vms: (projectId: string) => data<VirtualMachine[]>("GET", `/projects/${projectId}/vms`),
+  vm: (projectId: string, vmId: string) => data<VirtualMachineDetail>("GET", vmPath(projectId, vmId)),
   createVM: (projectId: string, vm: CreateVirtualMachineRequest) =>
     data<VirtualMachine>("POST", `/projects/${projectId}/vms`, vm),
-  deleteVM: (projectId: string, vmId: string) =>
-    request<void>("DELETE", vmPath(projectId, vmId)),
-  startVM: (projectId: string, vmId: string) =>
-    request<void>("POST", `${vmPath(projectId, vmId)}/start`),
-  stopVM: (projectId: string, vmId: string) =>
-    request<void>("POST", `${vmPath(projectId, vmId)}/stop`),
-  restartVM: (projectId: string, vmId: string) =>
-    request<void>("POST", `${vmPath(projectId, vmId)}/restart`),
-  console: (projectId: string, vmId: string) =>
-    data<ConsoleCapability>("GET", `${vmPath(projectId, vmId)}/console`),
-  bootLog: (projectId: string, vmId: string) =>
-    data<{ log: string }>("GET", `${vmPath(projectId, vmId)}/console/log`),
+  deleteVM: (projectId: string, vmId: string) => request<void>("DELETE", vmPath(projectId, vmId)),
+  startVM: (projectId: string, vmId: string) => request<void>("POST", `${vmPath(projectId, vmId)}/start`),
+  stopVM: (projectId: string, vmId: string) => request<void>("POST", `${vmPath(projectId, vmId)}/stop`),
+  restartVM: (projectId: string, vmId: string) => request<void>("POST", `${vmPath(projectId, vmId)}/restart`),
+  console: (projectId: string, vmId: string) => data<ConsoleCapability>("GET", `${vmPath(projectId, vmId)}/console`),
+  bootLog: (projectId: string, vmId: string) => data<{ log: string }>("GET", `${vmPath(projectId, vmId)}/console/log`),
 
-  securityGroups: (projectId: string) =>
-    data<SecurityGroup[]>("GET", `/projects/${projectId}/security-groups`),
-  securityGroup: (projectId: string, id: string) =>
-    data<SecurityGroupDetail>(
-      "GET",
-      `/projects/${projectId}/security-groups/${id}`,
-    ),
-  createSecurityGroup: (
-    projectId: string,
-    group: { name: string; description: string; networkId: string },
-  ) =>
-    data<SecurityGroup>(
-      "POST",
-      `/projects/${projectId}/security-groups`,
-      group,
-    ),
-  deleteSecurityGroup: (projectId: string, id: string) =>
-    request<void>("DELETE", `/projects/${projectId}/security-groups/${id}`),
+  securityGroups: (projectId: string) => data<SecurityGroup[]>("GET", `/projects/${projectId}/security-groups`),
+  securityGroup: (projectId: string, id: string) => data<SecurityGroupDetail>("GET", `/projects/${projectId}/security-groups/${id}`),
+  createSecurityGroup: (projectId: string, group: { name: string; description: string; networkId: string }) =>
+    data<SecurityGroup>("POST", `/projects/${projectId}/security-groups`, group),
+  deleteSecurityGroup: (projectId: string, id: string) => request<void>("DELETE", `/projects/${projectId}/security-groups/${id}`),
   // All of the rules are added, or none.
-  addSecurityGroupRules: (
-    projectId: string,
-    groupId: string,
-    rules: SecurityGroupRuleInput[],
-  ) =>
-    data<SecurityGroupRule[]>(
-      "POST",
-      `/projects/${projectId}/security-groups/${groupId}/rules`,
-      { rules },
-    ),
-  deleteSecurityGroupRule: (
-    projectId: string,
-    groupId: string,
-    ruleId: string,
-  ) =>
-    request<void>(
-      "DELETE",
-      `/projects/${projectId}/security-groups/${groupId}/rules/${ruleId}`,
-    ),
-  setVMSecurityGroups: (
-    projectId: string,
-    vmId: string,
-    securityGroupIds: string[],
-  ) =>
-    data<SecurityGroupRef[]>(
-      "PUT",
-      `${vmPath(projectId, vmId)}/security-groups`,
-      { securityGroupIds },
-    ),
+  addSecurityGroupRules: (projectId: string, groupId: string, rules: SecurityGroupRuleInput[]) =>
+    data<SecurityGroupRule[]>("POST", `/projects/${projectId}/security-groups/${groupId}/rules`, { rules }),
+  deleteSecurityGroupRule: (projectId: string, groupId: string, ruleId: string) =>
+    request<void>("DELETE", `/projects/${projectId}/security-groups/${groupId}/rules/${ruleId}`),
+  setVMSecurityGroups: (projectId: string, vmId: string, securityGroupIds: string[]) =>
+    data<SecurityGroupRef[]>("PUT", `${vmPath(projectId, vmId)}/security-groups`, { securityGroupIds }),
 
-  containers: (projectId: string) =>
-    data<Container[]>("GET", `/projects/${projectId}/containers`),
-  container: (projectId: string, id: string) =>
-    data<Container>("GET", containerPath(projectId, id)),
-  createContainer: (projectId: string, container: ContainerInput) =>
-    data<Container>("POST", `/projects/${projectId}/containers`, container),
-  deleteContainer: (projectId: string, id: string) =>
-    request<void>("DELETE", containerPath(projectId, id)),
-  startContainer: (projectId: string, id: string) =>
-    request<void>("POST", `${containerPath(projectId, id)}/start`),
-  stopContainer: (projectId: string, id: string) =>
-    request<void>("POST", `${containerPath(projectId, id)}/stop`),
-  restartContainer: (projectId: string, id: string) =>
-    request<void>("POST", `${containerPath(projectId, id)}/restart`),
-  setContainerImage: (projectId: string, id: string, image: string) =>
-    request<void>("PUT", `${containerPath(projectId, id)}/image`, { image }),
-  setContainerSecurityGroups: (
-    projectId: string,
-    id: string,
-    securityGroupIds: string[],
-  ) =>
-    data<Container>("PUT", `${containerPath(projectId, id)}/security-groups`, {
-      securityGroupIds,
-    }),
+  containers: (projectId: string) => data<Container[]>("GET", `/projects/${projectId}/containers`),
+  container: (projectId: string, id: string) => data<Container>("GET", containerPath(projectId, id)),
+  createContainer: (projectId: string, container: ContainerInput) => data<Container>("POST", `/projects/${projectId}/containers`, container),
+  deleteContainer: (projectId: string, id: string) => request<void>("DELETE", containerPath(projectId, id)),
+  startContainer: (projectId: string, id: string) => request<void>("POST", `${containerPath(projectId, id)}/start`),
+  stopContainer: (projectId: string, id: string) => request<void>("POST", `${containerPath(projectId, id)}/stop`),
+  restartContainer: (projectId: string, id: string) => request<void>("POST", `${containerPath(projectId, id)}/restart`),
+  setContainerImage: (projectId: string, id: string, image: string) => request<void>("PUT", `${containerPath(projectId, id)}/image`, { image }),
+  setContainerSecurityGroups: (projectId: string, id: string, securityGroupIds: string[]) =>
+    data<Container>("PUT", `${containerPath(projectId, id)}/security-groups`, { securityGroupIds }),
   // The response goes on until the current run ends or signal cancels it.
   containerLogs: (projectId: string, id: string, signal: AbortSignal) =>
-    send(
-      "GET",
-      `${containerPath(projectId, id)}/logs?follow=1`,
-      undefined,
-      signal,
-    ),
+    send("GET", `${containerPath(projectId, id)}/logs?follow=1`, undefined, signal),
 
-  loadBalancers: (projectId: string) =>
-    data<LoadBalancer[]>("GET", `/projects/${projectId}/load-balancers`),
-  loadBalancer: (projectId: string, id: string) =>
-    data<LoadBalancer>("GET", `/projects/${projectId}/load-balancers/${id}`),
-  createLoadBalancer: (
-    projectId: string,
-    body: {
-      name: string;
-      subnetId: string;
-      listeners: LoadBalancerListenerInput[];
-    },
-  ) =>
+  loadBalancers: (projectId: string) => data<LoadBalancer[]>("GET", `/projects/${projectId}/load-balancers`),
+  loadBalancer: (projectId: string, id: string) => data<LoadBalancer>("GET", `/projects/${projectId}/load-balancers/${id}`),
+  createLoadBalancer: (projectId: string, body: { name: string; subnetId: string; listeners: LoadBalancerListenerInput[] }) =>
     data<LoadBalancer>("POST", `/projects/${projectId}/load-balancers`, body),
-  replaceListeners: (
-    projectId: string,
-    id: string,
-    listeners: LoadBalancerListenerInput[],
-  ) =>
-    data<LoadBalancer>(
-      "PUT",
-      `/projects/${projectId}/load-balancers/${id}/listeners`,
-      { listeners },
-    ),
-  deleteLoadBalancer: (projectId: string, id: string) =>
-    request<void>("DELETE", `/projects/${projectId}/load-balancers/${id}`),
-  floatingIps: (projectId: string) =>
-    data<FloatingIP[]>("GET", `/projects/${projectId}/floating-ips`),
-  allocateFloatingIp: (projectId: string) =>
-    data<FloatingIP>("POST", `/projects/${projectId}/floating-ips`),
-  releaseFloatingIp: (projectId: string, id: string) =>
-    request<void>("DELETE", `/projects/${projectId}/floating-ips/${id}`),
-  attachFloatingIp: (
-    projectId: string,
-    id: string,
-    target: { type: FloatingIPTargetType; id: string },
-  ) =>
-    data<FloatingIP>(
-      "PUT",
-      `/projects/${projectId}/floating-ips/${id}/target`,
-      target,
-    ),
-  detachFloatingIp: (projectId: string, id: string) =>
-    data<FloatingIP>(
-      "DELETE",
-      `/projects/${projectId}/floating-ips/${id}/target`,
-    ),
+  replaceListeners: (projectId: string, id: string, listeners: LoadBalancerListenerInput[]) =>
+    data<LoadBalancer>("PUT", `/projects/${projectId}/load-balancers/${id}/listeners`, { listeners }),
+  deleteLoadBalancer: (projectId: string, id: string) => request<void>("DELETE", `/projects/${projectId}/load-balancers/${id}`),
+  floatingIps: (projectId: string) => data<FloatingIP[]>("GET", `/projects/${projectId}/floating-ips`),
+  allocateFloatingIp: (projectId: string) => data<FloatingIP>("POST", `/projects/${projectId}/floating-ips`),
+  releaseFloatingIp: (projectId: string, id: string) => request<void>("DELETE", `/projects/${projectId}/floating-ips/${id}`),
+  attachFloatingIp: (projectId: string, id: string, target: { type: FloatingIPTargetType; id: string }) =>
+    data<FloatingIP>("PUT", `/projects/${projectId}/floating-ips/${id}/target`, target),
+  detachFloatingIp: (projectId: string, id: string) => data<FloatingIP>("DELETE", `/projects/${projectId}/floating-ips/${id}/target`),
 
-  volumes: (projectId: string) =>
-    data<Volume[]>("GET", `/projects/${projectId}/volumes`),
-  volume: (projectId: string, volumeId: string) =>
-    data<Volume>("GET", `/projects/${projectId}/volumes/${volumeId}`),
+  volumes: (projectId: string) => data<Volume[]>("GET", `/projects/${projectId}/volumes`),
+  volume: (projectId: string, volumeId: string) => data<Volume>("GET", `/projects/${projectId}/volumes/${volumeId}`),
   // vmId attaches the new volume right away.
   createVolume: (projectId: string, volume: NewVolume & { vmId?: string }) =>
     data<Volume>("POST", `/projects/${projectId}/volumes`, volume),
-  deleteVolume: (projectId: string, volumeId: string) =>
-    request<void>("DELETE", `/projects/${projectId}/volumes/${volumeId}`),
+  deleteVolume: (projectId: string, volumeId: string) => request<void>("DELETE", `/projects/${projectId}/volumes/${volumeId}`),
   attachVolume: (projectId: string, volumeId: string, vmId: string) =>
-    request<void>("POST", `/projects/${projectId}/volumes/${volumeId}/attach`, {
-      vmId,
-    }),
-  detachVolume: (projectId: string, volumeId: string) =>
-    request<void>("POST", `/projects/${projectId}/volumes/${volumeId}/detach`),
+    request<void>("POST", `/projects/${projectId}/volumes/${volumeId}/attach`, { vmId }),
+  detachVolume: (projectId: string, volumeId: string) => request<void>("POST", `/projects/${projectId}/volumes/${volumeId}/detach`),
   // A volume made from a snapshot has the snapshot's size.
-  createVolumeFromSnapshot: (
-    projectId: string,
-    input: { name: string; snapshotId: string; vmId?: string },
-  ) => data<Volume>("POST", `/projects/${projectId}/volumes`, input),
-  snapshots: (projectId: string) =>
-    data<Snapshot[]>("GET", `/projects/${projectId}/snapshots`),
-  snapshot: (projectId: string, snapshotId: string) =>
-    data<Snapshot>("GET", `/projects/${projectId}/snapshots/${snapshotId}`),
-  createSnapshot: (
-    projectId: string,
-    input: { name: string; volumeId: string },
-  ) => data<Snapshot>("POST", `/projects/${projectId}/snapshots`, input),
-  deleteSnapshot: (projectId: string, snapshotId: string) =>
-    request<void>("DELETE", `/projects/${projectId}/snapshots/${snapshotId}`),
+  createVolumeFromSnapshot: (projectId: string, input: { name: string; snapshotId: string; vmId?: string }) =>
+    data<Volume>("POST", `/projects/${projectId}/volumes`, input),
+  snapshots: (projectId: string) => data<Snapshot[]>("GET", `/projects/${projectId}/snapshots`),
+  snapshot: (projectId: string, snapshotId: string) => data<Snapshot>("GET", `/projects/${projectId}/snapshots/${snapshotId}`),
+  createSnapshot: (projectId: string, input: { name: string; volumeId: string }) =>
+    data<Snapshot>("POST", `/projects/${projectId}/snapshots`, input),
+  deleteSnapshot: (projectId: string, snapshotId: string) => request<void>("DELETE", `/projects/${projectId}/snapshots/${snapshotId}`),
   revertVolume: (projectId: string, volumeId: string, snapshotId: string) =>
-    request<Volume>(
-      "POST",
-      `/projects/${projectId}/volumes/${volumeId}/revert`,
-      { snapshotId },
-    ),
-  cancelRevert: (projectId: string, volumeId: string) =>
-    request<void>(
-      "DELETE",
-      `/projects/${projectId}/volumes/${volumeId}/revert`,
-    ),
-  createRootDiskSnapshot: (
-    projectId: string,
-    input: { name: string; vmId: string },
-  ) => data<Snapshot>("POST", `/projects/${projectId}/snapshots`, input),
+    request<Volume>("POST", `/projects/${projectId}/volumes/${volumeId}/revert`, { snapshotId }),
+  cancelRevert: (projectId: string, volumeId: string) => request<void>("DELETE", `/projects/${projectId}/volumes/${volumeId}/revert`),
+  createRootDiskSnapshot: (projectId: string, input: { name: string; vmId: string }) =>
+    data<Snapshot>("POST", `/projects/${projectId}/snapshots`, input),
   revertVM: (projectId: string, vmId: string, snapshotId: string) =>
-    request<VirtualMachine>("POST", `${vmPath(projectId, vmId)}/revert`, {
-      snapshotId,
-    }),
-  cancelVMRevert: (projectId: string, vmId: string) =>
-    request<void>("DELETE", `${vmPath(projectId, vmId)}/revert`),
+    request<VirtualMachine>("POST", `${vmPath(projectId, vmId)}/revert`, { snapshotId }),
+  cancelVMRevert: (projectId: string, vmId: string) => request<void>("DELETE", `${vmPath(projectId, vmId)}/revert`),
 
   admin: {
     machineTypes: () => data<MachineType[]>("GET", "/admin/machine-types"),
-    createMachineType: (machineType: MachineTypeInput) =>
-      data<MachineType>("POST", "/admin/machine-types", machineType),
-    updateMachineType: (
-      id: string,
-      update: Partial<MachineTypeInput> & { enabled?: boolean },
-    ) => data<MachineType>("PATCH", `/admin/machine-types/${id}`, update),
-    deleteMachineType: (id: string) =>
-      request<void>("DELETE", `/admin/machine-types/${id}`),
+    createMachineType: (machineType: MachineTypeInput) => data<MachineType>("POST", "/admin/machine-types", machineType),
+    updateMachineType: (id: string, update: Partial<MachineTypeInput> & { enabled?: boolean }) =>
+      data<MachineType>("PATCH", `/admin/machine-types/${id}`, update),
+    deleteMachineType: (id: string) => request<void>("DELETE", `/admin/machine-types/${id}`),
     updateCustomMachineType: (settings: CustomMachineTypeSettings) =>
-      data<CustomMachineTypeSettings>(
-        "PUT",
-        "/admin/machine-types/custom",
-        settings,
-      ),
+      data<CustomMachineTypeSettings>("PUT", "/admin/machine-types/custom", settings),
     images: () => data<Image[]>("GET", "/admin/images"),
-    createImage: (image: CreateImageRequest) =>
-      data<Image>("POST", "/admin/images", image),
+    createImage: (image: CreateImageRequest) => data<Image>("POST", "/admin/images", image),
     deleteImage: (id: string) => request<void>("DELETE", `/admin/images/${id}`),
   },
 };
 
 function streamURL(path: string): string {
-  const base = new URL(
-    apiBaseUrl || window.location.origin,
-    window.location.origin,
-  );
+  const base = new URL(apiBaseUrl || window.location.origin, window.location.origin);
   base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
   base.pathname = `/api/v1${path}`;
   base.search = "";
@@ -760,10 +562,8 @@ function streamURL(path: string): string {
   return base.toString();
 }
 
-export const consoleStreamURL = (projectId: string, vmId: string) =>
-  streamURL(`${vmPath(projectId, vmId)}/console/stream`);
-export const containerConsoleURL = (projectId: string, id: string) =>
-  streamURL(`${containerPath(projectId, id)}/console/stream`);
+export const consoleStreamURL = (projectId: string, vmId: string) => streamURL(`${vmPath(projectId, vmId)}/console/stream`);
+export const containerConsoleURL = (projectId: string, id: string) => streamURL(`${containerPath(projectId, id)}/console/stream`);
 
 // The API closes a console session with this code when another session takes the console over.
 export const CONSOLE_REPLACED_CLOSE_CODE = 4001;

@@ -1,14 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
-import type {
-  MachineType,
-  Image,
-  Network,
-  Subnet,
-  Snapshot,
-  VirtualMachine,
-  Volume,
-} from "../api";
+import type { MachineType, Image, Network, Subnet, Snapshot, VirtualMachine, Volume } from "../api";
 
 // How often lists that reflect cluster state are refreshed.
 export const LIST_REFRESH_MS = 15000;
@@ -26,60 +18,37 @@ export const keys = {
   vm: (projectId: string, vmId: string) => ["vm", projectId, vmId] as const,
   images: (projectId: string) => ["images", projectId] as const,
   networks: (projectId: string) => ["networks", projectId] as const,
-  subnets: (projectId: string, networkId: string) =>
-    ["subnets", projectId, networkId] as const,
-  securityGroups: (projectId: string) =>
-    ["security-groups", projectId] as const,
-  securityGroup: (projectId: string, id: string) =>
-    ["security-groups", projectId, id] as const,
+  subnets: (projectId: string, networkId: string) => ["subnets", projectId, networkId] as const,
+  securityGroups: (projectId: string) => ["security-groups", projectId] as const,
+  securityGroup: (projectId: string, id: string) => ["security-groups", projectId, id] as const,
   floatingIps: (projectId: string) => ["floating-ips", projectId] as const,
   loadBalancers: (projectId: string) => ["load-balancers", projectId] as const,
-  loadBalancer: (projectId: string, id: string) =>
-    ["load-balancers", projectId, id] as const,
+  loadBalancer: (projectId: string, id: string) => ["load-balancers", projectId, id] as const,
   containers: (projectId: string) => ["containers", projectId] as const,
-  container: (projectId: string, id: string) =>
-    ["containers", projectId, id] as const,
+  container: (projectId: string, id: string) => ["containers", projectId, id] as const,
   volumes: (projectId: string) => ["volumes", projectId] as const,
   snapshots: (projectId: string) => ["snapshots", projectId] as const,
   adminMachineTypes: ["admin", "machine-types"] as const,
   adminImages: ["admin", "images"] as const,
 };
 
-const busyVMStatuses = new Set([
-  "Provisioning",
-  "Importing",
-  "Starting",
-  "Stopping",
-  "Reverting",
-]);
+const busyVMStatuses = new Set(["Provisioning", "Importing", "Starting", "Stopping", "Reverting"]);
 
 export function isVMBusy(status: string) {
   return busyVMStatuses.has(status);
 }
 
 export function useProjects() {
-  return useQuery({
-    queryKey: keys.projects,
-    queryFn: api.projects,
-    staleTime: 60000,
-  });
+  return useQuery({ queryKey: keys.projects, queryFn: api.projects, staleTime: 60000 });
 }
 
 export function useMachineTypes() {
-  return useQuery({
-    queryKey: keys.machineTypes,
-    queryFn: api.machineTypes,
-    staleTime: 30000,
-  });
+  return useQuery({ queryKey: keys.machineTypes, queryFn: api.machineTypes, staleTime: 30000 });
 }
 
 // useAllMachineTypes includes hidden machine types: use it to describe existing VMs, and useMachineTypes to create new ones.
 export function useAllMachineTypes() {
-  return useQuery({
-    queryKey: keys.allMachineTypes,
-    queryFn: api.allMachineTypes,
-    staleTime: 30000,
-  });
+  return useQuery({ queryKey: keys.allMachineTypes, queryFn: api.allMachineTypes, staleTime: 30000 });
 }
 
 export function useVMs(projectId: string) {
@@ -88,18 +57,11 @@ export function useVMs(projectId: string) {
     queryFn: () => api.vms(projectId),
     enabled: projectId !== "",
     refetchInterval: (query) =>
-      (query.state.data ?? []).some((vm: VirtualMachine) => isVMBusy(vm.status))
-        ? BUSY_REFRESH_MS
-        : LIST_REFRESH_MS,
+      (query.state.data ?? []).some((vm: VirtualMachine) => isVMBusy(vm.status)) ? BUSY_REFRESH_MS : LIST_REFRESH_MS,
   });
 }
 
-const busyVolumeStatuses = new Set([
-  "Creating",
-  "Attaching",
-  "Detaching",
-  "Reverting",
-]);
+const busyVolumeStatuses = new Set(["Creating", "Attaching", "Detaching", "Reverting"]);
 
 export function isVolumeBusy(status: string) {
   return busyVolumeStatuses.has(status);
@@ -111,11 +73,7 @@ export function useVolumes(projectId: string) {
     queryFn: () => api.volumes(projectId),
     enabled: projectId !== "",
     refetchInterval: (query) =>
-      (query.state.data ?? []).some((volume: Volume) =>
-        isVolumeBusy(volume.status),
-      )
-        ? BUSY_REFRESH_MS
-        : LIST_REFRESH_MS,
+      (query.state.data ?? []).some((volume: Volume) => isVolumeBusy(volume.status)) ? BUSY_REFRESH_MS : LIST_REFRESH_MS,
   });
 }
 
@@ -125,28 +83,19 @@ export function useImages(projectId: string) {
     queryFn: () => api.images(projectId),
     enabled: projectId !== "",
     refetchInterval: (query) =>
-      (query.state.data ?? []).some(
-        (image: Image) =>
-          image.status === "Importing" || image.status === "Uploading",
-      )
-        ? BUSY_REFRESH_MS
-        : false,
+      (query.state.data ?? []).some((image: Image) => (image.status === "Importing" || image.status === "Uploading")) ? BUSY_REFRESH_MS : false,
   });
 }
 
 // whileSettingUp refetches every 5 seconds while kube-ovn is still setting up a VPC or subnet in the list, and
 // every 15 while one is Failed or Missing: kube-ovn retries failures, and a record is Missing for a moment
 // between being saved and being applied.
-export function whileSettingUp(query: {
-  state: { data?: { status: string }[] };
-}) {
+export function whileSettingUp(query: { state: { data?: { status: string }[] } }) {
   const statuses = query.state.data?.map((item) => item.status) ?? [];
   if (statuses.includes("Provisioning")) {
     return 5000;
   }
-  return statuses.includes("Failed") || statuses.includes("Missing")
-    ? 15000
-    : false;
+  return statuses.includes("Failed") || statuses.includes("Missing") ? 15000 : false;
 }
 
 export function useNetworks(projectId: string) {
@@ -159,10 +108,7 @@ export function useNetworks(projectId: string) {
 }
 
 // useAllSubnets loads the subnets of every VPC of a project, keyed by VPC ID.
-export function useAllSubnets(
-  projectId: string,
-  networks: Network[] | undefined,
-) {
+export function useAllSubnets(projectId: string, networks: Network[] | undefined) {
   const results = useQueries({
     queries: (networks ?? []).map((network) => ({
       queryKey: keys.subnets(projectId, network.id),
@@ -178,29 +124,16 @@ export function useAllSubnets(
     subnets.forEach((subnet) => byId.set(subnet.id, subnet));
   });
   // error is the first failed subnet request; its VPC then shows no subnets, so callers that list subnets say so.
-  return {
-    byNetwork,
-    byId,
-    loading: results.some((result) => result.isLoading),
-    error: results.find((result) => result.isError)?.error,
-  };
+  return { byNetwork, byId, loading: results.some((result) => result.isLoading), error: results.find((result) => result.isError)?.error };
 }
 
 // useCustomMachineType says whether users may enter a VM size, and up to which size.
 export function useCustomMachineType() {
-  return useQuery({
-    queryKey: keys.customMachineType,
-    queryFn: api.customMachineType,
-    staleTime: 30000,
-  });
+  return useQuery({ queryKey: keys.customMachineType, queryFn: api.customMachineType, staleTime: 30000 });
 }
 
 // machineTypeName names a VM's machine type, or says the size was entered (customLabel).
-export function machineTypeName(
-  vm: VirtualMachine,
-  machineTypes: Map<string, MachineType>,
-  customLabel: string,
-) {
+export function machineTypeName(vm: VirtualMachine, machineTypes: Map<string, MachineType>, customLabel: string) {
   if (!vm.machineTypeId) {
     return customLabel;
   }
@@ -208,9 +141,7 @@ export function machineTypeName(
 }
 
 export function machineTypeMap(machineTypes: MachineType[] | undefined) {
-  return new Map(
-    (machineTypes ?? []).map((machineType) => [machineType.id, machineType]),
-  );
+  return new Map((machineTypes ?? []).map((machineType) => [machineType.id, machineType]));
 }
 
 // useVPCNetworking says whether this cluster can put VMs in VPCs. Until the API answers it says yes, as the API
@@ -243,10 +174,7 @@ export function useFloatingIPs(projectId: string) {
     queryKey: keys.floatingIps(projectId),
     queryFn: () => api.floatingIps(projectId),
     enabled: projectId !== "",
-    refetchInterval: (query) =>
-      (query.state.data ?? []).some((ip) => ip.status === "Provisioning")
-        ? BUSY_REFRESH_MS
-        : LIST_REFRESH_MS,
+    refetchInterval: (query) => ((query.state.data ?? []).some((ip) => ip.status === "Provisioning") ? BUSY_REFRESH_MS : LIST_REFRESH_MS),
   });
 }
 
@@ -255,10 +183,7 @@ export function useLoadBalancers(projectId: string) {
     queryKey: keys.loadBalancers(projectId),
     queryFn: () => api.loadBalancers(projectId),
     enabled: projectId !== "",
-    refetchInterval: (query) =>
-      (query.state.data ?? []).some((lb) => lb.status !== "Ready")
-        ? BUSY_REFRESH_MS
-        : LIST_REFRESH_MS,
+    refetchInterval: (query) => ((query.state.data ?? []).some((lb) => lb.status !== "Ready") ? BUSY_REFRESH_MS : LIST_REFRESH_MS),
   });
 }
 
@@ -268,12 +193,7 @@ export function useContainersOn() {
   return health && health.containers === true;
 }
 
-const changingContainerStatuses = new Set([
-  "Creating",
-  "Restarting",
-  "Stopping",
-  "Deleting",
-]);
+const changingContainerStatuses = new Set(["Creating", "Restarting", "Stopping", "Deleting"]);
 
 export function useContainers(projectId: string) {
   const on = useContainersOn() === true;
@@ -281,22 +201,13 @@ export function useContainers(projectId: string) {
     queryKey: keys.containers(projectId),
     queryFn: () => api.containers(projectId),
     enabled: projectId !== "" && on,
-    refetchInterval: (query) =>
-      (query.state.data ?? []).some((c) =>
-        changingContainerStatuses.has(c.status),
-      )
-        ? BUSY_REFRESH_MS
-        : LIST_REFRESH_MS,
+    refetchInterval: (query) => ((query.state.data ?? []).some((c) => changingContainerStatuses.has(c.status)) ? BUSY_REFRESH_MS : LIST_REFRESH_MS),
   });
 }
 
 // useContainer refreshes often: a container that ends and starts again changes within seconds.
 export function useContainer(projectId: string, id: string) {
-  return useQuery({
-    queryKey: keys.container(projectId, id),
-    queryFn: () => api.container(projectId, id),
-    refetchInterval: BUSY_REFRESH_MS,
-  });
+  return useQuery({ queryKey: keys.container(projectId, id), queryFn: () => api.container(projectId, id), refetchInterval: BUSY_REFRESH_MS });
 }
 
 // useLoadBalancer refreshes often: a target's state changes within seconds.
@@ -320,17 +231,10 @@ export function useSnapshots(projectId: string, enabled = true) {
     queryFn: () => api.snapshots(projectId),
     enabled: projectId !== "" && enabled,
     refetchInterval: (query) =>
-      (query.state.data ?? []).some((s: Snapshot) => s.status === "Creating")
-        ? BUSY_REFRESH_MS
-        : LIST_REFRESH_MS,
+      (query.state.data ?? []).some((s: Snapshot) => s.status === "Creating") ? BUSY_REFRESH_MS : LIST_REFRESH_MS,
   });
 }
 
 function useHealth() {
-  return useQuery({
-    queryKey: keys.health,
-    queryFn: api.health,
-    refetchInterval: 30000,
-    retry: 0,
-  });
+  return useQuery({ queryKey: keys.health, queryFn: api.health, refetchInterval: 30000, retry: 0 });
 }

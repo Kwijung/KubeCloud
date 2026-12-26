@@ -13,14 +13,8 @@ const uploadName = `e2e-upload-${suffix}`;
 const brokenName = `e2e-upload-broken-${suffix}`;
 const idleName = `e2e-upload-idle-${suffix}`;
 const vmName = `e2e-upload-vm-${suffix}`;
-const cirrosUrl =
-  "https://download.cirros-cloud.net/0.6.2/cirros-0.6.2-x86_64-disk.img";
-const cirrosFile = path.join(
-  import.meta.dirname,
-  "..",
-  "test-results",
-  "cirros-0.6.2-x86_64-disk.img",
-);
+const cirrosUrl = "https://download.cirros-cloud.net/0.6.2/cirros-0.6.2-x86_64-disk.img";
+const cirrosFile = path.join(import.meta.dirname, "..", "test-results", "cirros-0.6.2-x86_64-disk.img");
 const vmIds: string[] = [];
 
 type Image = {
@@ -46,9 +40,7 @@ test.afterAll(async ({ request }) => {
   await expect
     .poll(
       async () => {
-        const vms =
-          (await (await request.get(`/api/v1/projects/${project}/vms`)).json())
-            .data ?? [];
+        const vms = (await (await request.get(`/api/v1/projects/${project}/vms`)).json()).data ?? [];
         return vms.filter((v: { id: string }) => vmIds.includes(v.id)).length;
       },
       { timeout: 3 * 60 * 1000 },
@@ -62,16 +54,10 @@ test.afterAll(async ({ request }) => {
 });
 
 async function images(request: APIRequestContext): Promise<Image[]> {
-  return (
-    (await (await request.get(`/api/v1/projects/${project}/images`)).json())
-      .data ?? []
-  );
+  return (await (await request.get(`/api/v1/projects/${project}/images`)).json()).data ?? [];
 }
 
-async function image(
-  request: APIRequestContext,
-  name: string,
-): Promise<Image | undefined> {
+async function image(request: APIRequestContext, name: string): Promise<Image | undefined> {
   return (await images(request)).find((i) => i.name === name);
 }
 
@@ -85,11 +71,7 @@ async function cirros(): Promise<Buffer> {
   return readFile(cirrosFile);
 }
 
-async function register(
-  request: APIRequestContext,
-  name: string,
-  file: Buffer,
-) {
+async function register(request: APIRequestContext, name: string, file: Buffer) {
   const response = await request.post(`/api/v1/projects/${project}/images`, {
     data: {
       name,
@@ -105,10 +87,7 @@ async function register(
   return (await response.json()).data as Image;
 }
 
-test("upload a CirrOS file from the register dialog and boot a VM from it", async ({
-  page,
-  request,
-}) => {
+test("upload a CirrOS file from the register dialog and boot a VM from it", async ({ page, request }) => {
   test.setTimeout(30 * 60 * 1000);
   await cirros();
 
@@ -123,18 +102,12 @@ test("upload a CirrOS file from the register dialog and boot a VM from it", asyn
   await expect(dialog).toBeHidden();
 
   // The file keeps going while the user moves to another screen.
-  await expect(
-    page.getByText("업로드가 끝날 때까지 이 탭을 닫지 마세요"),
-  ).toBeVisible();
+  await expect(page.getByText("업로드가 끝날 때까지 이 탭을 닫지 마세요")).toBeVisible();
   // Through the menu: loading the page again would cut the upload off.
   await page.getByRole("link", { name: "가상 머신", exact: true }).click();
-  await expect(
-    page.getByText("업로드가 끝날 때까지 이 탭을 닫지 마세요"),
-  ).toBeHidden(); // shown on image lists only
+  await expect(page.getByText("업로드가 끝날 때까지 이 탭을 닫지 마세요")).toBeHidden(); // shown on image lists only
   await page.getByRole("link", { name: "이미지", exact: true }).click();
-  await expect(
-    page.getByText(/업로드 중|가져오는 중|사용 가능/).first(),
-  ).toBeVisible();
+  await expect(page.getByText(/업로드 중|가져오는 중|사용 가능/).first()).toBeVisible();
   await expect
     .poll(async () => (await image(request, uploadName))?.status, {
       timeout: 10 * 60 * 1000,
@@ -157,9 +130,9 @@ test("upload a CirrOS file from the register dialog and boot a VM from it", asyn
   await expect
     .poll(
       async () =>
-        (
-          await (await request.get(`/api/v1/projects/${project}/vms`)).json()
-        ).data.find((v: { id: string }) => v.id === vmId)?.status,
+        (await (await request.get(`/api/v1/projects/${project}/vms`)).json()).data.find(
+          (v: { id: string }) => v.id === vmId,
+        )?.status,
       {
         timeout: 8 * 60 * 1000,
       },
@@ -168,13 +141,7 @@ test("upload a CirrOS file from the register dialog and boot a VM from it", asyn
   await expect
     .poll(
       async () =>
-        (
-          await (
-            await request.get(
-              `/api/v1/projects/${project}/vms/${vmId}/console/log`,
-            )
-          ).json()
-        ).data?.log ?? "",
+        (await (await request.get(`/api/v1/projects/${project}/vms/${vmId}/console/log`)).json()).data?.log ?? "",
       {
         timeout: 5 * 60 * 1000,
       },
@@ -189,14 +156,9 @@ test("an upload that breaks off ends Failed", async ({ request, baseURL }) => {
   expect(registered.status).toBe("Uploading");
 
   // Half the file, then the connection goes.
-  const url = new URL(
-    `/api/v1/projects/${project}/images/${registered.id}/upload`,
-    baseURL,
-  );
+  const url = new URL(`/api/v1/projects/${project}/images/${registered.id}/upload`, baseURL);
   // The login session, when the console has logins.
-  const cookie = (await request.storageState()).cookies
-    .map((c) => `${c.name}=${c.value}`)
-    .join("; ");
+  const cookie = (await request.storageState()).cookies.map((c) => `${c.name}=${c.value}`).join("; ");
   await new Promise<void>((resolve) => {
     const put = httpRequest(url, {
       method: "PUT",
@@ -221,24 +183,17 @@ test("an upload that breaks off ends Failed", async ({ request, baseURL }) => {
       timeout: 3 * 60 * 1000,
     })
     .toBe("Failed");
-  expect((await image(request, brokenName))?.statusMessage).toBe(
-    "업로드가 끊겼습니다",
-  );
+  expect((await image(request, brokenName))?.statusMessage).toBe("업로드가 끊겼습니다");
   // A second try on the same image is refused: it is registered again instead.
-  const again = await request.put(
-    `/api/v1/projects/${project}/images/${registered.id}/upload`,
-    {
-      headers: { "Content-Type": "application/octet-stream" },
-      data: file,
-    },
-  );
+  const again = await request.put(`/api/v1/projects/${project}/images/${registered.id}/upload`, {
+    headers: { "Content-Type": "application/octet-stream" },
+    data: file,
+  });
   expect(again.status()).toBe(409);
   expect((await again.json()).error.code).toBe("IMAGE_NOT_UPLOADING");
 });
 
-test("an upload whose file never comes ends Failed after ten minutes", async ({
-  request,
-}) => {
+test("an upload whose file never comes ends Failed after ten minutes", async ({ request }) => {
   test.setTimeout(20 * 60 * 1000);
   const file = await cirros();
   const registered = await register(request, idleName, file);
@@ -252,8 +207,6 @@ test("an upload whose file never comes ends Failed after ten minutes", async ({
   const minutes = (Date.now() - started) / 60000;
   console.log(`idle upload failed after ${minutes.toFixed(1)} minutes`);
   expect(minutes).toBeGreaterThanOrEqual(9.5);
-  expect((await image(request, idleName))?.statusMessage).toBe(
-    "업로드가 끊겼습니다",
-  );
+  expect((await image(request, idleName))?.statusMessage).toBe("업로드가 끊겼습니다");
   expect(registered.status).toBe("Uploading");
 });
