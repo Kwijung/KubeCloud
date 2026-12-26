@@ -557,6 +557,11 @@
   overflow: hidden;
 }
 
+.screen-notice {
+  padding: 4px 12px;
+  text-align: right;
+}
+
 .console-window .screen-host {
   flex: 1;
   min-height: 0;

@@ -83,8 +83,8 @@
 ### Task 3: e2e (클러스터 차례 때만)
 
 **Files:**
-- Modify: `frontend/e2e/console.spec.ts`
+- Create: `frontend/e2e/screen.spec.ts`
 
 - [ ] **Step 1:** 시험 `show a running VM's screen and send Ctrl+Alt+Del`: CirrOS 가상 머신을 API로 만들고 Running을 기다린 뒤 콘솔 탭 → "화면" → 연결. 기대: canvas가 보이고 크기 > 0, 상태 배지 "연결됨", 페이지에 가로 스크롤 없음(`document.documentElement.scrollWidth <= clientWidth`), "Ctrl+Alt+Del 보내기"가 켜져 있고 누르면 오류가 없다. 두 번째 페이지에서 같은 화면을 열면 첫 페이지가 `replaced` 문구를 보인다. 시리얼 보기로 바꾸면 화면 웹소켓이 닫힌다(`/console`의 `screenInUse`가 false가 된다).
-- [ ] **Step 2:** 실행은 CI 세션이 준 차례에만: `(cd frontend && ../scripts/kvirt-e2e.py npx playwright test console)` (로그인이 main에 들어간 뒤) 또는 `FJORD_UI_URL=http://192.168.140.99 npx playwright test console`.
+- [ ] **Step 2:** 실행은 CI 세션이 준 차례에만: `(cd frontend && ../scripts/kvirt-e2e.py npx playwright test screen)` (로그인이 main에 들어간 뒤) 또는 `FJORD_UI_URL=http://192.168.140.99 npx playwright test screen`.
 - [ ] **Step 3: Commit** — "Test the screen console end to end".

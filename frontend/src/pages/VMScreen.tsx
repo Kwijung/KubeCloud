@@ -197,6 +197,11 @@ export function ScreenConsole({
         data-testid="screen"
         style={{ display: showScreen ? "block" : "none" }}
       />
+      <div className="screen-notice">
+        <a className="muted small" href="/third-party-notices.txt" target="_blank" rel="noreferrer">
+          {t.screenNotices}
+        </a>
+      </div>
     </Card>
   );
 }
