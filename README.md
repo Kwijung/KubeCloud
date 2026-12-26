@@ -119,6 +119,9 @@ FJORD_CONTAINER_NAMESPACE=fjord-containers
 A VM on a subnet uses that subnet as its only NIC and as the launcher pod's default network, so the guest
 gets the subnet gateway as its default route over DHCP.
 
+A VM without a subnet is on the cluster's pod network. It reaches public addresses and the cluster DNS only, no private
+ranges such as an office network, and nothing connects to it (`deploy/dev/network-policies.yaml`). Its console works.
+
 A VPC takes a private CIDR from /16 to /28 (inside 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16)
 that must not overlap `FJORD_RESERVED_CIDRS`; its subnets must fall inside it.
 
