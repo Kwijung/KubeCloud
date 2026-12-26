@@ -37,6 +37,7 @@ const (
 type expectedUpload struct {
 	header []byte
 	size   int64
+	seq    uint64 // which registration, when an image is registered again under the same ID
 }
 
 // UploadTable remembers the uploads this process registered and which of them are being streamed. The API
@@ -45,6 +46,7 @@ type UploadTable struct {
 	mu       sync.Mutex
 	expected map[string]expectedUpload
 	active   map[string]bool
+	seq      uint64
 }
 
 func NewUploadTable() *UploadTable {
@@ -55,7 +57,8 @@ func NewUploadTable() *UploadTable {
 func (t *UploadTable) Expect(imageID string, header []byte, size int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.expected[imageID] = expectedUpload{header: header, size: size}
+	t.seq++
+	t.expected[imageID] = expectedUpload{header: header, size: size, seq: t.seq}
 }
 
 // Begin starts streaming an upload. ok is false when this process did not register it, busy when it is
@@ -73,12 +76,15 @@ func (t *UploadTable) Begin(imageID string) (want expectedUpload, ok bool, busy 
 	return want, ok, false
 }
 
-// End forgets an upload once its stream is over, whether it succeeded or not: it is never streamed again.
-func (t *UploadTable) End(imageID string) {
+// End forgets the upload began as want once its stream is over, whether it succeeded or not: it is never
+// streamed again. A registration made meanwhile under the same ID stays.
+func (t *UploadTable) End(imageID string, want expectedUpload) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.active, imageID)
-	delete(t.expected, imageID)
+	if t.expected[imageID].seq == want.seq {
+		delete(t.expected, imageID)
+	}
 }
 
 // Active reports whether an upload is being streamed now.
@@ -168,10 +174,14 @@ func receiveUpload(w http.ResponseWriter, r *http.Request, deps Dependencies, st
 	// Recording the outcome must not depend on the browser staying connected.
 	ctx := context.WithoutCancel(r.Context())
 	fail := func(message string) {
-		if _, err := store.FailImageUpload(ctx, imageID, message); err != nil {
+		failed, err := store.FailImageUpload(ctx, imageID, message)
+		if err != nil {
 			log.Printf("upload %s: record failure: %v", imageID, err)
 		}
-		deleteImageCache(ctx, deps.ImageCache, imageID, nil)
+		if failed {
+			// Otherwise the upload is no longer Uploading: another stream finished it meanwhile.
+			deleteImageCache(ctx, deps.ImageCache, imageID, nil)
+		}
 	}
 	if !ok {
 		// Registered before this process started: its header is gone and so is its stream.
@@ -179,7 +189,7 @@ func receiveUpload(w http.ResponseWriter, r *http.Request, deps Dependencies, st
 		writeError(w, http.StatusConflict, "IMAGE_NOT_UPLOADING", "this upload was cut off; delete the image and register it again")
 		return
 	}
-	defer deps.ImageUploads.End(imageID)
+	defer deps.ImageUploads.End(imageID, want)
 
 	if r.ContentLength >= 0 && r.ContentLength != want.size {
 		fail(uploadMismatch)

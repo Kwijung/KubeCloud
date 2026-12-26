@@ -353,17 +353,51 @@ func TestUploadTableReportsActiveStreams(t *testing.T) {
 	if table.Active("a") {
 		t.Fatal("registered but not streaming")
 	}
-	if _, ok, busy := table.Begin("a"); !ok || busy || !table.Active("a") {
+	began, ok, busy := table.Begin("a")
+	if !ok || busy || !table.Active("a") {
 		t.Fatalf("begin: %v %v", ok, busy)
 	}
 	if _, _, busy := table.Begin("a"); !busy {
 		t.Fatal("began twice")
 	}
-	table.End("a")
+	table.End("a", began)
 	if table.Active("a") {
 		t.Fatal("still active after the end")
 	}
 	if _, ok, _ := table.Begin("a"); ok {
 		t.Fatal("an ended upload began again")
+	}
+}
+
+// finishedMeanwhileStore is a store where the upload finished between reading the image and failing it.
+type finishedMeanwhileStore struct{ *fakeCatalogStore }
+
+func (finishedMeanwhileStore) FailImageUpload(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
+func TestUploadKeepsTheCacheOfAnUploadThatFinishedMeanwhile(t *testing.T) {
+	f := newUploadFixture(1 << 40)
+	f.router = NewRouterWithDependencies(Dependencies{Version: "test", Store: finishedMeanwhileStore{f.store}, ImageCache: f.cache,
+		ImageUploader: f.uploader, ImageUploads: NewUploadTable(), ImageUploadMaxBytes: 1 << 40})
+	size := int64(1000)
+	f.store.images = append(f.store.images, domain.Image{ID: "platform-done", ProjectID: "platform", Scope: "project", Status: "Uploading",
+		SourceKind: domain.ImageSourceUpload, VirtualSizeBytes: &size, CacheVolume: "image-platform-done"})
+	f.put("/api/v1/projects/platform/images/platform-done/upload", strings.NewReader(strings.Repeat("x", 1000)), 1000)
+	if len(f.cache.deleted) != 0 {
+		t.Fatalf("deleted the cache of a finished upload: %v", f.cache.deleted)
+	}
+}
+
+func TestUploadTableEndKeepsANewerRegistration(t *testing.T) {
+	table := NewUploadTable()
+	table.Expect("a", []byte("old"), 10)
+	old, _, _ := table.Begin("a")
+	// The image is deleted and registered again under the same name while the old stream still runs.
+	table.Expect("a", []byte("new"), 20)
+	table.End("a", old)
+	want, ok, busy := table.Begin("a")
+	if !ok || busy || string(want.header) != "new" {
+		t.Fatalf("the new registration was lost: %v %v %q", ok, busy, want.header)
 	}
 }

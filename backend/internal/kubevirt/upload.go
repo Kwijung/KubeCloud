@@ -41,7 +41,7 @@ type Uploader struct {
 // NewUploader sends files to the upload proxy at proxyURL, for instance https://cdi-uploadproxy.cdi.svc.
 func NewUploader(namespace string, client dynamic.Interface, proxyURL string) *Uploader {
 	return &Uploader{namespace: namespace, client: client, proxyURL: strings.TrimRight(proxyURL, "/"),
-		readyTimeout: 60 * time.Second, pollInterval: 2 * time.Second}
+		readyTimeout: 5 * time.Minute, pollInterval: 2 * time.Second}
 }
 
 // WaitUploadReady waits until CDI's upload server for the DataVolume takes files, at most a minute.

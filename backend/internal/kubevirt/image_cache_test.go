@@ -425,12 +425,12 @@ func reconcileUploadImages(t *testing.T, uploads fakeUploads, started time.Time,
 }
 
 func TestUploadImageCacheIsAnUploadDataVolume(t *testing.T) {
-	dv := BuildImageCacheDataVolume("fjord-vms", "kvirt", "ReadWriteMany", uploadImage("platform-alpine", "Uploading", domain.ImageCachePending, time.Now()))
+	dv := BuildImageCacheDataVolume("fjord-vms", "kvirt", "ReadWriteMany", uploadImage("platform-alpine", "Uploading", domain.ImageCachePending, time.Unix(100, 0)))
 	source := dv["spec"].(map[string]any)["source"].(map[string]any)
 	if upload, ok := source["upload"].(map[string]any); !ok || len(upload) != 0 || len(source) != 1 {
 		t.Fatalf("source %#v", source)
 	}
-	if got := dv["metadata"].(map[string]any)["annotations"].(map[string]any)["fjord-cloud.io/source-url"]; got != "upload:platform-alpine" {
+	if got := dv["metadata"].(map[string]any)["annotations"].(map[string]any)["fjord-cloud.io/source-url"]; got != "upload:platform-alpine:100000000000" {
 		t.Fatalf("source annotation %v", got)
 	}
 }
@@ -448,7 +448,7 @@ func TestUploadingImageKeepsItsUploadProgress(t *testing.T) {
 	image := uploadImage("platform-up", "Uploading", domain.ImageCacheImporting, now)
 	pct := 63
 	image.Progress = &pct
-	dv := cacheObject("cdi.kubevirt.io/v1beta1", "DataVolume", image.CacheVolume, "uid-up", "upload:platform-up", map[string]any{"phase": "UploadReady", "progress": "N/A"})
+	dv := cacheObject("cdi.kubevirt.io/v1beta1", "DataVolume", image.CacheVolume, "uid-up", imageSourceKey(image), map[string]any{"phase": "UploadReady", "progress": "N/A"})
 	store, applier := reconcileUploadImages(t, fakeUploads{"platform-up": true}, now.Add(-time.Hour), []domain.Image{image}, dv)
 	if _, set := store.progress["platform-up"]; set || len(store.states) != 0 || len(applier.deletedResources) != 0 || len(store.failedUploads) != 0 {
 		t.Fatalf("progress %v, states %v, deleted %v, failed %v", store.progress, store.states, applier.deletedResources, store.failedUploads)
@@ -484,5 +484,48 @@ func TestLostUploadImageCacheFails(t *testing.T) {
 	store, _ := reconcileUploadImages(t, fakeUploads{}, time.Now(), []domain.Image{uploadImage("platform-lost", "Ready", domain.ImageCacheReady, time.Now())})
 	if got := store.states["platform-lost"]; got.Status != "Failed" || got.StatusMessage != "이미지 데이터가 사라졌습니다" {
 		t.Fatalf("state %+v", got)
+	}
+}
+
+// finishedUploadStore is a store where the upload finished after the reconciler listed the image.
+type finishedUploadStore struct{ *fakeImageCacheStore }
+
+func (finishedUploadStore) FailImageUpload(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
+func TestAbandonmentLeavesAnUploadThatFinishedMeanwhile(t *testing.T) {
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			{Version: "v1", Resource: "events"}:                                     "EventList",
+			{Group: "cdi.kubevirt.io", Version: "v1beta1", Resource: "datavolumes"}: "DataVolumeList",
+			{Version: "v1", Resource: "persistentvolumeclaims"}:                     "PersistentVolumeClaimList",
+		})
+	store := &fakeImageCacheStore{images: []domain.Image{uploadImage("platform-done", "Uploading", domain.ImageCacheImporting, time.Now().Add(-time.Hour))}}
+	applier := &recordingApplier{}
+	cache := NewImageCache("fjord-vms", "kv", "ReadWriteMany", applier, NewStatusReader("fjord-vms", "kv", client), finishedUploadStore{store}, fakeSnapshotSource{}).
+		WithUploads(fakeUploads{}, time.Now())
+	if err := cache.ReconcileOnce(context.Background()); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	for _, r := range applier.deletedResources {
+		if r["metadata"].(map[string]any)["name"] == "image-platform-done" {
+			t.Fatal("deleted the volume of a finished upload")
+		}
+	}
+}
+
+func TestUploadCacheKeyIsTheRegistrations(t *testing.T) {
+	first := uploadImage("platform-alpine", "Uploading", domain.ImageCachePending, time.Unix(100, 0))
+	again := uploadImage("platform-alpine", "Uploading", domain.ImageCachePending, time.Unix(200, 0))
+	if imageSourceKey(first) == imageSourceKey(again) {
+		t.Fatal("an image registered again under the same name takes the old file's cache")
+	}
+}
+
+func TestUploaderWaitsForTheVolumeToBeMade(t *testing.T) {
+	// The reconciler makes the volume on its next pass, and CDI then starts an upload pod.
+	if u := NewUploader("fjord-vms", nil, "https://proxy"); u.readyTimeout < 5*time.Minute {
+		t.Fatalf("waits %v", u.readyTimeout)
 	}
 }

@@ -89,7 +89,8 @@ func imageSourceKey(image domain.Image) string {
 	case domain.ImageSourceSnapshot:
 		return "snapshot:" + image.SourceSnapshotID
 	case domain.ImageSourceUpload:
-		return "upload:" + image.ID
+		// The ID comes from the name, so the time tells this registration from an earlier one of the same name.
+		return "upload:" + image.ID + ":" + strconv.FormatInt(image.CreatedAt.UnixNano(), 10)
 	}
 	return image.SourceURL
 }
@@ -202,8 +203,9 @@ func (c *ImageCache) ReconcileOnce(ctx context.Context) error {
 func (c *ImageCache) reconcileImage(ctx context.Context, image domain.Image) error {
 	uploading := image.Status == "Uploading"
 	if uploading && c.uploadAbandoned(image) {
-		if _, err := c.store.FailImageUpload(ctx, image.ID, imageUploadBroken); err != nil {
-			return err
+		failed, err := c.store.FailImageUpload(ctx, image.ID, imageUploadBroken)
+		if err != nil || !failed {
+			return err // !failed: the upload finished after the images were listed, and its volume is the image's
 		}
 		return c.deleteVolume(ctx, image.CacheVolume)
 	}
