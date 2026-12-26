@@ -1,0 +1,24 @@
+# Kamaji for a dev cluster. One etcd member: losing its volume loses every user cluster.
+image:
+  tag: 26.12.4-edge
+  pullPolicy: IfNotPresent
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+kamaji-etcd:
+  replicas: 1
+  persistentVolumeClaim:
+    size: 4Gi
+    storageClassName: kvirt
+    # Uninstalling deletes the data. Use Retain where clusters matter.
+    retentionPolicyWhenDeleted: Delete
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
