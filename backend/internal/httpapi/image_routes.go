@@ -74,7 +74,7 @@ func createImage(w http.ResponseWriter, r *http.Request, prober ImageProber, cac
 		writeError(w, http.StatusBadRequest, "INVALID_IMAGE_SOURCE", "source must be url, upload, snapshot or vm")
 		return
 	}
-	input := domain.CreateImageInput{Name: request.Name, OSType: request.OSType, SourceURL: request.SourceURL, Cache: cache}
+	input := domain.CreateImageInput{Name: request.Name, OSType: request.OSType, SourceURL: request.SourceURL, Cache: cache, Format: request.Format}
 	if strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.SourceURL) == "" {
 		writeError(w, http.StatusBadRequest, "INVALID_IMAGE_REQUEST", "name and sourceUrl are required")
 		return
@@ -89,6 +89,9 @@ func createImage(w http.ResponseWriter, r *http.Request, prober ImageProber, cac
 		return
 	case errors.Is(err, storepkg.ErrImageOSTypeInvalid):
 		writeError(w, http.StatusBadRequest, "IMAGE_OS_TYPE_INVALID", "osType must be linux or windows")
+		return
+	case errors.Is(err, storepkg.ErrImageFormatInvalid):
+		writeError(w, http.StatusBadRequest, "IMAGE_FORMAT_INVALID", "format must be disk or iso")
 		return
 	}
 	if prober != nil {

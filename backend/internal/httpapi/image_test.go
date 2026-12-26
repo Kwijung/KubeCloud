@@ -306,3 +306,21 @@ func TestCreateImageRejectsAnUnreachableURL(t *testing.T) {
 		t.Fatalf("expected 400 IMAGE_SOURCE_UNREACHABLE and nothing stored, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestCreateURLImageWithFormat(t *testing.T) {
+	store := &fakeCatalogStore{}
+	router := NewRouterWithProvisioner("test", store, &recordingProvisioner{})
+	body := bytes.NewBufferString(`{"name":"virtio-win","osType":"windows","format":"iso","sourceUrl":"https://example.com/virtio-win.iso"}`)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/images", body))
+	if rec.Code != http.StatusCreated || store.lastImageInput.Format != domain.ImageFormatISO {
+		t.Fatalf("%d %s, format %q", rec.Code, rec.Body.String(), store.lastImageInput.Format)
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/images",
+		bytes.NewBufferString(`{"name":"x","format":"vmdk","sourceUrl":"https://example.com/x.vmdk"}`)))
+	if rec.Code != http.StatusBadRequest || errorCode(t, rec) != "IMAGE_FORMAT_INVALID" {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+}

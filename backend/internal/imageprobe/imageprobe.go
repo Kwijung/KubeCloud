@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -50,9 +52,33 @@ func (p *Prober) VirtualSize(ctx context.Context, url string) (int64, error) {
 	if _, err := io.ReadFull(resp.Body, header); err != nil {
 		return 0, ErrUnknownFormat
 	}
-	size, ok := qcow2Size(header)
-	if !ok {
+	if size, ok := qcow2Size(header); ok {
+		return size, nil
+	}
+	// Not qcow2: a raw disk or an ISO image is as large as its file. A compressed file or another disk format
+	// is only sized once CDI has converted it.
+	if _, err := ReadHeader(header, 0); err != nil {
 		return 0, ErrUnknownFormat
 	}
-	return size, nil
+	if total := fileLength(resp); total > 0 {
+		return total, nil
+	}
+	return 0, ErrUnknownFormat
+}
+
+// fileLength is the whole file's length from an answer to a range request: the total in Content-Range, or the
+// length of a server that sent the whole file. It is 0 when the server does not say.
+func fileLength(resp *http.Response) int64 {
+	if resp.StatusCode == http.StatusPartialContent {
+		_, total, found := strings.Cut(resp.Header.Get("Content-Range"), "/")
+		if !found {
+			return 0
+		}
+		n, err := strconv.ParseInt(total, 10, 64)
+		if err != nil {
+			return 0
+		}
+		return n
+	}
+	return max(resp.ContentLength, 0)
 }

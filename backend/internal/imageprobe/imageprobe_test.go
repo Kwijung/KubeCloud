@@ -50,14 +50,46 @@ func TestVirtualSizeWorksWhenServerIgnoresRange(t *testing.T) {
 	}
 }
 
-func TestVirtualSizeRejectsNonQCOW2(t *testing.T) {
+func TestVirtualSizeRejectsCompressedImages(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write(make([]byte, 64))
+		_, _ = w.Write(append([]byte{0x1f, 0x8b}, make([]byte, 62)...))
 	}))
 	defer server.Close()
 
 	if _, err := New().VirtualSize(context.Background(), server.URL); !errors.Is(err, ErrUnknownFormat) {
 		t.Fatalf("expected ErrUnknownFormat, got %v", err)
+	}
+}
+
+// A raw disk or an ISO image is as large as its file: the total of a range answer, or the length of the whole.
+func TestVirtualSizeOfARawFileIsItsLength(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Range", "bytes 0-31/734003200")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(make([]byte, 32))
+	}))
+	defer server.Close()
+	if size, err := New().VirtualSize(context.Background(), server.URL+"/alpine.iso"); err != nil || size != 734003200 {
+		t.Fatalf("range answer: %d %v", size, err)
+	}
+
+	whole := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "4096")
+		_, _ = w.Write(make([]byte, 4096))
+	}))
+	defer whole.Close()
+	if size, err := New().VirtualSize(context.Background(), whole.URL); err != nil || size != 4096 {
+		t.Fatalf("whole answer: %d %v", size, err)
+	}
+
+	unknown := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Range", "bytes 0-31/*")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(make([]byte, 32))
+	}))
+	defer unknown.Close()
+	if _, err := New().VirtualSize(context.Background(), unknown.URL); !errors.Is(err, ErrUnknownFormat) {
+		t.Fatalf("unknown length: %v", err)
 	}
 }
 
