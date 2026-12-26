@@ -68,6 +68,9 @@ type Store interface {
 	FinishVMRevert(ctx context.Context, projectID string, vmID string, disk int) (domain.VirtualMachine, error)
 	EndVMRevert(ctx context.Context, projectID string, vmID string, disk int, message string) error
 	ListVMsRevertingTo(ctx context.Context, projectID string, snapshotID string) ([]domain.VirtualMachine, error)
+	CreateSnapshotImage(ctx context.Context, projectID string, input domain.CreateSnapshotImageInput) (domain.Image, error)
+	ListImagesFillingFrom(ctx context.Context, projectID, snapshotID string) ([]domain.Image, error)
+	ImageFirmwareOfVM(ctx context.Context, projectID, vmID string) (osType string, firmware string, err error)
 	CreateSnapshot(ctx context.Context, projectID string, name string, v domain.Volume) (domain.Snapshot, error)
 	ListSnapshots(ctx context.Context, projectID string) ([]domain.Snapshot, error)
 	ListSnapshotsOfVolume(ctx context.Context, projectID string, volumeID string) ([]domain.Snapshot, error)
@@ -587,6 +590,8 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 		projectID := chi.URLParam(r, "projectID")
 		createImage(w, r, deps.ImageProber, deps.ImageCache != nil, func(ctx context.Context, input domain.CreateImageInput) (domain.Image, error) {
 			return store.CreateImage(ctx, projectID, input)
+		}, func(request imageRequest) {
+			createImageFromSnapshot(w, r, store, provisioner, deps.SnapshotStateReader, vmLocks, projectID, request)
 		})
 	})
 
@@ -613,7 +618,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 	})
 
 	router.Post("/api/v1/admin/images", func(w http.ResponseWriter, r *http.Request) {
-		createImage(w, r, deps.ImageProber, deps.ImageCache != nil, store.CreatePublicImage)
+		createImage(w, r, deps.ImageProber, deps.ImageCache != nil, store.CreatePublicImage, nil)
 	})
 
 	router.Delete("/api/v1/admin/images/{imageID}", func(w http.ResponseWriter, r *http.Request) {
