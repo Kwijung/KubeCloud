@@ -367,7 +367,7 @@ export type CreateImageRequest = {
   snapshotId?: string; // a ready root disk snapshot
   vmId?: string; // a stopped VM, snapshotted first
   format?: "disk" | "iso"; // disk when left out
-  // An upload's file, sent next with PUT to imageUploadPath: its name, size and first 32 bytes in base64.
+  // An upload's file, sent next with PUT to imageUploadPath: its name, size and first 512 bytes in base64.
   fileName?: string;
   fileBytes?: number;
   header?: string;

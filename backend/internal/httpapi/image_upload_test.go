@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/imageprobe"
 	"github.com/vldskj/fjord-cloud/backend/internal/kubevirt"
 	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
@@ -128,8 +129,8 @@ func newUploadFixture(maxBytes int64) *uploadFixture {
 func (f *uploadFixture) register(t *testing.T, path string, file []byte, extra map[string]any) (*httptest.ResponseRecorder, domain.Image) {
 	t.Helper()
 	header := file
-	if len(header) > 32 {
-		header = header[:32]
+	if len(header) > imageprobe.HeaderLen {
+		header = header[:imageprobe.HeaderLen]
 	}
 	body := map[string]any{"name": "alpine", "osType": "linux", "source": "upload", "fileName": "alpine.qcow2",
 		"fileBytes": len(file), "header": base64.StdEncoding.EncodeToString(header)}
@@ -425,5 +426,19 @@ func TestUploadTableForgetsRegistrationsPastTheStartWindow(t *testing.T) {
 	}
 	if _, ok, _ := table.Begin("fresh"); !ok {
 		t.Fatal("the new registration was dropped")
+	}
+}
+
+// A small qcow2 can claim any disk size, and the claim becomes the size of the image's volume: it may not be
+// larger than an upload may be.
+func TestRegisterUploadRefusesAClaimedDiskLargerThanTheLimit(t *testing.T) {
+	f := newUploadFixture(1 << 30)
+	file := make([]byte, 4096)
+	copy(file, []byte{'Q', 'F', 'I', 0xfb})
+	binary.BigEndian.PutUint32(file[4:8], 3)
+	binary.BigEndian.PutUint64(file[24:32], 1<<40)
+	rec, _ := f.register(t, "/api/v1/projects/platform/images", file, nil)
+	if rec.Code != http.StatusRequestEntityTooLarge || errorCode(t, rec) != "IMAGE_TOO_LARGE" {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
 }

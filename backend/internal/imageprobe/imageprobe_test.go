@@ -104,3 +104,17 @@ func TestVirtualSizeReportsHTTPErrors(t *testing.T) {
 		t.Fatalf("expected ErrUnreachable for a refused connection, got %v", err)
 	}
 }
+
+// CDI would open a qcow2's backing file inside its importer, so such an image is not taken from a URL either.
+func TestVirtualSizeRefusesQCOW2WithBackingFile(t *testing.T) {
+	header := qcow2Header(3758096384)
+	binary.BigEndian.PutUint64(header[8:16], 0x200)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(header[:32])
+	}))
+	defer server.Close()
+	if _, err := New().VirtualSize(context.Background(), server.URL+"/backed.qcow2"); !errors.Is(err, ErrUnknownFormat) {
+		t.Fatalf("expected ErrUnknownFormat, got %v", err)
+	}
+}

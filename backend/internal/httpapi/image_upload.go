@@ -126,6 +126,11 @@ func registerUpload(w http.ResponseWriter, r *http.Request, deps Dependencies, s
 		writeError(w, http.StatusBadRequest, "IMAGE_FORMAT_UNSUPPORTED", "upload qcow2, raw or iso files")
 		return
 	}
+	// The disk a qcow2 claims becomes the size of the image's volume, whatever the file's own size.
+	if deps.ImageUploadMaxBytes > 0 && size > deps.ImageUploadMaxBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "IMAGE_TOO_LARGE", "the file is larger than uploads may be")
+		return
+	}
 	if request.OSType == "" {
 		request.OSType = "linux"
 	}

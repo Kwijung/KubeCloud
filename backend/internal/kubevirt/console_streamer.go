@@ -203,6 +203,8 @@ func (s *ConsoleStreamer) ScreenInUse(vmID string) bool {
 // proxyWebSockets copies messages both ways until either side closes. clientCloseCode is evaluated when
 // closing, so a session replaced meanwhile tells its browser why.
 func proxyWebSockets(client *websocket.Conn, upstream *websocket.Conn, clientCloseCode func() int) {
+	// Keys, pointer moves and serial input are small; a larger message is read whole into memory first.
+	client.SetReadLimit(consoleReadLimit)
 	var once sync.Once
 	closeBoth := func() {
 		code := clientCloseCode()

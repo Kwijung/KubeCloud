@@ -3,6 +3,7 @@ package imageprobe
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -53,6 +54,9 @@ func (p *Prober) VirtualSize(ctx context.Context, url string) (int64, error) {
 		return 0, ErrUnknownFormat
 	}
 	if size, ok := qcow2Size(header); ok {
+		if binary.BigEndian.Uint64(header[8:16]) != 0 {
+			return 0, ErrUnknownFormat // a backing file, which the importer would open
+		}
 		return size, nil
 	}
 	// Not qcow2: a raw disk or an ISO image is as large as its file. A compressed file or another disk format
