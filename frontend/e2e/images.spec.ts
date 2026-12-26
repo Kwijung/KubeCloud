@@ -112,5 +112,7 @@ test("make an image from a stopped VM and boot a VM from it", async ({ page, req
     .poll(async () => (await (await request.get(`/api/v1/projects/${project}/vms/${copyId}/console/log`)).json()).data?.log ?? "", {
       timeout: 5 * 60 * 1000,
     })
-    .toContain("login:");
+    // The banner CirrOS prints when it has booted (console.spec.ts waits for it too). The "login:" prompt after
+    // it ends without a newline, so the boot log may not have it yet.
+    .toContain("login as 'cirros'");
 });
