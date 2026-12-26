@@ -8,15 +8,17 @@ import { projectPath, useProject } from "../app/Layout";
 import { BUSY_REFRESH_MS, isVMBusy, keys, LIST_REFRESH_MS, machineTypeMap, machineTypeName, useAllMachineTypes, useFloatingIPs, useFloatingIPsOn, useImages, useSecurityGroups, useSnapshotsOn, useVPCNetworking } from "../app/queries";
 import { fill, formatBytes, formatDateTime, formatRelative } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import { Alert, Badge, Button, Card, DescriptionList, Empty, PageHeader, Spinner, Tabs, useConfirm } from "../ui";
+import { Alert, Badge, Button, Card, DescriptionList, Empty, PageHeader, Segmented, Spinner, Tabs, useConfirm } from "../ui";
 import { AttachToThisDialog, FloatingIPStatus, useDetachFloatingIP } from "./floatingIPParts";
 import { SecurityGroupsDialog } from "./securityGroupParts";
+import { ScreenConsole } from "./screenConsoleLazy";
 import { BootLog, SerialConsole } from "./VMConsole";
 import { SnapshotsTab } from "./vmSnapshotsTab";
 import { VolumesTab } from "./vmVolumesTab";
 import { MakeImageDialog } from "./makeImageDialog";
 
 const tabValues = ["overview", "network", "volumes", "snapshots", "console", "events"] as const;
+type ConsoleView = "screen" | "serial";
 type Tab = (typeof tabValues)[number];
 
 export function VMDetail() {
@@ -34,6 +36,8 @@ export function VMDetail() {
   const images = useImages(projectId);
   const snapshotsOn = useSnapshotsOn();
   const [makingImage, setMakingImage] = useState(false);
+  // Serial by default; VMs installed from an ISO will open on the screen.
+  const [consoleView, setConsoleView] = useState<ConsoleView>("serial");
   const detail = useQuery({
     queryKey: keys.vm(projectId, vmId),
     queryFn: () => api.vm(projectId, vmId),
@@ -244,15 +248,33 @@ export function VMDetail() {
 
       {tab === "console" && (
         <div className="stack">
-          <SerialConsole
-            projectId={projectId}
-            vmId={vmId}
-            running={running}
-            onShowBootLog={() => document.getElementById("boot-log")?.scrollIntoView({ behavior: "smooth" })}
-          />
-          <div id="boot-log">
-            <BootLog projectId={projectId} vmId={vmId} running={running} />
+          <div>
+            <Segmented<ConsoleView>
+              name="console-view"
+              label={t.detailTabConsole}
+              value={consoleView}
+              onChange={setConsoleView}
+              options={[
+                { value: "screen", label: t.consoleViewScreen },
+                { value: "serial", label: t.consoleViewSerial },
+              ]}
+            />
           </div>
+          {consoleView === "screen" ? (
+            <ScreenConsole projectId={projectId} vmId={vmId} running={running} />
+          ) : (
+            <>
+              <SerialConsole
+                projectId={projectId}
+                vmId={vmId}
+                running={running}
+                onShowBootLog={() => document.getElementById("boot-log")?.scrollIntoView({ behavior: "smooth" })}
+              />
+              <div id="boot-log">
+                <BootLog projectId={projectId} vmId={vmId} running={running} />
+              </div>
+            </>
+          )}
         </div>
       )}
 

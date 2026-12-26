@@ -7,5 +7,7 @@ const devAPI = process.env.FJORD_DEV_API ?? "http://localhost:8080";
 
 export default defineConfig({
   plugins: [react()],
+  // noVNC 1.7.0 (the screen console) awaits at its top level (core/util/browser.js:152), which es2022 allows.
+  build: { target: "es2022" },
   server: { proxy: { "/api": { target: devAPI, ws: true, changeOrigin: true } } },
 });

@@ -1,0 +1,6 @@
+Fjord Cloud's console includes this third-party software.
+
+noVNC 1.7.0 (@novnc/novnc)
+  The screen console. Mozilla Public License 2.0; vendor/pako under the MIT license.
+  Source: https://github.com/novnc/noVNC/tree/v1.7.0
+  License texts: https://github.com/novnc/noVNC/blob/v1.7.0/LICENSE.txt
