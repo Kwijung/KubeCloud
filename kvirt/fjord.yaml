@@ -364,7 +364,7 @@ spec:
           value: "true"
         - name: FJORD_OVN_EXTERNAL_NETWORK
           value: ovn-vpc-external-network
-        image: ghcr.io/vldskj/fjord-api:58ce46ac3373a0feedf6806730676dc70f412bb5
+        image: ghcr.io/vldskj/fjord-api:ff7e610a89de889b85b96b713fb5354717c583dc
         imagePullPolicy: IfNotPresent
         name: api
         ports:
@@ -428,7 +428,7 @@ spec:
         app.kubernetes.io/name: fjord-web
     spec:
       containers:
-      - image: ghcr.io/vldskj/fjord-web:58ce46ac3373a0feedf6806730676dc70f412bb5
+      - image: ghcr.io/vldskj/fjord-web:ff7e610a89de889b85b96b713fb5354717c583dc
         imagePullPolicy: IfNotPresent
         name: web
         ports:
