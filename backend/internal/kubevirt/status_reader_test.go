@@ -262,3 +262,33 @@ func TestDetailReportsMissingVMStateStorage(t *testing.T) {
 		t.Fatalf("failure %q %q", detail.FailureReason, detail.FailureMessage)
 	}
 }
+
+// A CD-ROM that is still being copied holds the VM back: the detail says so, with the copy's latest warning, and a
+// final copy error fails the VM like a root disk import error does.
+func TestDetailReportsCDROMCopy(t *testing.T) {
+	vm := objectWithStatus("VirtualMachine", "Provisioning", "")
+	root := objectWithStatus("DataVolume", "", "Succeeded")
+	copying := objectWithStatus("DataVolume", "", "CloneInProgress")
+
+	detail := runtimeDetail(testVirtualMachine(), vm, nil, root, nil, nil, nil)
+	applyCDROMState(&detail, copying, []*unstructured.Unstructured{
+		warningEvent("DataVolume", "x-cdrom-0", "Pending", "exceeded quota: requested storage", 4, "2026-12-26T10:00:00Z"),
+	})
+	if detail.RuntimeStatus != "Importing" || detail.FailureReason != "CDROMNotReady" || detail.FailureMessage != "exceeded quota: requested storage" {
+		t.Fatalf("copying: %q %q %q", detail.RuntimeStatus, detail.FailureReason, detail.FailureMessage)
+	}
+
+	detail = runtimeDetail(testVirtualMachine(), vm, nil, root, nil, nil, nil)
+	applyCDROMState(&detail, copying, []*unstructured.Unstructured{
+		warningEvent("DataVolume", "x-cdrom-0", "Error", "source PVC image-x not found", 1, "2026-12-26T10:00:00Z"),
+	})
+	if detail.RuntimeStatus != "Failed" || detail.FailureReason != "CDROMFailed" || detail.FailureMessage != "source PVC image-x not found" {
+		t.Fatalf("failed: %q %q %q", detail.RuntimeStatus, detail.FailureReason, detail.FailureMessage)
+	}
+
+	detail = runtimeDetail(testVirtualMachine(), objectWithStatus("VirtualMachine", "Running", ""), nil, root, nil, nil, nil)
+	applyCDROMState(&detail, objectWithStatus("DataVolume", "", "Succeeded"), nil)
+	if detail.RuntimeStatus != "Running" || detail.FailureReason != "" {
+		t.Fatalf("copied: %q %q", detail.RuntimeStatus, detail.FailureReason)
+	}
+}
