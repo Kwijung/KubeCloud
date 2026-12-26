@@ -33,11 +33,12 @@
 audit_logs
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY
   at           timestamptz NOT NULL DEFAULT now()
-  user_id      text                 -- 없는 아이디의 로그인 실패는 NULL
-  project_id   text                 -- 프로젝트 밖의 작업은 NULL
+  user_id      text                 -- 없는 아이디의 로그인 실패는 ''
+  project_id   text                 -- 프로젝트 밖의 작업은 ''
+  project_name text                 -- 기록할 때의 이름. 프로젝트 이름은 나중에 바뀌거나 없어질 수 있다
   action       text NOT NULL        -- 메서드와 경로 틀. 예: DELETE /api/v1/projects/{projectID}/vms/{vmID}
   target_id    text                 -- 경로의 마지막 ID, 만들기는 응답의 data.id
-  status       int                  -- HTTP 상태. NULL은 끝을 기록하지 못한 것
+  status       int                  -- HTTP 상태. 0은 끝을 기록하지 못한 것
   error_code   text                 -- 예: ADMIN_REQUIRED
   count        int NOT NULL DEFAULT 1
 ```
@@ -54,7 +55,7 @@ audit_logs
 | **A. `WithAccounts` 안 한 곳에서 기록 (고른 것)** | 새 경로도 저절로 기록된다. 라우터에 닿기 전에 거절된 요청도 보인다 | 이름 같은 자세한 내용은 모른다 |
 | B. 핸들러마다 기록 | 내용이 자세하다 | 하나 빠뜨려도 모른다 |
 
-- 바꾸는 요청은 처리 전에 `status`가 빈 줄을 넣고, 끝나면 결과를 채운다. API가 도중에 죽어도 시도한 기록이 남는다.
+- 바꾸는 요청은 처리 전에 `status`가 0인 줄을 넣고, 끝나면 결과를 채운다. API가 도중에 죽어도 시도한 기록이 남는다.
 - 기록에 실패해도 요청은 처리하고 서버 로그에 남긴다. 데이터베이스가 멈추면 요청 자체도 대부분 실패한다.
 - 결과를 채울 때는 요청의 context를 쓰지 않는다. 브라우저가 연결을 끊어도 결과가 남아야 한다.
 - 응답을 감싸는 코드는 콘솔 WebSocket과 부팅 로그의 흘려보내기(Hijack, Flush)를 막지 않아야 한다.

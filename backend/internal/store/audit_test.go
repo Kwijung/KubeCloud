@@ -38,6 +38,26 @@ func TestAudit(t *testing.T) {
 	}
 	clean()
 
+	// The project's name is the one it had then.
+	if _, err := db.pool.Exec(ctx, `INSERT INTO projects (id, name, description) VALUES ('audited', 'Before', '')`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.pool.Exec(ctx, `DELETE FROM projects WHERE id = 'audited'`) })
+	refused := domain.AuditEntry{UserID: "minji", ProjectID: "audited", Action: "GET /vms", Status: 404}
+	if _, err := db.StartAudit(ctx, refused); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CountAudit(ctx, refused); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.pool.Exec(ctx, `DELETE FROM projects WHERE id = 'audited'`); err != nil {
+		t.Fatal(err)
+	}
+	if e := read(); len(e) != 2 || e[0].ProjectName != "Before" || e[1].ProjectName != "Before" {
+		t.Errorf("project name: %+v", e)
+	}
+	clean()
+
 	nobody := domain.AuditEntry{Action: "POST /login", Status: 401, ErrorCode: "LOGIN_FAILED"}
 	minji := nobody
 	minji.UserID = "minji"
