@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, Info, Play, RotateCw, Server, Square, Terminal, Trash2, TriangleAlert } from "lucide-react";
+import { CircleAlert, ImagePlus, Info, Play, RotateCw, Server, Square, Terminal, Trash2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
@@ -14,6 +14,7 @@ import { SecurityGroupsDialog } from "./securityGroupParts";
 import { BootLog, SerialConsole } from "./VMConsole";
 import { SnapshotsTab } from "./vmSnapshotsTab";
 import { VolumesTab } from "./vmVolumesTab";
+import { MakeImageDialog } from "./makeImageDialog";
 
 const tabValues = ["overview", "network", "volumes", "snapshots", "console", "events"] as const;
 type Tab = (typeof tabValues)[number];
@@ -32,6 +33,7 @@ export function VMDetail() {
   const machineTypes = useAllMachineTypes();
   const images = useImages(projectId);
   const snapshotsOn = useSnapshotsOn();
+  const [makingImage, setMakingImage] = useState(false);
   const detail = useQuery({
     queryKey: keys.vm(projectId, vmId),
     queryFn: () => api.vm(projectId, vmId),
@@ -148,6 +150,11 @@ export function VMDetail() {
             <Button icon={RotateCw} disabled={!running} loading={action.isPending && action.variables === "restart"} onClick={() => run("restart")}>
               {t.vmRestart}
             </Button>
+            {snapshotsOn && (
+              <Button icon={ImagePlus} disabled={reverting} title={reverting ? t.makeImageReverting : undefined} onClick={() => setMakingImage(true)}>
+                {t.makeImage}
+              </Button>
+            )}
             <Button
               variant="danger"
               icon={Trash2}
@@ -161,6 +168,7 @@ export function VMDetail() {
           </>
         }
       />
+      {makingImage && <MakeImageDialog projectId={projectId} vm={{ ...vm, status }} onClose={() => setMakingImage(false)} />}
       {action.isError && <Alert tone="error">{errorText(action.error)}</Alert>}
       {vm.revertError && !reverting && (
         <Alert tone="warning" title={t.revertFailedTitle}>

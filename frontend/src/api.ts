@@ -79,6 +79,12 @@ export type Image = {
   vmCount?: number; // admin listing only
   cacheStatus?: string;
   statusMessage?: string; // why the import failed
+  sourceKind: "url" | "upload" | "snapshot";
+  sourceSnapshotId?: string;
+  sourceName?: string; // "<snapshot> (<vm>)" for an image made from a snapshot; kept after the snapshot goes
+  format: "disk" | "iso";
+  firmware: "bios" | "efi";
+  progress?: number; // percent filled while importing, when known
 };
 
 export type VirtualMachine = {
@@ -354,8 +360,11 @@ export type NewVolume = { name: string; sizeGiB: number };
 
 export type CreateImageRequest = {
   name: string;
-  osType: string;
-  sourceUrl: string;
+  osType?: string; // defaults to the source VM's for a snapshot or a VM
+  source?: "url" | "snapshot" | "vm"; // url when left out
+  sourceUrl?: string;
+  snapshotId?: string; // a ready root disk snapshot
+  vmId?: string; // a stopped VM, snapshotted first
 };
 
 // Same origin by default: nginx (deployed) and the Vite dev server (npm run dev) proxy /api to the API.

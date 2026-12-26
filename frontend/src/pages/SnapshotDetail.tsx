@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Camera, History, Plus, Trash2 } from "lucide-react";
+import { Camera, History, ImagePlus, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
@@ -19,6 +19,7 @@ import {
   useSnapshotRefresh,
 } from "./snapshotParts";
 import { VolumeStatus } from "./volumeParts";
+import { MakeImageDialog } from "./makeImageDialog";
 import { Alert, Button, Card, DescriptionList, Empty, PageHeader, Spinner, useConfirm } from "../ui";
 
 export function SnapshotDetail() {
@@ -32,6 +33,7 @@ export function SnapshotDetail() {
   const volumes = useVolumes(projectId);
   const [restoring, setRestoring] = useState(false);
   const [reverting, setReverting] = useState(false);
+  const [makingImage, setMakingImage] = useState(false);
   const detail = useQuery({
     queryKey: [...keys.snapshots(projectId), snapshotId],
     queryFn: () => api.snapshot(projectId, snapshotId),
@@ -117,6 +119,16 @@ export function SnapshotDetail() {
                 {revertLabel}
               </Button>
             )}
+            {root && (
+              <Button
+                icon={ImagePlus}
+                disabled={snapshot.status !== "Ready"}
+                title={snapshot.status !== "Ready" ? t.errorSNAPSHOT_NOT_READY : undefined}
+                onClick={() => setMakingImage(true)}
+              >
+                {t.makeImage}
+              </Button>
+            )}
             <Button
               variant="danger"
               icon={Trash2}
@@ -173,6 +185,7 @@ export function SnapshotDetail() {
         </Card>
       </div>
 
+      {makingImage && <MakeImageDialog projectId={projectId} snapshot={snapshot} onClose={() => setMakingImage(false)} />}
       {reverting && (source || sourceVM) && (
         <RevertDialog projectId={projectId} volume={source} vm={sourceVM} snapshots={[snapshot]} initial={snapshot.id} onClose={() => setReverting(false)} />
       )}
