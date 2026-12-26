@@ -289,6 +289,7 @@ export type Container = Omit<ContainerInput, "securityGroupIds"> & {
 export type ConsoleCapability = {
   available: boolean;
   inUse: boolean; // another browser or client holds the serial console
+  screenInUse?: boolean; // another browser holds the screen
   message: string;
 };
 
@@ -563,6 +564,7 @@ function streamURL(path: string): string {
 }
 
 export const consoleStreamURL = (projectId: string, vmId: string) => streamURL(`${vmPath(projectId, vmId)}/console/stream`);
+export const screenStreamURL = (projectId: string, vmId: string) => streamURL(`${vmPath(projectId, vmId)}/vnc`);
 export const containerConsoleURL = (projectId: string, id: string) => streamURL(`${containerPath(projectId, id)}/console/stream`);
 
 // The API closes a console session with this code when another session takes the console over.

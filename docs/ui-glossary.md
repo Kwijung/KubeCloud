@@ -70,6 +70,8 @@
 | 컨테이너 상태 | 만드는 중, 실행 중, 다시 시작하는 중, 종료됨, 중지하는 중, 중지됨, 오류, 삭제 중 | Creating, Running, Restarting, Exited, Stopping, Stopped, Error, Deleting | |
 | 시작·중지·다시 시작 | 시작, 중지, 다시 시작 | Start, Stop, Restart | 재시작, 재부팅 |
 | 시리얼 콘솔 접속 | 콘솔 연결 | Connect console | 콘솔 열기 |
+| 가상 머신의 그래픽 화면을 보고 조작함 | 화면 | Screen | VNC, 그래픽 콘솔 |
+| 화면에 Ctrl+Alt+Del을 보냄 | Ctrl+Alt+Del 보내기 | Send Ctrl+Alt+Del | - |
 | 첫 부팅 때 만드는 로그인 계정 | 접속 계정 (cloud-init) | Login account (cloud-init) | 유저 데이터, 초기 설정 |
 | 시리얼 출력 기록 | 부팅 로그 | Boot log | 콘솔 로그 |
 | 관리자 전용 화면 묶음 | 관리 | Admin | 어드민 |

@@ -16,7 +16,7 @@ rules:
     resources: ["virtualmachines", "virtualmachineinstances"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["subresources.kubevirt.io"]
-    resources: ["virtualmachineinstances/console", "virtualmachines/start", "virtualmachines/stop", "virtualmachines/restart"]
+    resources: ["virtualmachineinstances/console", "virtualmachineinstances/vnc", "virtualmachines/start", "virtualmachines/stop", "virtualmachines/restart"]
     verbs: ["get", "update", "put"]
   - apiGroups: ["cdi.kubevirt.io"]
     resources: ["datavolumes"]
