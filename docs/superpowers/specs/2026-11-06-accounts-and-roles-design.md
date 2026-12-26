@@ -143,7 +143,7 @@ project_members
 배포에서 지킬 것:
 
 - kvirt는 main에 합치면 자동으로 배포되고 API는 `Recreate`라 새 파드가 못 뜨면 콘솔이 멈춘다. 브랜치 시험(`kvirt.sh try`)도 같은 매니페스트를 쓴다. **시험 전에** Secret `fjord-bootstrap-admin`을 먼저 만든다.
-- `deploy/kvirt/api.yaml`에 Secret 참조와 `FJORD_COOKIE_SECURE=false`를 넣는다. 로컬 실행(`go run ./cmd/api`)에 필요한 값은 README에 적는다. `deploy/kvirt`가 `deploy/dev`를 바탕으로 쓰므로 개발용 Secret은 `deploy/dev/fjord.yaml`에 넣지 않는다. kvirt의 진짜 Secret을 덮어쓴다. `deploy/dev/postgres.yaml`처럼 kustomization에 넣지 않는 파일로 둔다.
+- `deploy/dev/fjord.yaml`에 Secret 참조(없어도 되는 것으로)와 `FJORD_COOKIE_SECURE=false`를 넣는다. 로컬 실행(`go run ./cmd/api`)에 필요한 값은 README에 적는다. `deploy/kvirt`가 `deploy/dev`를 바탕으로 쓰므로 개발용 Secret은 `deploy/dev/fjord.yaml`에 넣지 않는다. kvirt의 진짜 Secret을 덮어쓴다. `deploy/dev/postgres.yaml`처럼 kustomization에 넣지 않는 파일로 둔다.
 - 브랜치 시험을 끝내는 `kvirt.sh done`은 main에 없는 테이블에 행이 있으면 거부한다(`scripts/kvirt.sh:78-102`). `admin`이 항상 있으므로 그대로는 끝낼 수 없다. 끝내기 직전에 `users`, `sessions`, `project_members`의 행을 SQL로 지운다. 공용 클러스터의 DB이므로 그때 사용자 확인을 받는다. `--force`는 다른 검사까지 건너뛰므로 쓰지 않는다. 시험 계정이 남지 않아 합친 뒤 첫 관리자가 Secret의 비밀번호로 다시 만들어진다.
 - 이전 버전으로 되돌리면 로그인이 사라지고 다시 모두에게 열린다. 테이블이 사라지는 배포는 CI가 막지만, 브랜치 시험이 끝나 main으로 돌아올 때는 그렇다.
 - 기존 프로젝트(`platform`, `data`)와 리소스는 그대로 둔다. 관리자가 사용자를 만들어 멤버로 넣는다.

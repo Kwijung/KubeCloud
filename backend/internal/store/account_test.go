@@ -89,7 +89,11 @@ func TestSessions(t *testing.T) {
 	}
 	works("b", false)
 	login("b", later)
-	if err := db.SetPassword(ctx, "minji", "new", false, "b"); err != nil {
+	if err := db.ChangePassword(ctx, "minji", "outdated", "new", "b"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("change against a hash that is not there any more: %v", err)
+	}
+	works("a", true)
+	if err := db.ChangePassword(ctx, "minji", "hash-minji", "new", "b"); err != nil {
 		t.Fatal(err)
 	}
 	works("a", false)
@@ -97,7 +101,7 @@ func TestSessions(t *testing.T) {
 	if err := db.CreateSession(ctx, "minji", "hash-minji", "c", later); !errors.Is(err, ErrNotFound) {
 		t.Errorf("login with the password from before the change: %v", err)
 	}
-	if err := db.SetPassword(ctx, "nobody", "x", true, ""); !errors.Is(err, ErrNotFound) {
+	if err := db.ResetPassword(ctx, "nobody", "x"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("password of nobody: %v", err)
 	}
 
@@ -112,6 +116,31 @@ func TestSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	works("b", false)
+}
+
+// Logins clear expired sessions while a reset ends the user's own: neither may wait for the other for ever.
+func TestLoginAndResetTogether(t *testing.T) {
+	db, ctx := accountDB(t), context.Background()
+	mustUser(t, db, "minji", "user")
+	for round := range 30 {
+		for i := range 5 {
+			if _, err := db.pool.Exec(ctx, `INSERT INTO sessions (id_hash, user_id, expires_at) VALUES ($1, 'minji', now() - interval '1 minute')`, fmt.Sprintf("old-%d-%d", round, i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		errs := make(chan error, 3)
+		for i := range 2 {
+			go func() {
+				errs <- db.CreateSession(ctx, "minji", "hash-minji", fmt.Sprintf("s-%d-%d", round, i), time.Now().Add(time.Hour))
+			}()
+		}
+		go func() { errs <- db.ResetPassword(ctx, "minji", "hash-minji") }()
+		for range 3 {
+			if err := <-errs; err != nil {
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+	}
 }
 
 func TestLastAdmin(t *testing.T) {

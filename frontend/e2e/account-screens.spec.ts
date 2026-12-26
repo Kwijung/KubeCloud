@@ -153,6 +153,17 @@ test("admin mode has a menu of its own", async ({ page }) => {
   await expect(page.getByLabel("프로젝트 선택")).toHaveValue("platform");
 });
 
+test("looking at a project in admin mode does not change the one to go back to", async ({ page }) => {
+  await serve(page, admin);
+  await page.goto("/projects/data/volumes");
+  await page.getByText("관리자 모드").click();
+  await menu(page).getByRole("link", { name: "프로젝트" }).click();
+  await page.getByRole("link", { name: "Platform" }).click();
+  await expect(page.getByRole("heading", { name: "Platform" })).toBeVisible();
+  await page.getByRole("switch", { name: "관리자 모드" }).uncheck({ force: true });
+  await expect(page).toHaveURL(/\/projects\/data$/);
+});
+
 test("a user has no admin mode", async ({ page }) => {
   await serve(page, minji);
   await page.goto("/admin/users");
@@ -195,6 +206,21 @@ test("the next one to log in sees nothing of the last", async ({ page }) => {
   await login(page, "minji");
   await expect(page).toHaveURL(/\/projects\/data$/);
   await expect(page.getByLabel("프로젝트 선택").locator("option")).toHaveText(["Data"]);
+});
+
+test("a login in another tab after the session ended shows nothing of the last user", async ({ page }) => {
+  const state = await serve(page, admin);
+  await page.goto("/projects/platform/volumes");
+  await expect(page.getByLabel("프로젝트 선택").locator("option")).toHaveText(["Data", "Platform"]);
+  state.me = null;
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page).toHaveURL(/\/login/);
+  state.me = minji;
+  // Nothing new arrives, so what is shown could only come from before.
+  state.overrides["GET /projects"] = () => ({ status: 500, code: "PROJECTS_UNAVAILABLE" });
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("button", { name: "김민지" })).toBeVisible();
+  await expect(page.getByLabel("프로젝트 선택").locator("option")).toHaveCount(0);
 });
 
 test("an ended session leads to the login", async ({ page }) => {

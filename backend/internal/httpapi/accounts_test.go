@@ -30,8 +30,8 @@ type fakeAccounts struct {
 	expires  map[string]time.Time
 	projects map[string]domain.Project
 	members  map[string][]string
-	// onLogin runs between reading the password and making the session.
-	onLogin func()
+	// onLogin and onChange run between reading the password and writing the session or the new password.
+	onLogin, onChange func()
 }
 
 const testPassword = "correct horse"
@@ -102,10 +102,19 @@ func (s *fakeAccounts) DeleteSession(_ context.Context, token string) error {
 	delete(s.sessions, token)
 	return nil
 }
-func (s *fakeAccounts) SetPassword(_ context.Context, id, hash string, must bool, keep string) error {
+func (s *fakeAccounts) ResetPassword(_ context.Context, id, hash string) error {
+	return s.setPassword(id, "", hash, true, "")
+}
+func (s *fakeAccounts) ChangePassword(_ context.Context, id, current, hash, keep string) error {
+	if s.onChange != nil {
+		s.onChange()
+	}
+	return s.setPassword(id, current, hash, false, keep)
+}
+func (s *fakeAccounts) setPassword(id, current, hash string, must bool, keep string) error {
 	defer s.locked()()
 	u, ok := s.users[id]
-	if !ok {
+	if !ok || current != "" && s.hashes[id] != current {
 		return storepkg.ErrNotFound
 	}
 	u.MustChangePassword = must
@@ -425,7 +434,7 @@ func TestLogin(t *testing.T) {
 
 func TestLoginDuringPasswordReset(t *testing.T) {
 	a := newAccountTest(t, reached, AccountOptions{})
-	a.store.onLogin = func() { _ = a.store.SetPassword(context.Background(), "member", "another", true, "") }
+	a.store.onLogin = func() { _ = a.store.ResetPassword(context.Background(), "member", "another") }
 	a.want(a.login("member", testPassword), 401, "LOGIN_FAILED")
 }
 
@@ -474,6 +483,33 @@ func TestChangePassword(t *testing.T) {
 	if w := a.login("fresh", "a new password"); w.Code != 200 {
 		t.Errorf("login: %d", w.Code)
 	}
+}
+
+func TestResetDuringPasswordChange(t *testing.T) {
+	a := newAccountTest(t, reached, AccountOptions{})
+	a.store.onChange = func() { _ = a.store.ResetPassword(context.Background(), "member", "from the admin") }
+	a.want(a.send("member", "PUT", "/api/v1/auth/password", `{"current":"`+testPassword+`","new":"a new password"}`), 400, "WRONG_PASSWORD")
+	if a.store.hashes["member"] != "from the admin" || !a.store.users["member"].MustChangePassword {
+		t.Error("the reset was undone")
+	}
+}
+
+// Failing to log in as somebody does not keep them from changing their password, but guessing it there ends too.
+func TestPasswordChangeLock(t *testing.T) {
+	a := newAccountTest(t, reached, AccountOptions{})
+	for range 10 {
+		a.login("member", "wrong password")
+	}
+	change := func(current string) *httptest.ResponseRecorder {
+		return a.send("member", "PUT", "/api/v1/auth/password", `{"current":"`+current+`","new":"a new password"}`)
+	}
+	if w := change(testPassword); w.Code != 204 {
+		t.Errorf("change while the login is locked: %d", w.Code)
+	}
+	for range 10 {
+		a.want(change("wrong password"), 400, "WRONG_PASSWORD")
+	}
+	a.want(change("a new password"), 429, "LOGIN_LOCKED")
 }
 
 func TestLongRequestsEndWithAccess(t *testing.T) {

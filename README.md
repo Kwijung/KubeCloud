@@ -202,7 +202,9 @@ Flux reverts what is changed by hand. To try a branch on this cluster, merge `ma
 ```
 
 Only one branch at a time gets the cluster; `try` refuses while another one holds it. `done` does not remove
-objects or database tables that only the branch adds, and refuses while such a table has rows.
+objects or database tables that only the branch adds, and refuses while such a table has rows. The API makes the first
+admin as soon as it starts, so a branch that adds accounts needs `DELETE FROM project_members; DELETE FROM sessions;
+DELETE FROM users;` right before `done`.
 
 To apply by hand, set `newTag` in `deploy/kvirt/kustomization.yaml` to a commit whose CI passed, then:
 
@@ -217,8 +219,8 @@ and the namespaces are not part of `deploy/kvirt`. The API reads the database pa
 `fjord-postgres`, which is only in the cluster.
 
 The API also does not start on a database without users unless the Secret `fjord-bootstrap-admin` has the first
-admin's password (10 characters or more). Make it before the first deploy with accounts, and delete it after the
-first login:
+admin's password (10 characters or more). Make it before the first deploy with accounts, also before a branch trial,
+and keep it until `main` runs with accounts and the first admin has logged in there:
 
 ```bash
 read -rs PASSWORD && printf %s "$PASSWORD" |

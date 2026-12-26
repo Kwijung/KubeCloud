@@ -119,6 +119,10 @@ func (a *accounts) createUser(w http.ResponseWriter, r *http.Request) {
 		invalidUser(w, roleRule)
 		return
 	}
+	if !a.startHashing(w, r) {
+		return
+	}
+	defer a.doneHashing()
 	password := temporaryPassword()
 	hash, err := a.hash(password)
 	if err != nil {
@@ -158,10 +162,14 @@ func (a *accounts) updateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *accounts) resetPassword(w http.ResponseWriter, r *http.Request) {
+	if !a.startHashing(w, r) {
+		return
+	}
+	defer a.doneHashing()
 	password := temporaryPassword()
 	hash, err := a.hash(password)
 	if err == nil {
-		err = a.store.SetPassword(r.Context(), chi.URLParam(r, "userID"), hash, true, "")
+		err = a.store.ResetPassword(r.Context(), chi.URLParam(r, "userID"), hash)
 	}
 	if err != nil {
 		writeAccountError(w, "reset password", err, "user")

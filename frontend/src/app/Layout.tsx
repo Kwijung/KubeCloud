@@ -78,7 +78,9 @@ export function Layout() {
   const logout = useMutation({ mutationFn: api.logout, onSuccess: () => setMe(null) });
   const health = useQuery({ queryKey: keys.health, queryFn: api.health, refetchInterval: 30000, retry: 0 });
 
-  const urlProjectId = params.projectId ?? "";
+  const adminMode = location.pathname === "/admin" || location.pathname.startsWith("/admin/");
+  // An admin page about a project is no work in that project.
+  const urlProjectId = adminMode ? "" : params.projectId ?? "";
   const remembered = lastProjectId();
   const fallbackProjectId =
     projects.data?.find((project) => project.id === remembered)?.id ?? projects.data?.[0]?.id ?? "";
@@ -91,7 +93,6 @@ export function Layout() {
     }
   }, [urlProjectId]);
 
-  const adminMode = location.pathname === "/admin" || location.pathname.startsWith("/admin/");
   if (adminMode && me.role !== "admin") {
     return <Navigate to="/" replace />;
   }
@@ -247,7 +248,7 @@ export function Layout() {
           </nav>
           <main className="content">
             {logout.isError && <Alert tone="error">{errorText(logout.error)}</Alert>}
-            {!urlProjectId || !projects.isSuccess || projects.data.some((project) => project.id === urlProjectId) || adminMode ? (
+            {!urlProjectId || !projects.isSuccess || projects.data.some((project) => project.id === urlProjectId) ? (
               <Outlet />
             ) : projects.isFetching ? (
               <Empty title={<Spinner label={t.loading} />} />

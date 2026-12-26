@@ -28,6 +28,7 @@ const (
 	rememberedFor  = 7 * 24 * time.Hour
 	passwordCost   = 12
 	accountMaxBody = 64 << 10
+	hashingWait    = 10 * time.Second
 )
 
 type AccountStore interface {
@@ -37,7 +38,8 @@ type AccountStore interface {
 	CreateSession(ctx context.Context, userID, passwordHash, tokenHash string, expiresAt time.Time) error
 	SessionUser(ctx context.Context, tokenHash string) (domain.User, error)
 	DeleteSession(ctx context.Context, tokenHash string) error
-	SetPassword(ctx context.Context, userID, passwordHash string, mustChange bool, keepSession string) error
+	ResetPassword(ctx context.Context, userID, passwordHash string) error
+	ChangePassword(ctx context.Context, userID, currentHash, passwordHash, keepSession string) error
 	ListUsers(ctx context.Context) ([]domain.User, error)
 	CreateUser(ctx context.Context, user domain.User, passwordHash string, projectIDs []string) (domain.User, error)
 	UpdateUser(ctx context.Context, id string, update domain.UserUpdate) (domain.User, error)
@@ -68,7 +70,10 @@ type accounts struct {
 	own     http.Handler
 	store   AccountStore
 	options AccountOptions
-	lock    *loginLock
+	// lock counts failed logins, and changeLock wrong current passwords: who fails to log in as somebody must not
+	// keep them from changing their password.
+	lock       *loginLock
+	changeLock *loginLock
 	// hashing limits how many passwords are checked at once, as each takes a core for a good part of a second.
 	hashing chan struct{}
 	// nobody is checked against when there is no such user, so that the answer takes as long.
@@ -93,8 +98,9 @@ func WithAccounts(api http.Handler, store AccountStore, options AccountOptions) 
 	}
 	a := &accounts{
 		api: api, store: store, options: options, nobody: nobody,
-		lock:    &loginLock{now: options.Now, ids: map[string]loginAttempts{}},
-		hashing: make(chan struct{}, 4),
+		lock:       newLoginLock(options.Now),
+		changeLock: newLoginLock(options.Now),
+		hashing:    make(chan struct{}, 4),
 	}
 	router := chi.NewRouter()
 	router.Post("/api/v1/auth/login", a.login)
@@ -262,19 +268,28 @@ func readAccountBody(w http.ResponseWriter, r *http.Request, into any) bool {
 	return true
 }
 
-func (a *accounts) matches(ctx context.Context, hash []byte, password string) bool {
+// startHashing waits for a turn to check or make a password, and answers and returns false when there is none soon.
+// Every turn has to be ended with doneHashing.
+func (a *accounts) startHashing(w http.ResponseWriter, r *http.Request) bool {
+	timeout := time.NewTimer(hashingWait)
+	defer timeout.Stop()
 	select {
 	case a.hashing <- struct{}{}:
-	case <-ctx.Done():
-		return false
+		return true
+	case <-timeout.C:
+	case <-r.Context().Done():
 	}
-	defer func() { <-a.hashing }()
+	writeError(w, http.StatusServiceUnavailable, "LOGIN_BUSY", "too many logins at the moment, try again shortly")
+	return false
+}
+
+func (a *accounts) doneHashing() { <-a.hashing }
+
+func matches(hash []byte, password string) bool {
 	return bcrypt.CompareHashAndPassword(hash, []byte(password)) == nil
 }
 
 func (a *accounts) hash(password string) (string, error) {
-	a.hashing <- struct{}{}
-	defer func() { <-a.hashing }()
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), a.options.Cost)
 	return string(hash), err
 }
@@ -299,6 +314,11 @@ func (a *accounts) login(w http.ResponseWriter, r *http.Request) {
 		failed() // there is no such user, and the lock need not remember it
 		return
 	}
+	// The turn comes first, so that no more IDs are remembered than passwords can be checked.
+	if !a.startHashing(w, r) {
+		return
+	}
+	defer a.doneHashing()
 	if !a.lock.try(request.ID) {
 		loginLocked(w)
 		return
@@ -312,7 +332,7 @@ func (a *accounts) login(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		known = a.nobody
 	}
-	if !a.matches(r.Context(), known, request.Password) || err != nil || user.Disabled {
+	if !matches(known, request.Password) || err != nil || user.Disabled {
 		failed()
 		return
 	}
@@ -382,27 +402,38 @@ func (a *accounts) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Whoever finds a browser left open could guess here as well.
-	if !a.lock.try(account.user.ID) {
+	if !a.startHashing(w, r) {
+		return
+	}
+	defer a.doneHashing()
+	if !a.changeLock.try(account.user.ID) {
 		loginLocked(w)
 		return
 	}
-	_, hash, err := a.store.GetLogin(r.Context(), account.user.ID)
+	_, current, err := a.store.GetLogin(r.Context(), account.user.ID)
 	if err != nil {
 		accountsUnavailable(w, "read user", err)
 		return
 	}
-	if !a.matches(r.Context(), []byte(hash), request.Current) {
+	wrong := func() {
 		writeError(w, http.StatusBadRequest, "WRONG_PASSWORD", "the current password is wrong")
+	}
+	if !matches([]byte(current), request.Current) {
+		wrong()
 		return
 	}
-	a.lock.succeeded(account.user.ID)
+	a.changeLock.succeeded(account.user.ID)
 	if request.New == request.Current {
 		writeError(w, http.StatusBadRequest, "SAME_PASSWORD", "the new password is the current one")
 		return
 	}
-	hash, err = a.hash(request.New)
+	hash, err := a.hash(request.New)
 	if err == nil {
-		err = a.store.SetPassword(r.Context(), account.user.ID, hash, false, account.tokenHash)
+		err = a.store.ChangePassword(r.Context(), account.user.ID, current, hash, account.tokenHash)
+	}
+	if errors.Is(err, storepkg.ErrNotFound) {
+		wrong() // an admin reset it meanwhile, and that stands
+		return
 	}
 	if err != nil {
 		accountsUnavailable(w, "change password", err)

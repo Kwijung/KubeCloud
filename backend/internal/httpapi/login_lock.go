@@ -22,6 +22,10 @@ type loginAttempts struct {
 	until time.Time // when the count starts over
 }
 
+func newLoginLock(now func() time.Time) *loginLock {
+	return &loginLock{now: now, ids: map[string]loginAttempts{}}
+}
+
 // try counts an attempt before the password is checked, so that attempts at the same time count too. It is false
 // when there were too many.
 func (l *loginLock) try(id string) bool {

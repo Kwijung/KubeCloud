@@ -99,10 +99,13 @@ func (p *Postgres) GetLogin(ctx context.Context, id string) (domain.User, string
 // CreateSession logs a user in. passwordHash is what the password was checked against: when the password was
 // changed or the user disabled since, there is no session and the answer is ErrNotFound.
 func (p *Postgres) CreateSession(ctx context.Context, userID, passwordHash, tokenHash string, expiresAt time.Time) error {
+	// On its own and past what others hold: in the transaction below it would lock sessions before the user, the other
+	// way round than SetPassword.
+	if _, err := p.pool.Exec(ctx, `
+DELETE FROM sessions WHERE id_hash IN (SELECT id_hash FROM sessions WHERE expires_at <= now() FOR UPDATE SKIP LOCKED)`); err != nil {
+		return err
+	}
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE expires_at <= now()`); err != nil {
-			return err
-		}
 		// The update locks the user, so a reset under way either comes first and changes the hash, or comes after and
 		// deletes this session.
 		tag, err := tx.Exec(ctx, `UPDATE users SET last_login_at = now() WHERE id = $1 AND password_hash = $2 AND NOT disabled`, userID, passwordHash)
@@ -130,10 +133,21 @@ func (p *Postgres) DeleteSession(ctx context.Context, tokenHash string) error {
 	return err
 }
 
-// SetPassword also ends the user's sessions, except keepSession.
-func (p *Postgres) SetPassword(ctx context.Context, userID, passwordHash string, mustChange bool, keepSession string) error {
+// ResetPassword gives a user a password they have to change, and ends their sessions.
+func (p *Postgres) ResetPassword(ctx context.Context, userID, passwordHash string) error {
+	return p.setPassword(ctx, userID, nil, passwordHash, true, "")
+}
+
+// ChangePassword is for a user who knows the current password, whose hash is currentHash. When that was changed
+// since, as by a reset, the answer is ErrNotFound. Of the user's sessions only keepSession stays.
+func (p *Postgres) ChangePassword(ctx context.Context, userID, currentHash, passwordHash, keepSession string) error {
+	return p.setPassword(ctx, userID, &currentHash, passwordHash, false, keepSession)
+}
+
+func (p *Postgres) setPassword(ctx context.Context, userID string, currentHash *string, passwordHash string, mustChange bool, keepSession string) error {
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, must_change_password = $3 WHERE id = $1`, userID, passwordHash, mustChange)
+		tag, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, must_change_password = $3
+WHERE id = $1 AND ($4::text IS NULL OR password_hash = $4)`, userID, passwordHash, mustChange, currentHash)
 		if err != nil {
 			return err
 		}

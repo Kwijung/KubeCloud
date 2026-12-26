@@ -19,6 +19,7 @@ export function createQueryClient(): QueryClient {
     }
     if (error.code === "LOGIN_REQUIRED") {
       client.setQueryData(keys.me, null);
+      forgetData(client); // the next login may be somebody else, in another tab
     } else if (error.code === "PASSWORD_CHANGE_REQUIRED" || error.code === "ADMIN_REQUIRED") {
       void client.invalidateQueries({ queryKey: keys.me });
     } else if (error.code === "PROJECT_NOT_FOUND") {
@@ -52,7 +53,8 @@ export function useMe() {
       }
       return me;
     },
-    staleTime: 30000,
+    // Nobody may have become somebody in another tab.
+    staleTime: (query) => (query.state.data ? 30000 : 0),
   });
 }
 
