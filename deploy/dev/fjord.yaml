@@ -259,6 +259,12 @@ spec:
           ports:
             - name: http
               containerPort: 80
+            - name: https
+              containerPort: 443
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/nginx/tls
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /
@@ -268,6 +274,12 @@ spec:
             requests:
               cpu: 20m
               memory: 32Mi
+      volumes:
+        # Without this Secret (type kubernetes.io/tls) the console is served over HTTP only.
+        - name: tls
+          secret:
+            secretName: fjord-web-tls
+            optional: true
 ---
 apiVersion: v1
 kind: Service
@@ -283,3 +295,8 @@ spec:
       port: 80
       targetPort: http
       nodePort: 30080
+    # Refuses connections while there is no certificate.
+    - name: https
+      port: 443
+      targetPort: https
+      nodePort: 30443
