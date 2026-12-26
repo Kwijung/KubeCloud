@@ -39,6 +39,7 @@ func (s *KubernetesSync) removeLateWorkers(ctx context.Context, k domain.Kuberne
 	ctx, cancel := context.WithTimeout(ctx, kubernetesWorkersTimeout)
 	defer cancel()
 	var errs []error
+	silent := false
 	for _, w := range k.Workers {
 		if w.DeletingAt.IsZero() || time.Since(w.DeletingAt) < domain.KubernetesDrainTimeout {
 			continue
@@ -50,11 +51,17 @@ func (s *KubernetesSync) removeLateWorkers(ctx context.Context, k domain.Kuberne
 		if w.Joined {
 			// Kubernetes waits for the pods of a node without a machine until the node goes too, so this is tried
 			// for a while.
-			nodeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			err := s.k.Tenants.DeleteNode(nodeCtx, k.ID, w.ID)
-			cancel()
-			if err != nil && time.Since(w.DeletingAt) < 2*domain.KubernetesDrainTimeout {
+			var err error
+			if !silent {
+				nodeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				err = s.k.Tenants.DeleteNode(nodeCtx, k.ID, w.ID)
+				cancel()
+			}
+			if err != nil {
+				silent = true // the others would only cost time in this round
 				errs = append(errs, tenantError(err))
+			}
+			if silent && time.Since(w.DeletingAt) < 2*domain.KubernetesDrainTimeout {
 				continue
 			}
 		}

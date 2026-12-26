@@ -190,6 +190,23 @@ func TestKubernetesUsersCannotKeepAWorker(t *testing.T) {
 	}
 }
 
+func TestKubernetesSilentClusterIsAskedOncePerRound(t *testing.T) {
+	f := newKubernetesFixture(t).up()
+	late := time.Now().Add(-domain.KubernetesDrainTimeout)
+	for _, id := range []string{"w1", "w2", "w3"} {
+		f.k.vms[id] = "v1.36.0"
+		f.k.clusters[0].Workers = append(f.k.clusters[0].Workers, domain.KubernetesWorker{ID: id, Joined: true, DeletingAt: late})
+	}
+	f.k.states["k8s-prod"].Ready = false
+	f.k.tenantErr = errors.New("timeout")
+	f.wantWorkerCalls("all vms go", "unvm w1", "unnode w1", "unvm w2", "unvm w3")
+	if len(f.k.clusters[0].Workers) != 3 {
+		t.Error("the nodes are given up at once")
+	}
+	f.k.tenantErr = nil
+	f.wantWorkerCalls("it answers again", "unvm w1", "unnode w1", "forget w1", "unvm w2", "unnode w2", "forget w2", "unvm w3", "unnode w3", "forget w3")
+}
+
 func TestKubernetesPodNetworkIsMadeOnce(t *testing.T) {
 	f := newKubernetesFixture(t).up()
 	f.k.networkErr = errors.New("a webhook says no")
