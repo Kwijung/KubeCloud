@@ -208,6 +208,14 @@ starts only after a backup is written to the volume `fjord-postgres-backup`; the
 and the namespaces are not part of `deploy/kvirt`. The API reads the database password from the Secret
 `fjord-postgres`, which is only in the cluster.
 
+VMs that boot with UEFI (Windows ones, installed from an ISO or made from such an image) keep their firmware
+variables and TPM in a volume KubeVirt makes. KubeVirt needs a storage class for it in its own settings, which
+are not part of `deploy/kvirt`; without one, and without a default storage class, it refuses such a VM:
+
+```bash
+kubectl -n kubevirt patch kubevirt kubevirt --type merge -p '{"spec":{"configuration":{"vmStateStorageClass":"kvirt"}}}'
+```
+
 ## Test Cluster Development
 
 The current test cluster runs on `cloudia@192.168.160.81`. Dev-only cluster
