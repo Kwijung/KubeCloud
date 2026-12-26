@@ -1,6 +1,7 @@
 package kubevirt
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net/http"
@@ -62,6 +63,11 @@ func (s *ConsoleStreamer) StreamVirtualMachineConsole(w http.ResponseWriter, r *
 	}
 	defer client.Close()
 	defer upstream.Close()
+	// A hijacked connection does not end with its request, which is cancelled when the user loses access.
+	defer context.AfterFunc(r.Context(), func() {
+		_ = client.Close()
+		_ = upstream.Close()
+	})()
 	proxyWebSockets(client, upstream, session.closeCode)
 	return nil
 }

@@ -5,13 +5,15 @@
 #   kubectl apply -k deploy/kvirt
 #
 # The repository is public: the database password is only in the cluster, in the Secret fjord-postgres.
-# Do not apply deploy/dev/postgres.yaml here, which would set that Secret back to the dev password.
+# Do not apply deploy/dev/postgres.yaml here, which would set that Secret back to the dev password, nor
+# deploy/dev/bootstrap-admin.yaml.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../dev
   - backup.yaml
   - containers.yaml
+  - storageprofile.yaml
 images:
   - name: localhost/fjord-api
     newName: ghcr.io/vldskj/fjord-api

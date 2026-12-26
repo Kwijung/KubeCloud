@@ -285,11 +285,13 @@ export function Tabs<T extends string>({
 export function Modal({
   title,
   onClose,
+  persistent,
   children,
   footer,
 }: {
   title: ReactNode;
   onClose: () => void;
+  persistent?: boolean; // Esc and a click beside it do not close it
   children: ReactNode;
   footer?: ReactNode;
 }) {
@@ -297,7 +299,7 @@ export function Modal({
   const titleId = useId();
   // Esc calls the latest onClose, which may refuse to close (while saving, say).
   const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  closeRef.current = persistent ? () => {} : onClose;
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const first = ref.current?.querySelector<HTMLElement>("input, select, textarea, button:not(.modal-close)");
@@ -316,13 +318,15 @@ export function Modal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
-    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && !persistent && onClose()}>
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={ref} tabIndex={-1}>
         <header className="modal-header">
           <h2 id={titleId}>{title}</h2>
-          <button type="button" className="icon-btn icon-btn-ghost modal-close" aria-label="close" onClick={onClose}>
-            <X size={16} aria-hidden />
-          </button>
+          {!persistent && (
+            <button type="button" className="icon-btn icon-btn-ghost modal-close" aria-label="close" onClick={onClose}>
+              <X size={16} aria-hidden />
+            </button>
+          )}
         </header>
         <div className="modal-body">{children}</div>
         {footer && <footer className="modal-footer">{footer}</footer>}

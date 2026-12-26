@@ -19,6 +19,8 @@ type fakeCatalogStore struct {
 	projects        []domain.Project
 	machineTypes    []domain.MachineType
 	images          []domain.Image
+	vmImageOS       string
+	vmImageFirmware string
 	vms             []domain.VirtualMachine
 	createdPlan     domain.VirtualMachineProvisioningPlan
 	createInputs    []domain.CreateVirtualMachineInput

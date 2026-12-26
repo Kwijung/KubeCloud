@@ -21,6 +21,11 @@
   border-bottom: 1px solid var(--c-border);
 }
 
+/* The strip says that what is done here is for everybody. */
+.topbar-admin {
+  box-shadow: inset 0 3px 0 var(--c-warning);
+}
+
 .topbar-left,
 .topbar-right {
   display: flex;
@@ -98,10 +103,6 @@
   font-weight: 600;
   color: var(--c-text-3);
   letter-spacing: 0.04em;
-}
-
-.nav-section-admin {
-  color: var(--c-warning);
 }
 
 .nav-item {
@@ -765,4 +766,25 @@
 
 .cell-nowrap {
   white-space: nowrap;
+}
+
+/* Login and password change, outside the shell */
+.auth-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  padding: 12vh 16px 32px;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 400px;
+  padding: 28px;
+}
+
+.auth-card h1 {
+  margin: 0 0 20px;
+  font-size: 22px;
 }

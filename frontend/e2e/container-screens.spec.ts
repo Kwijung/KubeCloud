@@ -36,6 +36,9 @@ async function serve(page: Page, containers: Fields[], health: Record<string, bo
     if (path === "/health") {
       return route.fulfill({ json: { status: "ok", vpcNetworking: true, publicSubnets: true, floatingIps: true, containers: true, ...health } });
     }
+    if (path === "/auth/me") {
+      return reply({ id: "minji", displayName: "김민지", role: "user", mustChangePassword: false });
+    }
     if (path === "/projects") {
       return reply([{ id: "p", name: "Platform" }]);
     }

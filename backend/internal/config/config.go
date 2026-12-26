@@ -11,10 +11,16 @@ import (
 )
 
 type Config struct {
-	Addr                       string
-	Version                    string
-	DatabaseURL                string
-	CORSOrigin                 string
+	Addr        string
+	Version     string
+	DatabaseURL string
+	CORSOrigin  string
+	// BootstrapAdminPassword is the first admin's, read only while there are no users. It has to be changed at login,
+	// unless BootstrapAdminKeepPassword is on, which also allows a short one. That is for development only.
+	BootstrapAdminPassword     string
+	BootstrapAdminKeepPassword bool
+	// CookieSecure keeps browsers from sending the session over plain HTTP. Turn it off only where there is no HTTPS.
+	CookieSecure               bool
 	KubeVirtEnabled            bool
 	KubeconfigPath             string
 	KubeVirtNamespace          string
@@ -69,6 +75,9 @@ func Load() Config {
 		Version:                    env("FJORD_VERSION", "dev"),
 		DatabaseURL:                env("DATABASE_URL", "postgres://fjord:fjord@localhost:5432/fjord?sslmode=disable"),
 		CORSOrigin:                 env("FJORD_CORS_ORIGIN", "http://localhost:5173"),
+		BootstrapAdminPassword:     env("FJORD_BOOTSTRAP_ADMIN_PASSWORD", ""),
+		BootstrapAdminKeepPassword: env("FJORD_BOOTSTRAP_ADMIN_KEEP_PASSWORD", "false") == "true",
+		CookieSecure:               env("FJORD_COOKIE_SECURE", "true") != "false",
 		KubeVirtEnabled:            env("FJORD_KUBEVIRT_ENABLED", "false") == "true",
 		KubeconfigPath:             env("KUBECONFIG", ""),
 		KubeVirtNamespace:          env("FJORD_KUBEVIRT_NAMESPACE", "fjord-vms"),

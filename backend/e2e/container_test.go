@@ -424,7 +424,12 @@ func TestContainers(t *testing.T) {
 // logs returns the log of a container as it is.
 func (c containers) logs(id string) (int, string) {
 	c.t.Helper()
-	resp, err := apiClient.Get(c.api + c.base + "/containers/" + id + "/logs")
+	req, err := http.NewRequest(http.MethodGet, c.api+c.base+"/containers/"+id+"/logs", nil)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	req.AddCookie(c.session)
+	resp, err := apiClient.Do(req)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -445,6 +450,7 @@ func (c containers) follow(id string) <-chan string {
 	if err != nil {
 		c.t.Fatal(err)
 	}
+	req.AddCookie(c.session)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		c.t.Fatalf("follow the log: %v %v", resp, err)

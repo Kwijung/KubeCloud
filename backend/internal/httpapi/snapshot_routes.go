@@ -372,6 +372,15 @@ func registerSnapshotRoutes(router chi.Router, store Store, provisioner Provisio
 			writeError(w, http.StatusConflict, "SNAPSHOT_IN_USE", "virtual machine "+revertingVMs[0].Name+" is being reverted to this snapshot")
 			return
 		}
+		filling, err := store.ListImagesFillingFrom(r.Context(), projectID, id)
+		if err != nil {
+			writeSnapshotError(w, err)
+			return
+		}
+		if len(filling) > 0 {
+			writeError(w, http.StatusConflict, "SNAPSHOT_IN_USE", "image "+filling[0].Name+" is still being made from this snapshot")
+			return
+		}
 		made, err := store.ListVolumesFromSnapshot(r.Context(), projectID, id)
 		if err != nil {
 			writeSnapshotError(w, err)

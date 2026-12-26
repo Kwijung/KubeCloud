@@ -265,6 +265,11 @@ func runtimeStatus(vm *unstructured.Unstructured, vmi *unstructured.Unstructured
 	}
 	vmStatus := statusField(vm, "printableStatus")
 	vmiPhase := statusField(vmi, "phase")
+	// A DataVolume CDI has not started yet has no volume, and KubeVirt says ErrorPvcNotFound until it has
+	// (kubevirt v1.9.1 pkg/virt-controller/watch/vmi/datavolumes.go:130). The disk is still coming.
+	if vmStatus == "ErrorPvcNotFound" && dv != nil && dvPhase == "" {
+		return "Importing"
+	}
 	if strings.Contains(strings.ToLower(vmStatus), "error") || strings.Contains(strings.ToLower(vmStatus), "failed") {
 		return "Failed"
 	}

@@ -72,9 +72,27 @@ func TestBuildResourcesClonesAReadyImageCache(t *testing.T) {
 }
 
 type fakeImageCacheStore struct {
-	images  []domain.Image
-	states  map[string]domain.ImageCacheState
-	deleted map[string]bool // images deleted while the reconciler worked
+	images   []domain.Image
+	states   map[string]domain.ImageCacheState
+	deleted  map[string]bool // images deleted while the reconciler worked
+	progress map[string]*int
+}
+
+func (s *fakeImageCacheStore) SetImageProgress(_ context.Context, id string, progress *int) error {
+	if s.progress == nil {
+		s.progress = map[string]*int{}
+	}
+	s.progress[id] = progress
+	return nil
+}
+
+type fakeSnapState struct{ exists, ready, failed bool }
+
+type fakeSnapshotSource map[string]fakeSnapState
+
+func (f fakeSnapshotSource) SnapshotState(_ context.Context, _ string, id string) (bool, bool, bool, error) {
+	s := f[id]
+	return s.exists, s.ready, s.failed, nil
 }
 
 func (s *fakeImageCacheStore) ListImagesWithCache(context.Context) ([]domain.Image, error) {
@@ -169,7 +187,7 @@ func TestImageCacheReconcile(t *testing.T) {
 		cacheObject("cdi.kubevirt.io/v1beta1", "DataVolume", "image-orphan", "uid-orphan", "https://example.com/orphan", nil),
 	)
 	applier := &recordingApplier{}
-	cache := NewImageCache("fjord-vms", "kv", "ReadWriteMany", applier, NewStatusReader("fjord-vms", "kv", client), store)
+	cache := NewImageCache("fjord-vms", "kv", "ReadWriteMany", applier, NewStatusReader("fjord-vms", "kv", client), store, fakeSnapshotSource{})
 
 	if err := cache.ReconcileOnce(context.Background()); err != nil {
 		t.Fatalf("reconcile: %v", err)
@@ -218,5 +236,151 @@ func TestImageCacheReconcile(t *testing.T) {
 	}
 	if deleted["DataVolume/image-done"] || deleted["DataVolume/image-reregistered"] {
 		t.Errorf("caches in use must stay, deleted %v", deleted)
+	}
+}
+
+func snapshotImage(id, snapshotID, status, cacheStatus string) domain.Image {
+	size := int64(10) << 30
+	return domain.Image{ID: id, ProjectID: "platform", Status: status, CacheStatus: cacheStatus, CacheVolume: domain.ImageCacheVolumeName(id),
+		SourceKind: domain.ImageSourceSnapshot, SourceSnapshotID: snapshotID, VirtualSizeBytes: &size, MinRootDiskBytes: &size}
+}
+
+func TestSnapshotImageCacheClonesTheSnapshot(t *testing.T) {
+	dv := BuildImageCacheDataVolume("fjord-vms", "kvirt", "ReadWriteMany", snapshotImage("platform-web", "snap-1", "Importing", domain.ImageCachePending))
+	spec := dv["spec"].(map[string]any)
+	source := spec["source"].(map[string]any)
+	snap, ok := source["snapshot"].(map[string]any)
+	if !ok || snap["namespace"] != "fjord-vms" || snap["name"] != SnapshotName("snap-1") || len(source) != 1 {
+		t.Fatalf("source %#v", source)
+	}
+	if got := spec["pvc"].(map[string]any)["resources"].(map[string]any)["requests"].(map[string]any)["storage"]; got != "10Gi" {
+		t.Fatalf("a 10 GiB root disk's image cache must be 10 GiB, got %v", got)
+	}
+	if got := dv["metadata"].(map[string]any)["annotations"].(map[string]any)["fjord-cloud.io/source-url"]; got != "snapshot:snap-1" {
+		t.Fatalf("source annotation %v", got)
+	}
+}
+
+func reconcileSnapshotImages(t *testing.T, snapshots fakeSnapshotSource, images []domain.Image, objects ...runtime.Object) (*fakeImageCacheStore, *recordingApplier) {
+	t.Helper()
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			{Version: "v1", Resource: "events"}:                                     "EventList",
+			{Group: "cdi.kubevirt.io", Version: "v1beta1", Resource: "datavolumes"}: "DataVolumeList",
+			{Version: "v1", Resource: "persistentvolumeclaims"}:                     "PersistentVolumeClaimList",
+		}, objects...)
+	store := &fakeImageCacheStore{images: images}
+	applier := &recordingApplier{}
+	cache := NewImageCache("fjord-vms", "kv", "ReadWriteMany", applier, NewStatusReader("fjord-vms", "kv", client), store, snapshots)
+	if err := cache.ReconcileOnce(context.Background()); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	return store, applier
+}
+
+func TestSnapshotImageWaitsForItsSnapshot(t *testing.T) {
+	store, applier := reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true}},
+		[]domain.Image{snapshotImage("platform-wait", "snap-1", "Importing", domain.ImageCachePending)})
+	if len(applier.resources) != 0 || len(store.states) != 0 {
+		t.Fatalf("applied %v, states %v", applier.resources, store.states)
+	}
+}
+
+func TestSnapshotImageFailsWhenItsSnapshotFailed(t *testing.T) {
+	store, applier := reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true, failed: true}, "snap-2": {}},
+		[]domain.Image{
+			snapshotImage("platform-failed", "snap-1", "Importing", domain.ImageCachePending),
+			snapshotImage("platform-nosnap", "snap-2", "Importing", domain.ImageCachePending),
+		})
+	for _, id := range []string{"platform-failed", "platform-nosnap"} {
+		if got := store.states[id]; got.Status != "Failed" || got.CacheStatus != domain.ImageCacheFailed || got.StatusMessage == "" {
+			t.Errorf("%s: %#v", id, got)
+		}
+	}
+	if len(applier.resources) != 0 {
+		t.Fatalf("applied %v", applier.resources)
+	}
+}
+
+func TestSnapshotImageStartsWhenItsSnapshotIsReady(t *testing.T) {
+	store, applier := reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true, ready: true}},
+		[]domain.Image{snapshotImage("platform-go", "snap-1", "Importing", domain.ImageCachePending)})
+	if got := store.states["platform-go"]; got.CacheStatus != domain.ImageCacheImporting || got.Status != "Importing" {
+		t.Fatalf("%#v", got)
+	}
+	if len(applier.resources) != 1 {
+		t.Fatalf("applied %v", applier.resources)
+	}
+}
+
+func TestLostSnapshotImageCacheRefillsFromTheSnapshot(t *testing.T) {
+	store, applier := reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true, ready: true}},
+		[]domain.Image{snapshotImage("platform-lost", "snap-1", "Ready", domain.ImageCacheReady)})
+	// Importing again: VMs cannot be made from it meanwhile, as it has no URL to download instead.
+	if got := store.states["platform-lost"]; got.CacheStatus != domain.ImageCacheImporting || got.Status != "Importing" {
+		t.Fatalf("%#v", got)
+	}
+	if len(applier.resources) != 1 {
+		t.Fatalf("applied %v", applier.resources)
+	}
+}
+
+func TestLostSnapshotImageCacheFailsWithoutTheSnapshot(t *testing.T) {
+	store, applier := reconcileSnapshotImages(t, fakeSnapshotSource{},
+		[]domain.Image{snapshotImage("platform-gone", "snap-1", "Ready", domain.ImageCacheReady)})
+	if got := store.states["platform-gone"]; got.Status != "Failed" || got.CacheStatus != domain.ImageCacheFailed || got.StatusMessage != "이미지 데이터가 사라졌습니다" {
+		t.Fatalf("%#v", got)
+	}
+	if len(applier.resources) != 0 {
+		t.Fatalf("applied %v", applier.resources)
+	}
+}
+
+func TestImageCacheRecordsProgress(t *testing.T) {
+	image := snapshotImage("platform-prog", "snap-1", "Importing", domain.ImageCacheImporting)
+	dv := cacheObject("cdi.kubevirt.io/v1beta1", "DataVolume", image.CacheVolume, "uid-prog", "snapshot:snap-1",
+		map[string]any{"phase": "CloneInProgress", "progress": "42.5%"})
+	store, _ := reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true, ready: true}}, []domain.Image{image}, dv)
+	if p := store.progress["platform-prog"]; p == nil || *p != 42 {
+		t.Fatalf("progress %v", p)
+	}
+	// Done: the progress is cleared.
+	forty := 42
+	image.Progress = &forty
+	done := cacheObject("cdi.kubevirt.io/v1beta1", "DataVolume", image.CacheVolume, "uid-prog", "snapshot:snap-1", map[string]any{"phase": "Succeeded", "progress": "100.0%"})
+	store, _ = reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true, ready: true}}, []domain.Image{image}, done)
+	if p, written := store.progress["platform-prog"]; !written || p != nil {
+		t.Fatalf("progress after done %v (written %v)", p, written)
+	}
+}
+
+func TestFailedRefillFailsASnapshotImage(t *testing.T) {
+	image := snapshotImage("platform-refill", "snap-1", "Importing", domain.ImageCacheImporting)
+	dv := cacheObject("cdi.kubevirt.io/v1beta1", "DataVolume", image.CacheVolume, "uid-refill", "snapshot:snap-1", map[string]any{"phase": "Failed"})
+	store, _ := reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true, ready: true}}, []domain.Image{image}, dv)
+	if got := store.states["platform-refill"]; got.Status != "Failed" || got.CacheStatus != domain.ImageCacheFailed {
+		t.Fatalf("%#v", got)
+	}
+}
+
+// A snapshot image Ready before its cache was lost fails, not stays Ready, when the refill cannot start.
+func TestSnapshotImageFailsWhenItsSnapshotFailsDuringARefill(t *testing.T) {
+	image := snapshotImage("platform-refail", "snap-1", "Ready", domain.ImageCachePending)
+	store, _ := reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true, failed: true}}, []domain.Image{image})
+	if got := store.states["platform-refail"]; got.Status != "Failed" || got.CacheStatus != domain.ImageCacheFailed {
+		t.Fatalf("%#v", got)
+	}
+}
+
+// CDI copies the target's labels and annotations to the temporary volumes of a snapshot clone
+// (tmp-pvc-<uid>, tmp-source-pvc-<uid>). They are not orphan caches: deleting them restarts the clone forever.
+func TestOrphanSweepLeavesCDITemporaryCloneVolumes(t *testing.T) {
+	image := snapshotImage("platform-web", "snap-1", "Importing", domain.ImageCacheImporting)
+	dv := cacheObject("cdi.kubevirt.io/v1beta1", "DataVolume", image.CacheVolume, "uid-dv", "snapshot:snap-1", map[string]any{"phase": "CloneInProgress"})
+	tmp := cacheObject("v1", "PersistentVolumeClaim", "tmp-pvc-0f05f62f", "uid-tmp", "snapshot:snap-1", nil)
+	tmpSource := cacheObject("v1", "PersistentVolumeClaim", "tmp-source-pvc-0f05f62f", "uid-tmp-source", "snapshot:snap-1", nil)
+	_, applier := reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true, ready: true}}, []domain.Image{image}, dv, tmp, tmpSource)
+	if len(applier.deletedResources) != 0 {
+		t.Fatalf("deleted %v", applier.deletedResources)
 	}
 }

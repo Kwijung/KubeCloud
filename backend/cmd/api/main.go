@@ -26,6 +26,9 @@ func main() {
 	if err := db.ApplySchema(ctx); err != nil {
 		log.Fatalf("database schema setup failed: %v", err)
 	}
+	if err := httpapi.EnsureFirstAdmin(ctx, db, cfg.BootstrapAdminPassword, cfg.BootstrapAdminKeepPassword); err != nil {
+		log.Fatalf("first admin: %v", err)
+	}
 
 	reservedCIDRs, err := cfg.ReservedPrefixes()
 	if err != nil {
@@ -51,7 +54,8 @@ func main() {
 		if err != nil {
 			log.Fatalf("kubevirt boot log reader setup failed: %v", err)
 		}
-		imageCache := kubevirt.NewImageCache(cfg.KubeVirtNamespace, cfg.KubeVirtStorageClassName, cfg.KubeVirtDiskAccessMode, applier, statusReader, db)
+		imageCache := kubevirt.NewImageCache(cfg.KubeVirtNamespace, cfg.KubeVirtStorageClassName, cfg.KubeVirtDiskAccessMode, applier, statusReader, db,
+			httpapi.NewImageSnapshotSource(db, statusReader))
 		go imageCache.Run(context.Background(), 15*time.Second)
 		provisioner := kubevirt.NewProvisioner(cfg.KubeVirtNamespace, cfg.KubeVirtStorageClassName, applier)
 		vmDNSServers, err := cfg.VMDNSServerList()
@@ -175,7 +179,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:    cfg.Addr,
-		Handler: handler,
+		Handler: httpapi.WithAccounts(handler, db, httpapi.AccountOptions{SecureCookie: cfg.CookieSecure}),
 	}
 
 	log.Printf("fjord api listening on %s", cfg.Addr)

@@ -68,6 +68,9 @@ type Store interface {
 	FinishVMRevert(ctx context.Context, projectID string, vmID string, disk int) (domain.VirtualMachine, error)
 	EndVMRevert(ctx context.Context, projectID string, vmID string, disk int, message string) error
 	ListVMsRevertingTo(ctx context.Context, projectID string, snapshotID string) ([]domain.VirtualMachine, error)
+	CreateSnapshotImage(ctx context.Context, projectID string, input domain.CreateSnapshotImageInput) (domain.Image, error)
+	ListImagesFillingFrom(ctx context.Context, projectID, snapshotID string) ([]domain.Image, error)
+	ImageFirmwareOfVM(ctx context.Context, projectID, vmID string) (osType string, firmware string, err error)
 	CreateSnapshot(ctx context.Context, projectID string, name string, v domain.Volume) (domain.Snapshot, error)
 	ListSnapshots(ctx context.Context, projectID string) ([]domain.Snapshot, error)
 	ListSnapshotsOfVolume(ctx context.Context, projectID string, volumeID string) ([]domain.Snapshot, error)
@@ -493,13 +496,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 	loadBalancers := loadBalancerRoutes{deps, store, networkProvisioner, locks, &sync.Map{}}
 	dns := vpcDNS{deps, store, networkProvisioner, locks, &sync.Map{}}
 	router := chi.NewRouter()
-	router.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   devOrigins,
-		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
-		AllowCredentials: true,
-		MaxAge:           300,
-	}))
+	router.Use(cors.Handler(devCORS))
 
 	router.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{
@@ -592,6 +589,8 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 		projectID := chi.URLParam(r, "projectID")
 		createImage(w, r, deps.ImageProber, deps.ImageCache != nil, func(ctx context.Context, input domain.CreateImageInput) (domain.Image, error) {
 			return store.CreateImage(ctx, projectID, input)
+		}, func(request imageRequest) {
+			createImageFromSnapshot(w, r, store, provisioner, deps.SnapshotStateReader, vmLocks, projectID, request)
 		})
 	})
 
@@ -603,8 +602,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 		writeImageDeleteResult(w, imageID, err)
 	})
 
-	// Public images. These admin routes are unauthenticated until accounts and roles land; then only the
-	// admin role may call them.
+	// Public images. Only admins get to /api/v1/admin (WithAccounts).
 	registerMachineTypeRoutes(router, store)
 
 	router.Get("/api/v1/admin/images", func(w http.ResponseWriter, r *http.Request) {
@@ -618,7 +616,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 	})
 
 	router.Post("/api/v1/admin/images", func(w http.ResponseWriter, r *http.Request) {
-		createImage(w, r, deps.ImageProber, deps.ImageCache != nil, store.CreatePublicImage)
+		createImage(w, r, deps.ImageProber, deps.ImageCache != nil, store.CreatePublicImage, nil)
 	})
 
 	router.Delete("/api/v1/admin/images/{imageID}", func(w http.ResponseWriter, r *http.Request) {

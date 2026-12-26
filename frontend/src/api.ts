@@ -15,6 +15,25 @@ export type HealthResponse = {
   containers?: boolean;
 };
 
+export type Role = "admin" | "user";
+
+export type Me = { id: string; displayName: string; role: Role; mustChangePassword: boolean };
+
+export type User = {
+  id: string;
+  displayName: string;
+  role: Role;
+  disabled: boolean;
+  mustChangePassword: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+  projects: { id: string; name: string }[]; // where they are a member; admins use every project
+};
+
+export type ProjectSummary = Project & { createdAt: string; memberCount: number; vmCount: number; containerCount: number };
+
+export type ProjectMember = { id: string; displayName: string; disabled: boolean; addedAt: string };
+
 export type Project = {
   id: string;
   name: string;
@@ -79,6 +98,12 @@ export type Image = {
   vmCount?: number; // admin listing only
   cacheStatus?: string;
   statusMessage?: string; // why the import failed
+  sourceKind: "url" | "upload" | "snapshot";
+  sourceSnapshotId?: string;
+  sourceName?: string; // "<snapshot> (<vm>)" for an image made from a snapshot; kept after the snapshot goes
+  format: "disk" | "iso";
+  firmware: "bios" | "efi";
+  progress?: number; // percent filled while importing, when known
 };
 
 export type VirtualMachine = {
@@ -354,8 +379,11 @@ export type NewVolume = { name: string; sizeGiB: number };
 
 export type CreateImageRequest = {
   name: string;
-  osType: string;
-  sourceUrl: string;
+  osType?: string; // defaults to the source VM's for a snapshot or a VM
+  source?: "url" | "snapshot" | "vm"; // url when left out
+  sourceUrl?: string;
+  snapshotId?: string; // a ready root disk snapshot
+  vmId?: string; // a stopped VM, snapshotted first
 };
 
 // Same origin by default: nginx (deployed) and the Vite dev server (npm run dev) proxy /api to the API.
@@ -419,6 +447,18 @@ const containerPath = (projectId: string, id: string) => `/projects/${projectId}
 
 export const api = {
   health: () => request<HealthResponse>("GET", "/health"),
+  // Null when nobody is logged in.
+  me: () =>
+    data<Me>("GET", "/auth/me").catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 401) {
+        return null;
+      }
+      throw error;
+    }),
+  login: (login: { id: string; password: string; remember: boolean }) => data<Me>("POST", "/auth/login", login),
+  logout: () => request<void>("POST", "/auth/logout"),
+  changePassword: (current: string, next: string) => request<void>("PUT", "/auth/password", { current, new: next }),
+
   preflight: () => data<PreflightResult>("GET", "/preflight"),
   projects: () => data<Project[]>("GET", "/projects"),
   machineTypes: () => data<MachineType[]>("GET", "/machine-types"),
@@ -532,6 +572,18 @@ export const api = {
     images: () => data<Image[]>("GET", "/admin/images"),
     createImage: (image: CreateImageRequest) => data<Image>("POST", "/admin/images", image),
     deleteImage: (id: string) => request<void>("DELETE", `/admin/images/${id}`),
+    users: () => data<User[]>("GET", "/admin/users"),
+    createUser: (user: { id: string; displayName: string; role: Role; projectIds: string[] }) =>
+      data<{ user: User; temporaryPassword: string }>("POST", "/admin/users", user),
+    updateUser: (id: string, update: { displayName?: string; role?: Role; disabled?: boolean }) => data<User>("PATCH", `/admin/users/${id}`, update),
+    resetPassword: (id: string) => data<{ temporaryPassword: string }>("POST", `/admin/users/${id}/reset-password`),
+    projects: () => data<ProjectSummary[]>("GET", "/admin/projects"),
+    project: (id: string) => data<ProjectSummary>("GET", `/admin/projects/${encodeURIComponent(id)}`),
+    createProject: (project: { id: string; name: string; description: string }) => data<ProjectSummary>("POST", "/admin/projects", project),
+    updateProject: (id: string, update: { name: string; description: string }) => data<ProjectSummary>("PATCH", `/admin/projects/${id}`, update),
+    members: (id: string) => data<ProjectMember[]>("GET", `/admin/projects/${encodeURIComponent(id)}/members`),
+    addMembers: (id: string, userIds: string[]) => request<void>("POST", `/admin/projects/${id}/members`, { userIds }),
+    removeMember: (id: string, userId: string) => request<void>("DELETE", `/admin/projects/${id}/members/${userId}`),
   },
 };
 

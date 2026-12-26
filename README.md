@@ -23,7 +23,7 @@ Run the backend:
 
 ```bash
 cd backend
-go run ./cmd/api
+FJORD_BOOTSTRAP_ADMIN_PASSWORD=fjord-admin FJORD_COOKIE_SECURE=false go run ./cmd/api
 ```
 
 Run the frontend:
@@ -34,6 +34,10 @@ npm install
 npm run dev
 ```
 
+Log in as `admin` with that password; it has to be changed at the first login. `FJORD_BOOTSTRAP_ADMIN_PASSWORD` is
+read only while there are no users, and the API does not start without both. `FJORD_COOKIE_SECURE=false` lets the
+session cookie go over plain HTTP; leave it out where the console has HTTPS.
+
 Health checks:
 
 ```bash
@@ -41,34 +45,42 @@ curl http://localhost:8080/healthz
 curl http://localhost:8080/api/v1/health
 ```
 
+Everything else needs a login. Log in once and send the cookie along:
+
+```bash
+curl -c cookies -H 'Content-Type: application/json' -d '{"id":"admin","password":"<password>"}' \
+  http://localhost:8080/api/v1/auth/login
+alias api='curl -b cookies'
+```
+
 Catalog APIs:
 
 ```bash
-curl http://localhost:8080/api/v1/projects
-curl http://localhost:8080/api/v1/flavors
-curl http://localhost:8080/api/v1/projects/platform/images
-curl -X POST http://localhost:8080/api/v1/projects/platform/images \
+api http://localhost:8080/api/v1/projects
+api http://localhost:8080/api/v1/flavors
+api http://localhost:8080/api/v1/projects/platform/images
+api -X POST http://localhost:8080/api/v1/projects/platform/images \
   -H 'Content-Type: application/json' \
   -d '{"name":"Ubuntu 24.04","osType":"linux","sourceUrl":"https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"}'
-curl -X DELETE http://localhost:8080/api/v1/projects/platform/images/platform-ubuntu-24-04
-# Public images: every project can use them (no auth yet; admin-only once accounts land)
-curl http://localhost:8080/api/v1/admin/images
-curl -X POST http://localhost:8080/api/v1/admin/images \
+api -X DELETE http://localhost:8080/api/v1/projects/platform/images/platform-ubuntu-24-04
+# Public images: every project can use them; only admins may change them
+api http://localhost:8080/api/v1/admin/images
+api -X POST http://localhost:8080/api/v1/admin/images \
   -H 'Content-Type: application/json' \
   -d '{"name":"Debian 12","osType":"linux","sourceUrl":"https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2"}'
-curl -X DELETE http://localhost:8080/api/v1/admin/images/public-debian-12
-curl http://localhost:8080/api/v1/projects/platform/vms
-curl http://localhost:8080/api/v1/projects/platform/vms/platform-api-01
-curl -X POST http://localhost:8080/api/v1/projects/platform/vms \
+api -X DELETE http://localhost:8080/api/v1/admin/images/public-debian-12
+api http://localhost:8080/api/v1/projects/platform/vms
+api http://localhost:8080/api/v1/projects/platform/vms/platform-api-01
+api -X POST http://localhost:8080/api/v1/projects/platform/vms \
   -H 'Content-Type: application/json' \
   -d '{"name":"api-01","imageId":"platform-cirros","flavorId":"small"}'
-curl -X DELETE http://localhost:8080/api/v1/projects/platform/vms/platform-api-01
-curl http://localhost:8080/api/v1/projects/platform/networks
-curl -X POST http://localhost:8080/api/v1/projects/platform/networks \
+api -X DELETE http://localhost:8080/api/v1/projects/platform/vms/platform-api-01
+api http://localhost:8080/api/v1/projects/platform/networks
+api -X POST http://localhost:8080/api/v1/projects/platform/networks \
   -H 'Content-Type: application/json' -d '{"name":"app","cidr":"10.20.0.0/16"}'
-curl -X POST http://localhost:8080/api/v1/projects/platform/networks/platform-app/subnets \
+api -X POST http://localhost:8080/api/v1/projects/platform/networks/platform-app/subnets \
   -H 'Content-Type: application/json' -d '{"name":"web","cidr":"10.20.1.0/24","type":"private"}'
-curl http://localhost:8080/api/v1/projects/platform/networks/platform-app/subnets
+api http://localhost:8080/api/v1/projects/platform/networks/platform-app/subnets
 ```
 
 An image is a name plus an http(s) URL and is `Ready` as soon as it is registered: CDI downloads the URL
@@ -142,11 +154,12 @@ FJORD_STORE_TEST_DATABASE_URL='postgres://fjord:fjord@localhost:5432/fjord?sslmo
 ```
 
 Run the e2e tests against a cluster that runs Fjord Cloud. They create VPCs, VMs and floating IPs in the
-`platform` project and delete them at the end:
+`platform` project and delete them at the end. `TestAccounts` leaves a disabled user `e2e-member`:
 
 ```bash
 cd backend
 FJORD_E2E_API=http://<Fjord Cloud address>/api/v1 KUBECONFIG=<cluster kubeconfig> \
+FJORD_E2E_USER=<admin> FJORD_E2E_PASSWORD=<password> \
   go test -tags e2e ./e2e -run 'TestLoadBalancer$' -v -count=1 -timeout 45m
 ```
 
@@ -154,6 +167,11 @@ FJORD_E2E_API=http://<Fjord Cloud address>/api/v1 KUBECONFIG=<cluster kubeconfig
 - `FJORD_E2E_API`: without it the tests are skipped.
 - `KUBECONFIG`: must be able to read Fjord Cloud's objects in the cluster. `TestLoadBalancer` also reads pod logs and
   deletes the pod of its own load balancer.
+- `FJORD_E2E_USER`, `FJORD_E2E_PASSWORD`: an admin who has changed the temporary password. The console tests in
+  `frontend/e2e` take the same two.
+  On the kvirt cluster put `scripts/kvirt-e2e.py` before the command instead: it logs in as an account for tests,
+  whose password is only in the cluster. `frontend/test-results` holds its session and, after a failure, traces with
+  it: do not pass that folder on.
 - `FJORD_E2E_DISK_ACCESS_MODE`: the access mode root disks must have. Empty skips that check.
 - `TestLoadBalancer` starts three small VMs. It and `TestFloatingIPs` are skipped when the cluster has no
   floating IP range.
@@ -187,7 +205,9 @@ Flux reverts what is changed by hand. To try a branch on this cluster, merge `ma
 ```
 
 Only one branch at a time gets the cluster; `try` refuses while another one holds it. `done` does not remove
-objects or database tables that only the branch adds, and refuses while such a table has rows.
+objects or database tables that only the branch adds, and refuses while such a table has rows. The API makes the first
+admin as soon as it starts, so a branch that adds accounts needs `DELETE FROM project_members; DELETE FROM sessions;
+DELETE FROM users;` right before `done`.
 
 To apply by hand, set `newTag` in `deploy/kvirt/kustomization.yaml` to a commit whose CI passed, then:
 
@@ -201,6 +221,41 @@ starts only after a backup is written to the volume `fjord-postgres-backup`; the
 and the namespaces are not part of `deploy/kvirt`. The API reads the database password from the Secret
 `fjord-postgres`, which is only in the cluster.
 
+The API also does not start on a database without users unless the Secret `fjord-bootstrap-admin` has the first
+admin's password (10 characters or more). Make it before the first deploy with accounts, also before a branch trial,
+and keep it until `main` runs with accounts and the first admin has logged in there:
+
+```bash
+read -rs PASSWORD && printf %s "$PASSWORD" |
+  kubectl -n fjord-system create secret generic fjord-bootstrap-admin --from-file=password=/dev/stdin
+```
+
+The first login asks for a new password. With `--from-literal=keep-password=true` as well, the password may be short and
+stays. Use that only on a development cluster that nobody else can reach.
+
+Before others can reach the console, change the password of `admin`, disable the user `e2e-admin`, which
+`scripts/kvirt-e2e.py` makes for tests and is an admin too, and delete the Secrets of both. The script would make its
+account again with the first one:
+
+```bash
+kubectl -n fjord-system delete secret fjord-bootstrap-admin fjord-e2e-admin
+```
+
+### When no admin can log in
+
+Another admin resets a password in the console. When there is none, set one in the database; this logs the user out
+everywhere and asks for a new password at the next login:
+
+```bash
+HASH=$(htpasswd -nBC 12 "" | tr -d ':\n')   # asks for the temporary password; from apache2-utils
+kubectl -n fjord-system exec -i deploy/fjord-postgres -- psql -U fjord -d fjord -v ON_ERROR_STOP=1 -v hash="$HASH" <<'SQL'
+BEGIN;
+UPDATE users SET password_hash = :'hash', must_change_password = true, disabled = false, role = 'admin' WHERE id = 'admin';
+DELETE FROM sessions WHERE user_id = 'admin';
+COMMIT;
+SQL
+```
+
 ## Test Cluster Development
 
 The current test cluster runs on `cloudia@192.168.160.81`. Dev-only cluster
@@ -209,6 +264,7 @@ manifests are in `deploy/dev`:
 ```bash
 kubectl apply -f deploy/dev/fjord-namespaces.yaml
 kubectl apply -f deploy/dev/postgres.yaml
+kubectl apply -f deploy/dev/bootstrap-admin.yaml
 ```
 
 On the control-plane VM, the backend can run against the cluster Postgres through
@@ -218,6 +274,7 @@ a local port-forward:
 kubectl -n fjord-system port-forward svc/fjord-postgres 15432:5432
 DATABASE_URL='postgres://fjord:fjord@127.0.0.1:15432/fjord?sslmode=disable' \
 FJORD_API_ADDR='0.0.0.0:8080' \
+FJORD_BOOTSTRAP_ADMIN_PASSWORD=fjord-admin FJORD_COOKIE_SECURE=false \
 FJORD_KUBEVIRT_ENABLED=true \
 KUBECONFIG=/home/cloudia/.kube/config \
 FJORD_KUBEVIRT_NAMESPACE=fjord-vms \
