@@ -145,6 +145,9 @@ func createSubnet(ctx context.Context, store Store, provisioner NetworkProvision
 	return subnet, nil
 }
 
+// vpcStays ends the answer when a VPC could not be created and not be removed either.
+const vpcStays = "the vpc could not be removed again; delete it"
+
 // rollbackNetwork removes a VPC that could not be created whole: its subnets newest first (so the public
 // subnet hosting the NAT gateway goes last), then the VPC. What the cluster does not let
 // go stays in the database too, with the VPC, for the user to delete. It says whether the VPC is gone.

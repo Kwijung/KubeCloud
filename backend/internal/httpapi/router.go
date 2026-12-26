@@ -738,27 +738,29 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 		releaseIP := func() {} // for when there will be no VM record
 		if request.SubnetID != "" {
 			// Hold the VPC lock until the VM is in the cluster, so a change to its security groups cannot come
-			// in between and be overwritten. The store answers for a subnet that does not exist.
+			// in between and be overwritten.
 			subnet, err := store.GetSubnet(r.Context(), projectID, request.SubnetID)
-			if err != nil && !errors.Is(err, storepkg.ErrNotFound) {
+			if errors.Is(err, storepkg.ErrNotFound) {
+				writeError(w, http.StatusBadRequest, "INVALID_SUBNET", "subnetId not found in this project")
+				return
+			}
+			if err != nil {
 				log.Printf("create virtual machine: read subnet %s: %v", request.SubnetID, err)
 				writeError(w, http.StatusInternalServerError, "VM_CREATE_FAILED", "failed to create virtual machine")
 				return
 			}
-			if err == nil {
-				unlock, err := locks.lock(r.Context(), subnet.NetworkID)
-				if err != nil {
-					writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again")
+			unlock, err := locks.lock(r.Context(), subnet.NetworkID)
+			if err != nil {
+				writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again")
+				return
+			}
+			defer unlock()
+			if request.PrivateIP != "" {
+				if apiErr := reservePrivateIP(r.Context(), deps, store, networkProvisioner, subnet, request.PrivateIP); apiErr != nil {
+					apiErr.write(w)
 					return
 				}
-				defer unlock()
-				if request.PrivateIP != "" {
-					if apiErr := reservePrivateIP(r.Context(), deps, store, networkProvisioner, subnet, request.PrivateIP); apiErr != nil {
-						apiErr.write(w)
-						return
-					}
-					releaseIP = func() { releasePrivateIP(r.Context(), networkProvisioner, subnet, request.PrivateIP) }
-				}
+				releaseIP = func() { releasePrivateIP(r.Context(), networkProvisioner, subnet, request.PrivateIP) }
 			}
 		}
 		// The VM's new volumes exist before the VM so it can be created with them attached. Any failure
@@ -1104,17 +1106,27 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			return
 		}
 		defer unlock()
+		// Somebody who saw it in the list may have deleted it before the lock was taken.
+		if _, err := store.GetNetwork(r.Context(), projectID, network.ID); errors.Is(err, storepkg.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "NETWORK_NOT_FOUND", "the vpc was deleted while it was being created")
+			return
+		}
+		failed := func() {
+			message := "failed to provision network"
+			if !rollbackNetwork(context.WithoutCancel(r.Context()), store, networkProvisioner, network, nil) {
+				message += "; " + vpcStays
+			}
+			writeError(w, http.StatusBadGateway, "NETWORK_PROVISION_FAILED", message)
+		}
 		if err := networkProvisioner.CreateNetwork(r.Context(), network); err != nil {
 			log.Printf("provision vpc %s: %v", network.ID, err)
-			rollbackNetwork(context.WithoutCancel(r.Context()), store, networkProvisioner, network, nil)
-			writeError(w, http.StatusBadGateway, "NETWORK_PROVISION_FAILED", "failed to provision network")
+			failed()
 			return
 		}
 		// VMs get the default group, so it must be in the cluster before the first one.
 		if err := applyNetworkSecurityGroups(r.Context(), store, networkProvisioner, network); err != nil {
 			log.Printf("apply security groups of vpc %s: %v", network.ID, err)
-			rollbackNetwork(context.WithoutCancel(r.Context()), store, networkProvisioner, network, nil)
-			writeError(w, http.StatusBadGateway, "NETWORK_PROVISION_FAILED", "failed to provision network")
+			failed()
 			return
 		}
 		subnets := []domain.Subnet{}
@@ -1124,7 +1136,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 				// The client may be gone; finish removing what was made either way.
 				outcome := "the vpc was not created"
 				if !rollbackNetwork(context.WithoutCancel(r.Context()), store, networkProvisioner, network, subnets) {
-					outcome = "the vpc could not be removed again; delete it"
+					outcome = vpcStays
 				}
 				apiErr.message = fmt.Sprintf("subnet %s: %s; %s", subnetRequest.Name, apiErr.message, outcome)
 				apiErr.write(w)

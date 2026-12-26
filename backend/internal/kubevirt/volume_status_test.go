@@ -50,6 +50,7 @@ func TestVolumeStateTable(t *testing.T) {
 		{"failed", free, dvObject("v1", "Failed"), nil, "Failed"},
 		{"ready and free", free, dvObject("v1", "Succeeded"), nil, "Available"},
 		{"free but still in a VMI", free, dvObject("v1", "Succeeded"), []*unstructured.Unstructured{vmiObject("vm-a", map[string]string{"v1": "Ready"})}, "Detaching"},
+		{"detached before it was made", free, dvObject("v1", "ImportInProgress"), []*unstructured.Unstructured{vmiObject("vm-a", map[string]string{"v1": "Pending"})}, "Detaching"},
 		{"attached to a stopped VM", attached, dvObject("v1", "Succeeded"), nil, "InUse"},
 		{"attached and ready", attached, dvObject("v1", "Succeeded"), []*unstructured.Unstructured{vmiObject("vm-a", map[string]string{"v1": "Ready"})}, "InUse"},
 		{"attached, hotplug in progress", attached, dvObject("v1", "Succeeded"), []*unstructured.Unstructured{vmiObject("vm-a", map[string]string{"v1": "AttachedToNode"})}, "Attaching"},

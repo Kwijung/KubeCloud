@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
 func TestVPCStaysWhenTheClusterDoesNotDeleteIt(t *testing.T) {
@@ -58,8 +59,8 @@ func TestFailedVPCIsDeletedInTheClusterToo(t *testing.T) {
 		t.Errorf("%d, deleted %v, rows %v", code, np.deletedNetworks, store.networks)
 	}
 	np.deleteErr = errors.New("timeout")
-	if code := post(); code != 502 || len(store.networks) != 1 {
-		t.Errorf("not deleted either: %d, rows %v", code, store.networks)
+	if w := createNetworkRequest(router, body); w.Code != 502 || len(store.networks) != 1 || !strings.Contains(w.Body.String(), "delete it") {
+		t.Errorf("not deleted either: %d %s, rows %v", w.Code, w.Body, store.networks)
 	}
 }
 
@@ -210,5 +211,20 @@ func TestChangeWithAnUnfinishedBody(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Errorf("body %q: still running", body)
 		}
+	}
+}
+
+// deletedMeanwhile has lost each VPC by the time it is looked up.
+type deletedMeanwhile struct{ *fakeCatalogStore }
+
+func (deletedMeanwhile) GetNetwork(context.Context, string, string) (domain.Network, error) {
+	return domain.Network{}, storepkg.ErrNotFound
+}
+
+func TestVPCDeletedBeforeItIsMade(t *testing.T) {
+	np := &recordingNetworkProvisioner{}
+	router := NewRouterWithDependencies(Dependencies{Store: deletedMeanwhile{&fakeCatalogStore{}}, NetworkProvisioner: np})
+	if w := createNetworkRequest(router, `{"name":"app","cidr":"10.8.0.0/16"}`); w.Code != 404 || len(np.createdNetworks) != 0 {
+		t.Errorf("%d %s, made %v", w.Code, w.Body, np.createdNetworks)
 	}
 }

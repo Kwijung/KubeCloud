@@ -150,7 +150,7 @@ func TestDeleteVirtualMachineDeletesRuntimeResourcesThenStoreRecord(t *testing.T
 }
 
 func TestCreateVirtualMachinePassesSubnetID(t *testing.T) {
-	store := &fakeCatalogStore{}
+	store := &fakeCatalogStore{subnets: []domain.Subnet{{ID: "platform-app-web", ProjectID: "platform", NetworkID: "platform-app"}}}
 	provisioner := &recordingProvisioner{}
 	router := NewRouterWithProvisioner("test", store, provisioner)
 	body := bytes.NewBufferString(`{"name":"web-09","imageId":"platform-cirros","machineTypeId":"small","subnetId":"platform-app-web"}`)

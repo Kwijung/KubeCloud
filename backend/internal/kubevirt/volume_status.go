@@ -133,13 +133,6 @@ func volumeState(v domain.Volume, dv *unstructured.Unstructured, vmis []*unstruc
 	if dv == nil {
 		return VolumeState{Status: VolumeMissing}
 	}
-	switch phase := statusField(dv, "phase"); phase {
-	case "Succeeded":
-	case "Failed":
-		return VolumeState{Status: VolumeFailed, Message: conditionMessage(dv)}
-	default:
-		return VolumeState{Status: VolumeCreating}
-	}
 	disk := volumeDiskName(v.ID)
 	if v.VMID == "" {
 		for _, vmi := range vmis {
@@ -147,6 +140,15 @@ func volumeState(v domain.Volume, dv *unstructured.Unstructured, vmis []*unstruc
 				return VolumeState{Status: VolumeDetaching}
 			}
 		}
+	}
+	switch phase := statusField(dv, "phase"); phase {
+	case "Succeeded":
+	case "Failed":
+		return VolumeState{Status: VolumeFailed, Message: conditionMessage(dv)}
+	default:
+		return VolumeState{Status: VolumeCreating}
+	}
+	if v.VMID == "" {
 		return VolumeState{Status: VolumeAvailable}
 	}
 	for _, vmi := range vmis {
