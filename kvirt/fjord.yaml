@@ -6,6 +6,13 @@ metadata:
   name: fjord-containers
 ---
 apiVersion: v1
+kind: Namespace
+metadata:
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+  name: fjord-kubernetes
+---
+apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: fjord-api
@@ -40,6 +47,29 @@ rules:
   verbs:
   - get
   - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fjord-api-kubernetes
+  namespace: fjord-kubernetes
+rules:
+- apiGroups:
+  - kamaji.clastix.io
+  resources:
+  - tenantcontrolplanes
+  verbs:
+  - get
+  - list
+  - create
+  - update
+  - delete
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -234,6 +264,20 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
+  name: fjord-api-kubernetes
+  namespace: fjord-kubernetes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fjord-api-kubernetes
+subjects:
+- kind: ServiceAccount
+  name: fjord-api
+  namespace: fjord-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
   name: fjord-api-egress
   namespace: fjord-vms
 roleRef:
@@ -335,6 +379,14 @@ spec:
       labels:
         app.kubernetes.io/name: fjord-api
     spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - preference:
+              matchExpressions:
+              - key: fjord-cloud.io/kvm
+                operator: DoesNotExist
+            weight: 100
       containers:
       - env:
         - name: FJORD_KUBEVIRT_STORAGE_CLASS
@@ -364,7 +416,7 @@ spec:
           value: "true"
         - name: FJORD_OVN_EXTERNAL_NETWORK
           value: ovn-vpc-external-network
-        image: ghcr.io/vldskj/fjord-api:f66e10390887087dae12aadce088f59112ea6b3b
+        image: ghcr.io/vldskj/fjord-api:9b06306b02a0910addc3d969f1296fce60334ae8
         imagePullPolicy: IfNotPresent
         name: api
         ports:
@@ -427,8 +479,16 @@ spec:
       labels:
         app.kubernetes.io/name: fjord-web
     spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - preference:
+              matchExpressions:
+              - key: fjord-cloud.io/kvm
+                operator: DoesNotExist
+            weight: 100
       containers:
-      - image: ghcr.io/vldskj/fjord-web:f66e10390887087dae12aadce088f59112ea6b3b
+      - image: ghcr.io/vldskj/fjord-web:9b06306b02a0910addc3d969f1296fce60334ae8
         imagePullPolicy: IfNotPresent
         name: web
         ports:
@@ -489,6 +549,46 @@ spec:
               name: fjord-postgres-backup
             name: scripts
   schedule: 0 18 * * *
+---
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: StorageProfile
+metadata:
+  name: kvirt
+spec:
+  cloneStrategy: copy
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: control-plane-egress
+  namespace: fjord-kubernetes
+spec:
+  egress:
+  - ports:
+    - port: 2379
+      protocol: TCP
+    to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kamaji-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: kamaji-etcd
+  - ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+    to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+  podSelector: {}
+  policyTypes:
+  - Egress
 ---
 apiVersion: node.k8s.io/v1
 handler: kata-qemu
