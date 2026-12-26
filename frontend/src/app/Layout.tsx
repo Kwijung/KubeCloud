@@ -1,9 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Activity,
   Archive,
   Box,
   Camera,
+  FolderOpen,
   Gauge,
   Globe,
   HardDrive,
@@ -14,24 +15,23 @@ import {
   Rows3,
   Server,
   Shield,
-  ShieldCheck,
   SlidersHorizontal,
   Split,
   Users,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { createContext, useContext, useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
+import { createContext, useContext, useEffect } from "react";
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { languageOptions, useI18n } from "../i18n";
 import type { Language } from "../i18n";
-import { Badge, Select, Switch } from "../ui";
+import { ActionMenu, Alert, Badge, Empty, Select, Spinner, Switch } from "../ui";
 import { Logo } from "../ui/Logo";
 import { keys, useContainersOn, useProjects, useSnapshotsOn } from "./queries";
+import { useSession, useSetMe, withNext } from "./session";
 
 const LAST_PROJECT_KEY = "fjord-project";
-const ADMIN_MODE_KEY = "fjord-admin-mode";
 
 function readStorage(key: string): string | null {
   try {
@@ -53,8 +53,8 @@ export function lastProjectId(): string {
   return readStorage(LAST_PROJECT_KEY) ?? "";
 }
 
-type Shell = { projectId: string; projectName: string; adminMode: boolean };
-const ShellContext = createContext<Shell>({ projectId: "", projectName: "", adminMode: false });
+type Shell = { projectId: string; projectName: string };
+const ShellContext = createContext<Shell>({ projectId: "", projectName: "" });
 
 // useProject returns the project the console is working in: the one in the URL, or the last one used.
 export function useProject() {
@@ -66,14 +66,16 @@ export function projectPath(projectId: string, path = "") {
 }
 
 export function Layout() {
-  const { t, language, setLanguage } = useI18n();
+  const { t, language, setLanguage, errorText } = useI18n();
   const snapshotsOn = useSnapshotsOn();
   const containersOn = useContainersOn();
   const params = useParams();
   const location = useLocation();
   const navigate = useNavigate();
   const projects = useProjects();
-  const [adminMode, setAdminMode] = useState(() => readStorage(ADMIN_MODE_KEY) === "true");
+  const me = useSession();
+  const setMe = useSetMe();
+  const logout = useMutation({ mutationFn: api.logout, onSuccess: () => setMe(null) });
   const health = useQuery({ queryKey: keys.health, queryFn: api.health, refetchInterval: 30000, retry: 0 });
 
   const urlProjectId = params.projectId ?? "";
@@ -89,14 +91,9 @@ export function Layout() {
     }
   }, [urlProjectId]);
 
-  const isAdminPage = location.pathname.startsWith("/admin");
-
-  function changeAdminMode(value: boolean) {
-    setAdminMode(value);
-    writeStorage(ADMIN_MODE_KEY, String(value));
-    if (!value && isAdminPage && projectId) {
-      navigate(projectPath(projectId));
-    }
+  const adminMode = location.pathname === "/admin" || location.pathname.startsWith("/admin/");
+  if (adminMode && me.role !== "admin") {
+    return <Navigate to="/" replace />;
   }
 
   function changeProject(nextProjectId: string) {
@@ -108,13 +105,16 @@ export function Layout() {
   const healthStatus = health.data?.status ?? (health.isError ? "offline" : "");
 
   return (
-    <ShellContext.Provider value={{ projectId, projectName, adminMode }}>
+    <ShellContext.Provider value={{ projectId, projectName }}>
       <div className="shell">
-        <header className="topbar">
+        <header className={adminMode ? "topbar topbar-admin" : "topbar"}>
           <div className="topbar-left">
             <NavLink to={projectId ? projectPath(projectId) : "/"} className="brand">
               <Logo label={t.appName} />
             </NavLink>
+            {adminMode ? (
+              <Badge tone="warning">{t.adminMode}</Badge>
+            ) : (
             <label className="project-picker">
               <span className="topbar-hint">{t.project}</span>
               <Select
@@ -130,6 +130,7 @@ export function Layout() {
                 ))}
               </Select>
             </label>
+            )}
           </div>
           <div className="topbar-right">
             {healthStatus && (
@@ -142,7 +143,13 @@ export function Layout() {
                 {healthStatus === "ok" ? t.apiOk : healthStatus === "degraded" ? t.apiDegraded : t.apiOffline}
               </Badge>
             )}
-            <Switch checked={adminMode} onChange={changeAdminMode} label={t.adminMode} />
+            {me.role === "admin" && (
+              <Switch
+                checked={adminMode}
+                onChange={(on) => navigate(on ? "/admin/cluster" : projectId ? projectPath(projectId) : "/")}
+                label={t.adminMode}
+              />
+            )}
             <Select
               aria-label={t.language}
               className="input select language-select"
@@ -155,11 +162,20 @@ export function Layout() {
                 </option>
               ))}
             </Select>
+            <ActionMenu
+              label={me.displayName}
+              header={<span className="mono">{me.id}</span>}
+              loading={logout.isPending}
+              items={[
+                { label: t.passwordChange, onSelect: () => navigate(withNext("/password", location)) },
+                { label: t.logout, onSelect: () => logout.mutate() },
+              ]}
+            />
           </div>
         </header>
         <div className="shell-body">
           <nav className="sidebar" aria-label={t.navMain}>
-            {projectId && (
+            {!adminMode && projectId && (
               <>
                 <NavItem to={projectPath(projectId)} icon={LayoutDashboard} end>
                   {t.navDashboard}
@@ -209,24 +225,38 @@ export function Layout() {
             )}
             {adminMode && (
               <>
-                <span className="nav-section nav-section-admin">
-                  <ShieldCheck size={12} aria-hidden /> {t.navAdmin}
-                </span>
                 <NavItem to="/admin/cluster" icon={Gauge}>
                   {t.navCluster}
                 </NavItem>
+                <span className="nav-section">{t.navCatalog}</span>
                 <NavItem to="/admin/machine-types" icon={SlidersHorizontal}>
                   {t.navMachineTypes}
                 </NavItem>
                 <NavItem to="/admin/images" icon={ImageIcon}>
                   {t.navPublicImages}
                 </NavItem>
-                <PlannedItem icon={Users}>{t.navProjectsUsers}</PlannedItem>
+                <span className="nav-section">{t.navAccounts}</span>
+                <NavItem to="/admin/projects" icon={FolderOpen}>
+                  {t.navProjects}
+                </NavItem>
+                <NavItem to="/admin/users" icon={Users}>
+                  {t.navUsers}
+                </NavItem>
               </>
             )}
           </nav>
           <main className="content">
-            <Outlet />
+            {logout.isError && <Alert tone="error">{errorText(logout.error)}</Alert>}
+            {!urlProjectId || !projects.isSuccess || projects.data.some((project) => project.id === urlProjectId) || adminMode ? (
+              <Outlet />
+            ) : projects.isFetching ? (
+              <Empty title={<Spinner label={t.loading} />} />
+            ) : (
+              // Not there, or not theirs any more.
+              <Empty title={t.errorPROJECT_NOT_FOUND}>
+                <Link to="/">{t.backToDashboard}</Link>
+              </Empty>
+            )}
           </main>
         </div>
       </div>

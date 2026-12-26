@@ -2,7 +2,7 @@
 // table whose rows can be checked.
 import { ChevronDown } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -124,9 +124,38 @@ export type MenuItem = {
   onSelect: () => void;
 };
 
-// ActionMenu is a button that opens a list of actions, for when a list has more actions than fit as buttons.
-export function ActionMenu({ label, items, disabled, loading }: { label: string; items: MenuItem[]; disabled?: boolean; loading?: boolean }) {
+// ActionMenu is a button that opens a list of actions, for when a list has more actions than fit as buttons. With an
+// icon it is a small button for a table row, named by label.
+export function ActionMenu({
+  label,
+  icon: Icon,
+  header,
+  items,
+  disabled,
+  loading,
+}: {
+  label: string;
+  icon?: LucideIcon;
+  header?: ReactNode;
+  items: MenuItem[];
+  disabled?: boolean;
+  loading?: boolean;
+}) {
   const [open, setOpen] = useState(false);
+  // A table cuts off what sticks out of it, so the menu of a row is placed on the window.
+  const [place, setPlace] = useState<CSSProperties>();
+  useEffect(() => {
+    if (!open || !Icon) {
+      return;
+    }
+    const close = () => setOpen(false);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [open, Icon]);
   const ref = useRef<HTMLDivElement>(null);
   const menuId = useId();
   useEffect(() => {
@@ -179,18 +208,35 @@ export function ActionMenu({ label, items, disabled, loading }: { label: string;
     >
       <button
         type="button"
-        className="btn btn-secondary btn-md"
+        className={Icon ? "icon-btn icon-btn-ghost" : "btn btn-secondary btn-md"}
+        aria-label={Icon && label}
+        title={Icon && label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         disabled={disabled || loading}
-        onClick={() => setOpen((value) => !value)}
+        onClick={(event) => {
+          if (Icon) {
+            const button = event.currentTarget.getBoundingClientRect();
+            const right = document.documentElement.clientWidth - button.right;
+            const above = button.bottom + 6 + 12 + 36 * items.length > window.innerHeight;
+            setPlace({ position: "fixed", right, ...(above ? { top: "auto", bottom: window.innerHeight - button.top + 6 } : { top: button.bottom + 6 }) });
+          }
+          setOpen((value) => !value);
+        }}
       >
-        {label}
-        <ChevronDown size={16} aria-hidden />
+        {Icon ? (
+          <Icon size={16} aria-hidden />
+        ) : (
+          <>
+            {label}
+            <ChevronDown size={16} aria-hidden />
+          </>
+        )}
       </button>
       {open && (
-        <div className="menu-list" role="menu" id={menuId} aria-label={label}>
+        <div className="menu-list" role="menu" id={menuId} aria-label={label} style={place}>
+          {header && <div className="menu-header">{header}</div>}
           {items.map((item) => (
             <div key={item.label} role="none">
               {item.separatorBefore && <div className="menu-separator" role="separator" />}
