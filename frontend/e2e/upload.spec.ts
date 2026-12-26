@@ -193,12 +193,17 @@ test("an upload that breaks off ends Failed", async ({ request, baseURL }) => {
     `/api/v1/projects/${project}/images/${registered.id}/upload`,
     baseURL,
   );
+  // The login session, when the console has logins.
+  const cookie = (await request.storageState()).cookies
+    .map((c) => `${c.name}=${c.value}`)
+    .join("; ");
   await new Promise<void>((resolve) => {
     const put = httpRequest(url, {
       method: "PUT",
       headers: {
         "Content-Type": "application/octet-stream",
         "Content-Length": file.length,
+        ...(cookie ? { Cookie: cookie } : {}),
       },
     });
     put.on("error", () => resolve());
