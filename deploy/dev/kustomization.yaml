@@ -5,3 +5,4 @@ kind: Kustomization
 resources:
   - fjord.yaml
   - image-import-policy.yaml
+  - network-policies.yaml
