@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { api } from "../../api";
+import { api, imageUploadPath } from "../../api";
+import { startUpload, useUploads } from "../../uploads";
 import type { CreateImageRequest, Image } from "../../api";
 import { BUSY_REFRESH_MS, keys } from "../../app/queries";
 import { fill } from "../../format";
@@ -21,15 +22,37 @@ export function PublicImages() {
   const images = useQuery({
     queryKey: keys.adminImages,
     queryFn: api.admin.images,
-    refetchInterval: (query) => ((query.state.data ?? []).some((image: Image) => image.status === "Importing") ? BUSY_REFRESH_MS : false),
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some(
+        (image: Image) =>
+          image.status === "Importing" || image.status === "Uploading",
+      )
+        ? BUSY_REFRESH_MS
+        : false,
   });
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: keys.adminImages });
     // Every project lists public images.
     void queryClient.invalidateQueries({ queryKey: ["images"] });
   };
+  const uploads = useUploads();
   const create = useMutation({
-    mutationFn: ({ image }: { image: CreateImageRequest; reset: () => void }) => api.admin.createImage(image),
+    mutationFn: ({
+      image,
+      file,
+    }: {
+      image: CreateImageRequest;
+      reset: () => void;
+      file?: File;
+    }) =>
+      file
+        ? startUpload(
+            file,
+            (header) => api.admin.createImage({ ...image, header }),
+            (id) => imageUploadPath(null, id),
+            () => void invalidate(),
+          )
+        : api.admin.createImage(image),
     onSuccess: (_, { reset }) => {
       reset();
       invalidate();
@@ -38,13 +61,16 @@ export function PublicImages() {
 
   const all = images.data ?? [];
   const query = search.trim().toLowerCase();
-  const visible = all.filter((image) => !query || image.name.toLowerCase().includes(query));
+  const visible = all.filter(
+    (image) => !query || image.name.toLowerCase().includes(query),
+  );
   const selection = useSelection(visible, (image) => image.id);
 
   return (
     <>
       {images.isError && <Alert tone="error">{errorText(images.error)}</Alert>}
       {deleteError && <Alert tone="error">{deleteError}</Alert>}
+      {uploads.length > 0 && <Alert tone="warning">{t.imgUploadKeepTab}</Alert>}
       <ListCard
         title={t.adminPublicTitle}
         count={images.isSuccess ? all.length : undefined}
@@ -61,7 +87,11 @@ export function PublicImages() {
             >
               {t.delete}
             </Button>
-            <Button variant="primary" icon={Plus} onClick={() => setRegistering(true)}>
+            <Button
+              variant="primary"
+              icon={Plus}
+              onClick={() => setRegistering(true)}
+            >
               {t.imgRegisterPublic}
             </Button>
           </>
@@ -78,7 +108,11 @@ export function PublicImages() {
             />
           </div>
         }
-        selected={selection.picked.length > 0 ? fill(t.selectedCount, { n: selection.picked.length }) : undefined}
+        selected={
+          selection.picked.length > 0
+            ? fill(t.selectedCount, { n: selection.picked.length })
+            : undefined
+        }
       >
         <ImageTable
           images={visible}
@@ -96,7 +130,9 @@ export function PublicImages() {
           submitLabel={t.imgRegisterPublic}
           pending={create.isPending}
           error={create.error}
-          onSubmit={(image, close) => create.mutate({ image, reset: close })}
+          onSubmit={(image, close, file) =>
+            create.mutate({ image, reset: close, file })
+          }
           onClose={() => {
             // Closing while saving would let the save's success close a dialog opened again.
             if (!create.isPending) {
@@ -112,7 +148,12 @@ export function PublicImages() {
           message={t.imgDeleteMessage}
           picks={selection.picked.map((image) => {
             const n = image.vmCount ?? 0;
-            return { id: image.id, name: image.name, detail: image.osType, skip: n > 0 ? fill(t.imgSkipVms, { n }) : undefined };
+            return {
+              id: image.id,
+              name: image.name,
+              detail: image.osType,
+              skip: n > 0 ? fill(t.imgSkipVms, { n }) : undefined,
+            };
           })}
           skipTitle={t.imgSkipTitle}
           skipBody={t.imgSkipBody}

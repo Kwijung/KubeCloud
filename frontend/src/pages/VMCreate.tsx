@@ -7,14 +7,41 @@ import { api } from "../api";
 import type { Image, MachineSize, MachineType } from "../api";
 import { projectPath, useProject } from "../app/Layout";
 import { isHostOf, parseCidr } from "../cidr";
-import { keys, useAllSubnets, useCustomMachineType, useImages, useMachineTypes, useNetworks, useVPCNetworking, useSecurityGroups } from "../app/queries";
+import {
+  keys,
+  useAllSubnets,
+  useCustomMachineType,
+  useImages,
+  useMachineTypes,
+  useNetworks,
+  useVPCNetworking,
+  useSecurityGroups,
+} from "../app/queries";
 import { bytesToGib, fill, formatBytes, gibToBytes } from "../format";
 import { statusTone, useI18n } from "../i18n";
-import { Alert, Badge, Button, Card, DescriptionList, Field, IconButton, Input, PageHeader, Select, Tabs, Textarea } from "../ui";
-import { MAX_VOLUMES_PER_VM, volumeNameError, volumeSizeError } from "./volumeParts";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  DescriptionList,
+  Field,
+  IconButton,
+  Input,
+  PageHeader,
+  Select,
+  Tabs,
+  Textarea,
+} from "../ui";
+import {
+  MAX_VOLUMES_PER_VM,
+  volumeNameError,
+  volumeSizeError,
+} from "./volumeParts";
 import { SecurityGroupPicker } from "./securityGroupParts";
 
-const unusable = (status: string) => ["Failed", "Missing", "Unavailable"].includes(status);
+const unusable = (status: string) =>
+  ["Failed", "Missing", "Unavailable"].includes(status);
 
 export function VMCreate() {
   const { t, statusText, errorText } = useI18n();
@@ -46,21 +73,43 @@ export function VMCreate() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [sshKey, setSshKey] = useState("");
-  const [newVolumes, setNewVolumes] = useState<Array<{ key: number; name: string; size: string }>>([]);
+  const [newVolumes, setNewVolumes] = useState<
+    Array<{ key: number; name: string; size: string }>
+  >([]);
 
-  const allImages = images.data ?? [];
-  const image = allImages.find((item) => item.id === imageId && item.status === "Ready");
+  // An install ISO is not a disk; ISO installs come with their own choice.
+  const allImages = (images.data ?? []).filter((item) => item.format !== "iso");
+  const image = allImages.find(
+    (item) => item.id === imageId && item.status === "Ready",
+  );
   // The smallest root disk that holds the image: a disk cloned from the image cache is at least the cache, a
   // whole number of GiB (as the API checks).
   const imageDisk = image?.minRootDiskBytes ?? 0;
-  const minDisk = image?.cacheStatus === "Ready" ? Math.ceil(imageDisk / GIB) * GIB : imageDisk;
-  const fits = (machineType: MachineType) => machineType.rootDiskBytes >= minDisk;
+  const minDisk =
+    image?.cacheStatus === "Ready"
+      ? Math.ceil(imageDisk / GIB) * GIB
+      : imageDisk;
+  const fits = (machineType: MachineType) =>
+    machineType.rootDiskBytes >= minDisk;
   const machineTypeList = machineTypes.data ?? [];
   const machineType = machineTypeList.find((item) => item.id === machineTypeId);
   const customAllowed = customSettings?.enabled === true;
   const useCustom = customAllowed && sizeMode === "custom";
-  const customErrors = customSettings ? checkCustomSize(customCpu, customMemory, customDisk, minDisk, customSettings, t) : {};
-  const customSize: MachineSize = { cpu: Number(customCpu), memoryBytes: gibToBytes(customMemory), rootDiskBytes: gibToBytes(customDisk) };
+  const customErrors = customSettings
+    ? checkCustomSize(
+        customCpu,
+        customMemory,
+        customDisk,
+        minDisk,
+        customSettings,
+        t,
+      )
+    : {};
+  const customSize: MachineSize = {
+    cpu: Number(customCpu),
+    memoryBytes: gibToBytes(customMemory),
+    rootDiskBytes: gibToBytes(customDisk),
+  };
   // The size the VM gets: the picked machine type, or the entered size when it is valid.
   const size: MachineSize | undefined = useCustom
     ? Object.keys(customErrors).length === 0 && customDisk !== ""
@@ -70,12 +119,22 @@ export function VMCreate() {
       ? machineType
       : undefined;
   // A VPC picked before the API said the cluster has no VPC networking no longer counts.
-  const network = networking ? networks.data?.find((item) => item.id === networkId) : undefined;
-  const vpcSubnets = network ? subnets.byNetwork.get(network.id) ?? [] : [];
-  const subnet = vpcSubnets.find((item) => item.id === subnetId && !unusable(item.status));
+  const network = networking
+    ? networks.data?.find((item) => item.id === networkId)
+    : undefined;
+  const vpcSubnets = network ? (subnets.byNetwork.get(network.id) ?? []) : [];
+  const subnet = vpcSubnets.find(
+    (item) => item.id === subnetId && !unusable(item.status),
+  );
 
-  const vpcGroups = network ? (securityGroups.data ?? []).filter((group) => group.networkId === network.id) : [];
-  const pickedGroups = vpcGroups.filter((group) => (groupIds ? groupIds.includes(group.id) : group.isDefault));
+  const vpcGroups = network
+    ? (securityGroups.data ?? []).filter(
+        (group) => group.networkId === network.id,
+      )
+    : [];
+  const pickedGroups = vpcGroups.filter((group) =>
+    groupIds ? groupIds.includes(group.id) : group.isDefault,
+  );
 
   // Pick the first ready image, then keep the machine type one whose disk holds the image.
   useEffect(() => {
@@ -101,7 +160,10 @@ export function VMCreate() {
   const maxDisk = customSettings?.maxRootDiskBytes;
   useEffect(() => {
     if (!customDiskEdited) {
-      const suggested = Math.max(Math.ceil(minDisk / GIB) * GIB, Math.min(10 * GIB, maxDisk ?? 10 * GIB));
+      const suggested = Math.max(
+        Math.ceil(minDisk / GIB) * GIB,
+        Math.min(10 * GIB, maxDisk ?? 10 * GIB),
+      );
       setCustomDisk(bytesToGib(suggested));
     }
   }, [minDisk, maxDisk, customDiskEdited]);
@@ -114,33 +176,68 @@ export function VMCreate() {
         ...(useCustom ? { custom: customSize } : { machineTypeId }),
         subnetId: subnet?.id,
         privateIp: subnet ? privateIp.trim() || undefined : undefined,
-        securityGroupIds: subnet && groupIds ? pickedGroups.map((group) => group.id) : undefined,
+        securityGroupIds:
+          subnet && groupIds
+            ? pickedGroups.map((group) => group.id)
+            : undefined,
         cloudInit: {
           username: username.trim() || undefined,
           password: password || undefined,
           sshPublicKey: sshKey.trim() || undefined,
         },
-        volumes: newVolumes.length ? newVolumes.map((v) => ({ name: v.name.trim(), sizeGiB: Number(v.size) })) : undefined,
+        volumes: newVolumes.length
+          ? newVolumes.map((v) => ({
+              name: v.name.trim(),
+              sizeGiB: Number(v.size),
+            }))
+          : undefined,
       }),
     onSuccess: (vm) => {
       void queryClient.invalidateQueries({ queryKey: keys.vms(projectId) });
-      void queryClient.invalidateQueries({ queryKey: keys.securityGroups(projectId) });
+      void queryClient.invalidateQueries({
+        queryKey: keys.securityGroups(projectId),
+      });
       navigate(projectPath(projectId, `vms/${vm.id}`));
     },
   });
 
   const subnetMissing = network !== undefined && !subnet;
   const privateIpInvalid =
-    subnet !== undefined && privateIp.trim() !== "" && (privateIp.trim() === subnet.gateway || !isHostOf(privateIp.trim(), parseCidr(subnet.cidr)));
-  const groupsMissing = network !== undefined && groupIds !== undefined && pickedGroups.length === 0;
+    subnet !== undefined &&
+    privateIp.trim() !== "" &&
+    (privateIp.trim() === subnet.gateway ||
+      !isHostOf(privateIp.trim(), parseCidr(subnet.cidr)));
+  const groupsMissing =
+    network !== undefined &&
+    groupIds !== undefined &&
+    pickedGroups.length === 0;
   const volumeNames = newVolumes.map((v) => v.name.trim());
   const volumesValid = newVolumes.every(
-    (v, i) => v.name.trim() !== "" && !volumeNameError(t, v.name) && !volumeSizeError(t, v.size) && volumeNames.indexOf(v.name.trim()) === i,
+    (v, i) =>
+      v.name.trim() !== "" &&
+      !volumeNameError(t, v.name) &&
+      !volumeSizeError(t, v.size) &&
+      volumeNames.indexOf(v.name.trim()) === i,
   );
-  const volumeGiB = newVolumes.reduce((sum, v) => sum + (Number(v.size) || 0), 0);
-  const canCreate = name.trim() !== "" && Boolean(image) && Boolean(size) && !subnetMissing && !privateIpInvalid && !groupsMissing && volumesValid;
-  const setVolume = (key: number, change: Partial<{ name: string; size: string }>) =>
-    setNewVolumes(newVolumes.map((v) => (v.key === key ? { ...v, ...change } : v)));
+  const volumeGiB = newVolumes.reduce(
+    (sum, v) => sum + (Number(v.size) || 0),
+    0,
+  );
+  const canCreate =
+    name.trim() !== "" &&
+    Boolean(image) &&
+    Boolean(size) &&
+    !subnetMissing &&
+    !privateIpInvalid &&
+    !groupsMissing &&
+    volumesValid;
+  const setVolume = (
+    key: number,
+    change: Partial<{ name: string; size: string }>,
+  ) =>
+    setNewVolumes(
+      newVolumes.map((v) => (v.key === key ? { ...v, ...change } : v)),
+    );
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -150,8 +247,14 @@ export function VMCreate() {
   }
 
   const groups: Array<{ label: string; items: Image[] }> = [
-    { label: t.createPublicImages, items: allImages.filter((item) => item.scope === "public") },
-    { label: `${t.createProjectImages} · ${projectName}`, items: allImages.filter((item) => item.scope === "project") },
+    {
+      label: t.createPublicImages,
+      items: allImages.filter((item) => item.scope === "public"),
+    },
+    {
+      label: `${t.createProjectImages} · ${projectName}`,
+      items: allImages.filter((item) => item.scope === "project"),
+    },
   ];
 
   return (
@@ -170,20 +273,37 @@ export function VMCreate() {
           <Card title={<Step n={1}>{t.createStepName}</Step>}>
             <Field label={t.createNameLabel} hint={t.createNameHint}>
               {(id) => (
-                <Input id={id} value={name} onChange={(event) => setName(event.target.value)} placeholder="web-01" required autoFocus />
+                <Input
+                  id={id}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="web-01"
+                  required
+                  autoFocus
+                />
               )}
             </Field>
           </Card>
 
           <Card
             title={<Step n={2}>{t.createStepImage}</Step>}
-            actions={<Link to={projectPath(projectId, "images")}>{t.createRegisterImage}</Link>}
+            actions={
+              <Link to={projectPath(projectId, "images")}>
+                {t.createRegisterImage}
+              </Link>
+            }
           >
-            {allImages.length === 0 && !images.isLoading && <Alert tone="warning">{t.createNoImages}</Alert>}
+            {allImages.length === 0 && !images.isLoading && (
+              <Alert tone="warning">{t.createNoImages}</Alert>
+            )}
             {groups.map(
               (group) =>
                 group.items.length > 0 && (
-                  <div key={group.label} role="radiogroup" aria-label={group.label}>
+                  <div
+                    key={group.label}
+                    role="radiogroup"
+                    aria-label={group.label}
+                  >
                     <div className="choice-group-label">{group.label}</div>
                     <div className="choice-grid">
                       {group.items.map((item) => (
@@ -207,7 +327,9 @@ export function VMCreate() {
                           <span className="choice-sub">
                             {item.osType} ·{" "}
                             {item.minRootDiskBytes
-                              ? fill(t.createMinMachineType, { size: formatBytes(item.minRootDiskBytes) })
+                              ? fill(t.createMinMachineType, {
+                                  size: formatBytes(item.minRootDiskBytes),
+                                })
                               : t.createSizeUnknown}
                           </span>
                         </label>
@@ -216,7 +338,9 @@ export function VMCreate() {
                   </div>
                 ),
             )}
-            {allImages.some((item) => item.status === "Importing") && <p className="muted small">{t.createImageImporting}</p>}
+            {allImages.some((item) => item.status === "Importing") && (
+              <p className="muted small">{t.createImageImporting}</p>
+            )}
           </Card>
 
           <Card title={<Step n={3}>{t.createStepMachineType}</Step>} flush>
@@ -236,71 +360,131 @@ export function VMCreate() {
             {useCustom && customSettings ? (
               <div className="stack" style={{ padding: 16 }}>
                 <div className="form-grid">
-                  <Field label={t.adminMachineTypeCpu} hint={fill(t.createCustomRange, { min: "1", max: String(customSettings.maxCpu) })} error={customErrors.cpu}>
-                    {(id) => <Input id={id} type="number" min={1} max={customSettings.maxCpu} step={1} value={customCpu} onChange={(event) => setCustomCpu(event.target.value)} />}
+                  <Field
+                    label={t.adminMachineTypeCpu}
+                    hint={fill(t.createCustomRange, {
+                      min: "1",
+                      max: String(customSettings.maxCpu),
+                    })}
+                    error={customErrors.cpu}
+                  >
+                    {(id) => (
+                      <Input
+                        id={id}
+                        type="number"
+                        min={1}
+                        max={customSettings.maxCpu}
+                        step={1}
+                        value={customCpu}
+                        onChange={(event) => setCustomCpu(event.target.value)}
+                      />
+                    )}
                   </Field>
                   <Field
                     label={t.adminMachineTypeMemory}
-                    hint={fill(t.createCustomRange, { min: "0.125", max: bytesToGib(customSettings.maxMemoryBytes) })}
+                    hint={fill(t.createCustomRange, {
+                      min: "0.125",
+                      max: bytesToGib(customSettings.maxMemoryBytes),
+                    })}
                     error={customErrors.memory}
                   >
-                    {(id) => <Input id={id} type="number" min={0.125} step={0.125} value={customMemory} onChange={(event) => setCustomMemory(event.target.value)} />}
+                    {(id) => (
+                      <Input
+                        id={id}
+                        type="number"
+                        min={0.125}
+                        step={0.125}
+                        value={customMemory}
+                        onChange={(event) =>
+                          setCustomMemory(event.target.value)
+                        }
+                      />
+                    )}
                   </Field>
                   <Field
                     label={t.adminMachineTypeDisk}
-                    hint={fill(t.createCustomRange, { min: String(Math.ceil((Math.max(minDisk, GIB) / GIB) * 100) / 100), max: bytesToGib(customSettings.maxRootDiskBytes) })}
+                    hint={fill(t.createCustomRange, {
+                      min: String(
+                        Math.ceil((Math.max(minDisk, GIB) / GIB) * 100) / 100,
+                      ),
+                      max: bytesToGib(customSettings.maxRootDiskBytes),
+                    })}
                     error={customErrors.disk}
                   >
-                    {(id) => <Input id={id} type="number" min={1} step={1} value={customDisk} onChange={(event) => {
+                    {(id) => (
+                      <Input
+                        id={id}
+                        type="number"
+                        min={1}
+                        step={1}
+                        value={customDisk}
+                        onChange={(event) => {
                           setCustomDisk(event.target.value);
                           setCustomDiskEdited(true);
-                        }} />}
+                        }}
+                      />
+                    )}
                   </Field>
                 </div>
                 <p className="muted small">{t.createCustomNote}</p>
               </div>
             ) : (
-            <div className="table-wrap" role="radiogroup" aria-label={t.createStepMachineType}>
-              <table className="table machine-type-table">
-                <thead>
-                  <tr>
-                    <th>{t.vmMachineType}</th>
-                    <th>{t.vcpu}</th>
-                    <th>{t.memory}</th>
-                    <th>{t.createRootDisk}</th>
-                    <th>{t.vmImage}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {machineTypeList.map((item) => {
-                    const ok = fits(item);
-                    return (
-                      <tr key={item.id} className={item.id === machineTypeId ? "is-selected" : ok ? "" : "is-disabled"}>
-                        <td>
-                          <label>
-                            <input
-                              type="radio"
-                              name="machine-type"
-                              value={item.id}
-                              checked={item.id === machineTypeId}
-                              disabled={!ok}
-                              onChange={() => setMachineTypeId(item.id)}
-                            />
-                            <strong>{item.name}</strong>
-                          </label>
-                        </td>
-                        <td>{item.cpu}</td>
-                        <td>{formatBytes(item.memoryBytes)}</td>
-                        <td>{formatBytes(item.rootDiskBytes)}</td>
-                        <td>
-                          <Badge tone={ok ? "success" : "neutral"}>{ok ? t.createFits : t.createTooSmall}</Badge>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+              <div
+                className="table-wrap"
+                role="radiogroup"
+                aria-label={t.createStepMachineType}
+              >
+                <table className="table machine-type-table">
+                  <thead>
+                    <tr>
+                      <th>{t.vmMachineType}</th>
+                      <th>{t.vcpu}</th>
+                      <th>{t.memory}</th>
+                      <th>{t.createRootDisk}</th>
+                      <th>{t.vmImage}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {machineTypeList.map((item) => {
+                      const ok = fits(item);
+                      return (
+                        <tr
+                          key={item.id}
+                          className={
+                            item.id === machineTypeId
+                              ? "is-selected"
+                              : ok
+                                ? ""
+                                : "is-disabled"
+                          }
+                        >
+                          <td>
+                            <label>
+                              <input
+                                type="radio"
+                                name="machine-type"
+                                value={item.id}
+                                checked={item.id === machineTypeId}
+                                disabled={!ok}
+                                onChange={() => setMachineTypeId(item.id)}
+                              />
+                              <strong>{item.name}</strong>
+                            </label>
+                          </td>
+                          <td>{item.cpu}</td>
+                          <td>{formatBytes(item.memoryBytes)}</td>
+                          <td>{formatBytes(item.rootDiskBytes)}</td>
+                          <td>
+                            <Badge tone={ok ? "success" : "neutral"}>
+                              {ok ? t.createFits : t.createTooSmall}
+                            </Badge>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </Card>
 
@@ -333,7 +517,9 @@ export function VMCreate() {
                   </Field>
                   {networkId !== "" && (
                     <div role="radiogroup" aria-label={t.createSubnetLabel}>
-                      <div className="choice-group-label">{t.createSubnetLabel}</div>
+                      <div className="choice-group-label">
+                        {t.createSubnetLabel}
+                      </div>
                       {vpcSubnets.length === 0 ? (
                         <Alert tone="warning">{t.createNoSubnets}</Alert>
                       ) : (
@@ -350,13 +536,26 @@ export function VMCreate() {
                                 onChange={() => setSubnetId(item.id)}
                               />
                               <span className="row spread">
-                                <span className="choice-title">{item.name}</span>
-                                <Badge tone={item.type === "public" ? "info" : "neutral"}>
-                                  {item.type === "public" ? t.subnetPublic : t.subnetPrivate}
+                                <span className="choice-title">
+                                  {item.name}
+                                </span>
+                                <Badge
+                                  tone={
+                                    item.type === "public" ? "info" : "neutral"
+                                  }
+                                >
+                                  {item.type === "public"
+                                    ? t.subnetPublic
+                                    : t.subnetPrivate}
                                 </Badge>
                               </span>
                               <span className="choice-sub">
-                                {item.cidr} · {unusable(item.status) ? statusText(item.status) : item.type === "public" ? t.subnetPublicHint : t.subnetPrivateHint}
+                                {item.cidr} ·{" "}
+                                {unusable(item.status)
+                                  ? statusText(item.status)
+                                  : item.type === "public"
+                                    ? t.subnetPublicHint
+                                    : t.subnetPrivateHint}
                               </span>
                             </label>
                           ))}
@@ -365,19 +564,42 @@ export function VMCreate() {
                     </div>
                   )}
                   {subnet && (
-                    <Field label={t.detailIp} error={privateIpInvalid ? fill(t.createPrivateIpInvalid, { cidr: subnet.cidr }) : undefined}>
+                    <Field
+                      label={t.detailIp}
+                      error={
+                        privateIpInvalid
+                          ? fill(t.createPrivateIpInvalid, {
+                              cidr: subnet.cidr,
+                            })
+                          : undefined
+                      }
+                    >
                       {(id) => (
-                        <Input id={id} className="input mono" value={privateIp} placeholder={t.createPrivateIpAuto} onChange={(event) => setPrivateIp(event.target.value)} />
+                        <Input
+                          id={id}
+                          className="input mono"
+                          value={privateIp}
+                          placeholder={t.createPrivateIpAuto}
+                          onChange={(event) => setPrivateIp(event.target.value)}
+                        />
                       )}
                     </Field>
                   )}
                   {vpcGroups.length > 0 && (
                     <div>
-                      <div className="choice-group-label">{t.navSecurityGroups}</div>
-                      <SecurityGroupPicker groups={vpcGroups} picked={pickedGroups.map((group) => group.id)} onChange={setGroupIds} />
+                      <div className="choice-group-label">
+                        {t.navSecurityGroups}
+                      </div>
+                      <SecurityGroupPicker
+                        groups={vpcGroups}
+                        picked={pickedGroups.map((group) => group.id)}
+                        onChange={setGroupIds}
+                      />
                     </div>
                   )}
-                  {networkId === "" && <Alert tone="info">{t.createPodNetworkNote}</Alert>}
+                  {networkId === "" && (
+                    <Alert tone="info">{t.createPodNetworkNote}</Alert>
+                  )}
                 </>
               )}
             </div>
@@ -394,7 +616,11 @@ export function VMCreate() {
                 onClick={() =>
                   setNewVolumes([
                     ...newVolumes,
-                    { key: Date.now(), name: `${name.trim() || "vm"}-data${newVolumes.length ? `-${newVolumes.length + 1}` : ""}`, size: "20" },
+                    {
+                      key: Date.now(),
+                      name: `${name.trim() || "vm"}-data${newVolumes.length ? `-${newVolumes.length + 1}` : ""}`,
+                      size: "20",
+                    },
                   ])
                 }
               >
@@ -412,19 +638,49 @@ export function VMCreate() {
                   <div key={v.key} className="volume-row">
                     <Field
                       label={t.name}
-                      error={volumeNameError(t, v.name) ?? (volumeNames.indexOf(v.name.trim()) !== i ? t.errorVOLUME_NAME_TAKEN : undefined)}
+                      error={
+                        volumeNameError(t, v.name) ??
+                        (volumeNames.indexOf(v.name.trim()) !== i
+                          ? t.errorVOLUME_NAME_TAKEN
+                          : undefined)
+                      }
                     >
-                      {(id) => <Input id={id} value={v.name} onChange={(event) => setVolume(v.key, { name: event.target.value })} autoComplete="off" />}
-                    </Field>
-                    <Field label={t.volSizeGiB} error={volumeSizeError(t, v.size)}>
                       {(id) => (
-                        <Input id={id} type="number" min={1} max={1024} value={v.size} onChange={(event) => setVolume(v.key, { size: event.target.value })} />
+                        <Input
+                          id={id}
+                          value={v.name}
+                          onChange={(event) =>
+                            setVolume(v.key, { name: event.target.value })
+                          }
+                          autoComplete="off"
+                        />
+                      )}
+                    </Field>
+                    <Field
+                      label={t.volSizeGiB}
+                      error={volumeSizeError(t, v.size)}
+                    >
+                      {(id) => (
+                        <Input
+                          id={id}
+                          type="number"
+                          min={1}
+                          max={1024}
+                          value={v.size}
+                          onChange={(event) =>
+                            setVolume(v.key, { size: event.target.value })
+                          }
+                        />
                       )}
                     </Field>
                     <IconButton
                       icon={X}
-                      label={fill(t.createVolumeRemove, { name: v.name || t.nounVolume })}
-                      onClick={() => setNewVolumes(newVolumes.filter((x) => x.key !== v.key))}
+                      label={fill(t.createVolumeRemove, {
+                        name: v.name || t.nounVolume,
+                      })}
+                      onClick={() =>
+                        setNewVolumes(newVolumes.filter((x) => x.key !== v.key))
+                      }
                     />
                   </div>
                 ))}
@@ -435,7 +691,14 @@ export function VMCreate() {
           <Card title={<Step n={6}>{t.createStepAccess}</Step>}>
             <div className="form-grid">
               <Field label={t.createUsername} hint={t.createUsernameHint}>
-                {(id) => <Input id={id} value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="off" />}
+                {(id) => (
+                  <Input
+                    id={id}
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    autoComplete="off"
+                  />
+                )}
               </Field>
               <Field label={t.createPassword}>
                 {(id) => (
@@ -478,18 +741,34 @@ export function VMCreate() {
                       ? `${useCustom ? t.vmCustomSize : machineType?.name} · ${size.cpu} vCPU · ${formatBytes(size.memoryBytes)}`
                       : t.createNotChosen,
                   },
-                  { label: t.createRootDisk, value: size ? formatBytes(size.rootDiskBytes) : "" },
+                  {
+                    label: t.createRootDisk,
+                    value: size ? formatBytes(size.rootDiskBytes) : "",
+                  },
                   {
                     label: t.vmNetwork,
-                    value: network ? `${network.name} / ${subnet?.name ?? "?"}` : t.vmDefaultNetwork,
+                    value: network
+                      ? `${network.name} / ${subnet?.name ?? "?"}`
+                      : t.vmDefaultNetwork,
                   },
                   ...(network
-                    ? [{ label: t.navSecurityGroups, value: pickedGroups.map((group) => group.name).join(", ") || t.createNotChosen }]
+                    ? [
+                        {
+                          label: t.navSecurityGroups,
+                          value:
+                            pickedGroups
+                              .map((group) => group.name)
+                              .join(", ") || t.createNotChosen,
+                        },
+                      ]
                     : []),
                   {
                     label: t.navVolumes,
                     value: newVolumes.length
-                      ? fill(t.createVolumesSummary, { n: newVolumes.length, size: formatBytes(volumeGiB * 1024 ** 3) })
+                      ? fill(t.createVolumesSummary, {
+                          n: newVolumes.length,
+                          size: formatBytes(volumeGiB * 1024 ** 3),
+                        })
                       : t.none,
                   },
                 ]}
@@ -509,12 +788,25 @@ export function VMCreate() {
                   </span>
                 </div>
               )}
-              {subnetMissing && vpcSubnets.length > 0 && <Alert tone="warning">{t.createSubnetRequired}</Alert>}
-              {create.isError && <Alert tone="error">{errorText(create.error)}</Alert>}
-              <Button type="submit" variant="primary" icon={Rocket} disabled={!canCreate} loading={create.isPending}>
+              {subnetMissing && vpcSubnets.length > 0 && (
+                <Alert tone="warning">{t.createSubnetRequired}</Alert>
+              )}
+              {create.isError && (
+                <Alert tone="error">{errorText(create.error)}</Alert>
+              )}
+              <Button
+                type="submit"
+                variant="primary"
+                icon={Rocket}
+                disabled={!canCreate}
+                loading={create.isPending}
+              >
                 {create.isPending ? t.creating : t.createSubmit}
               </Button>
-              <Button variant="ghost" onClick={() => navigate(projectPath(projectId, "vms"))}>
+              <Button
+                variant="ghost"
+                onClick={() => navigate(projectPath(projectId, "vms"))}
+              >
                 {t.cancel}
               </Button>
             </div>
@@ -544,16 +836,27 @@ function checkCustomSize(
   memory: string,
   disk: string,
   minDisk: number,
-  settings: { maxCpu: number; maxMemoryBytes: number; maxRootDiskBytes: number },
+  settings: {
+    maxCpu: number;
+    maxMemoryBytes: number;
+    maxRootDiskBytes: number;
+  },
   t: { createCustomOutOfRange: string; createCustomDiskSmall: string },
 ) {
   const errors: { cpu?: string; memory?: string; disk?: string } = {};
   const cpuValue = Number(cpu);
-  if (!Number.isInteger(cpuValue) || cpuValue < 1 || cpuValue > settings.maxCpu) {
+  if (
+    !Number.isInteger(cpuValue) ||
+    cpuValue < 1 ||
+    cpuValue > settings.maxCpu
+  ) {
     errors.cpu = t.createCustomOutOfRange;
   }
   const memoryBytes = gibToBytes(memory);
-  if (!(memoryBytes >= 128 * 1024 ** 2) || memoryBytes > settings.maxMemoryBytes) {
+  if (
+    !(memoryBytes >= 128 * 1024 ** 2) ||
+    memoryBytes > settings.maxMemoryBytes
+  ) {
     errors.memory = t.createCustomOutOfRange;
   }
   const diskBytes = gibToBytes(disk);
