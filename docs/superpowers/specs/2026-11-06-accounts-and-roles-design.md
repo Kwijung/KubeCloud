@@ -81,7 +81,7 @@ project_members
 - 비밀번호는 10자 이상, 72바이트 이하다. 72바이트는 bcrypt의 한계다.
 - 임시 비밀번호는 서버가 만들어 응답으로 한 번만 준다. 관리자가 정하지 않는다. 임시 비밀번호로 로그인하면 바꾸기 전까지 다른 API는 403 `PASSWORD_CHANGE_REQUIRED`다.
 - 비밀번호를 바꾸면 지금 세션만 남기고 그 사용자의 다른 세션을 지운다. 초기화나 비활성화는 모든 세션을 지운다.
-- 첫 관리자: 사용자가 한 명도 없으면 `FJORD_BOOTSTRAP_ADMIN_PASSWORD`로 `admin`을 만들고 첫 로그인 때 바꾸게 한다. 값이 없으면 시작하지 않는다. 사용자가 이미 있으면 이 값을 읽지 않는다.
+- 첫 관리자: 사용자가 한 명도 없으면 `FJORD_BOOTSTRAP_ADMIN_PASSWORD`로 `admin`을 만들고 첫 로그인 때 바꾸게 한다. 값이 없으면 시작하지 않는다. 사용자가 이미 있으면 이 값을 읽지 않는다. 개발 환경에서만 `FJORD_BOOTSTRAP_ADMIN_KEEP_PASSWORD=true`로 짧은 비밀번호를 허용하고 첫 로그인 때 바꾸지 않게 할 수 있다. 기본은 끔이다.
 - 하나뿐인 관리자가 비밀번호를 잊으면 콘솔로는 복구할 수 없다. DB에서 `password_hash`를 새 bcrypt 값으로, `must_change_password`를 true로 바꾸는 절차를 README에 적는다. 복구 기능은 만들지 않는다. 관리자를 둘 이상 두기를 권한다.
 - 로그인 확인은 `Authenticator`(요청 → 사용자) 인터페이스 뒤에 두어 나중에 OIDC를 붙일 수 있게 한다.
 

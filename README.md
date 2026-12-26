@@ -227,6 +227,9 @@ read -rs PASSWORD && printf %s "$PASSWORD" |
   kubectl -n fjord-system create secret generic fjord-bootstrap-admin --from-file=password=/dev/stdin
 ```
 
+The first login asks for a new password. With `--from-literal=keep-password=true` as well, the password may be short and
+stays. Use that only on a development cluster that nobody else can reach.
+
 ### When no admin can log in
 
 Another admin resets a password in the console. When there is none, set one in the database; this logs the user out

@@ -33,7 +33,7 @@ const (
 
 type AccountStore interface {
 	HasUsers(ctx context.Context) (bool, error)
-	CreateFirstAdmin(ctx context.Context, passwordHash string) (bool, error)
+	CreateFirstAdmin(ctx context.Context, passwordHash string, mustChange bool) (bool, error)
 	GetLogin(ctx context.Context, id string) (domain.User, string, error)
 	CreateSession(ctx context.Context, userID, passwordHash, tokenHash string, expiresAt time.Time) error
 	SessionUser(ctx context.Context, tokenHash string) (domain.User, error)
@@ -468,8 +468,9 @@ func writeData[T any](w http.ResponseWriter, status int, list []T) {
 }
 
 // EnsureFirstAdmin makes the account "admin" with password when there are no users yet, and fails when it cannot:
-// nobody could log in.
-func EnsureFirstAdmin(ctx context.Context, store AccountStore, password string) error {
+// nobody could log in. The password has to be changed at the first login, unless keep is set: then it stays and may be
+// as short as one likes, for development only.
+func EnsureFirstAdmin(ctx context.Context, store AccountStore, password string, keep bool) error {
 	has, err := store.HasUsers(ctx)
 	if err != nil || has {
 		return err
@@ -477,16 +478,19 @@ func EnsureFirstAdmin(ctx context.Context, store AccountStore, password string) 
 	if password == "" {
 		return errors.New("there are no users: set FJORD_BOOTSTRAP_ADMIN_PASSWORD to make the first admin")
 	}
-	if err := domain.CheckPassword(password); err != nil {
+	if err := domain.CheckPassword(password); err != nil && !keep {
 		return fmt.Errorf("FJORD_BOOTSTRAP_ADMIN_PASSWORD: %w", err)
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), passwordCost)
 	if err != nil {
 		return err
 	}
-	made, err := store.CreateFirstAdmin(ctx, string(hash))
+	made, err := store.CreateFirstAdmin(ctx, string(hash), !keep)
 	if made {
 		log.Print("made the first admin: admin")
+		if keep {
+			log.Print("warning: its password was not checked and need not be changed (FJORD_BOOTSTRAP_ADMIN_KEEP_PASSWORD)")
+		}
 	}
 	return err
 }

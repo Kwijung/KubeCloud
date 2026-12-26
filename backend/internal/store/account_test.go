@@ -46,7 +46,7 @@ func TestFirstAdmin(t *testing.T) {
 		if has, err := db.HasUsers(ctx); err != nil || has == want {
 			t.Fatalf("round %d: has users %v, %v", i, has, err)
 		}
-		if made, err := db.CreateFirstAdmin(ctx, "h"); err != nil || made != want {
+		if made, err := db.CreateFirstAdmin(ctx, "h", true); err != nil || made != want {
 			t.Fatalf("round %d: made %v, %v", i, made, err)
 		}
 	}
@@ -139,6 +139,18 @@ func TestLoginAndResetTogether(t *testing.T) {
 			if err := <-errs; err != nil {
 				t.Fatalf("round %d: %v", round, err)
 			}
+		}
+	}
+}
+
+func TestFirstAdminMayKeepPassword(t *testing.T) {
+	for _, mustChange := range []bool{true, false} {
+		db, ctx := accountDB(t), context.Background()
+		if _, err := db.CreateFirstAdmin(ctx, "h", mustChange); err != nil {
+			t.Fatal(err)
+		}
+		if u, _, err := db.GetLogin(ctx, "admin"); err != nil || u.MustChangePassword != mustChange {
+			t.Errorf("must change %v: %+v %v", mustChange, u, err)
 		}
 	}
 }

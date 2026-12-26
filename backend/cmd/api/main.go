@@ -26,7 +26,7 @@ func main() {
 	if err := db.ApplySchema(ctx); err != nil {
 		log.Fatalf("database schema setup failed: %v", err)
 	}
-	if err := httpapi.EnsureFirstAdmin(ctx, db, cfg.BootstrapAdminPassword); err != nil {
+	if err := httpapi.EnsureFirstAdmin(ctx, db, cfg.BootstrapAdminPassword, cfg.BootstrapAdminKeepPassword); err != nil {
 		log.Fatalf("first admin: %v", err)
 	}
 

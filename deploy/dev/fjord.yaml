@@ -190,6 +190,13 @@ spec:
                   name: fjord-bootstrap-admin
                   key: password
                   optional: true
+            # "true" in the Secret lets that password be short and stay. For development only.
+            - name: FJORD_BOOTSTRAP_ADMIN_KEEP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: fjord-bootstrap-admin
+                  key: keep-password
+                  optional: true
             # The console is served over plain HTTP here. Remove this where there is HTTPS.
             - name: FJORD_COOKIE_SECURE
               value: "false"

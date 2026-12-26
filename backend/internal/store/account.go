@@ -80,11 +80,11 @@ func (p *Postgres) HasUsers(ctx context.Context) (bool, error) {
 }
 
 // CreateFirstAdmin makes the account "admin" while there is no user at all, and says whether it did.
-func (p *Postgres) CreateFirstAdmin(ctx context.Context, passwordHash string) (bool, error) {
+func (p *Postgres) CreateFirstAdmin(ctx context.Context, passwordHash string, mustChange bool) (bool, error) {
 	tag, err := p.pool.Exec(ctx, `
-INSERT INTO users (id, display_name, password_hash, role)
-SELECT 'admin', '관리자', $1, 'admin' WHERE NOT EXISTS (SELECT 1 FROM users)
-ON CONFLICT (id) DO NOTHING`, passwordHash)
+INSERT INTO users (id, display_name, password_hash, role, must_change_password)
+SELECT 'admin', '관리자', $1, 'admin', $2 WHERE NOT EXISTS (SELECT 1 FROM users)
+ON CONFLICT (id) DO NOTHING`, passwordHash, mustChange)
 	return tag.RowsAffected() == 1, err
 }
 

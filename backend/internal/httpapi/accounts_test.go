@@ -64,9 +64,9 @@ func (s *fakeAccounts) HasUsers(context.Context) (bool, error) {
 	defer s.locked()()
 	return len(s.users) > 0, nil
 }
-func (s *fakeAccounts) CreateFirstAdmin(_ context.Context, hash string) (bool, error) {
+func (s *fakeAccounts) CreateFirstAdmin(_ context.Context, hash string, mustChange bool) (bool, error) {
 	defer s.locked()()
-	s.users["admin"] = domain.User{ID: "admin", Role: "admin", MustChangePassword: true}
+	s.users["admin"] = domain.User{ID: "admin", Role: "admin", MustChangePassword: mustChange}
 	s.hashes["admin"] = hash
 	return true, nil
 }
@@ -558,18 +558,32 @@ func TestFirstAdminFromEnvironment(t *testing.T) {
 	ctx := context.Background()
 	s := &fakeAccounts{users: map[string]domain.User{}, hashes: map[string]string{}}
 	for _, password := range []string{"", "short"} {
-		if err := EnsureFirstAdmin(ctx, s, password); err == nil || len(s.users) != 0 {
+		if err := EnsureFirstAdmin(ctx, s, password, false); err == nil || len(s.users) != 0 {
 			t.Errorf("password %q: %v", password, err)
 		}
 	}
-	if err := EnsureFirstAdmin(ctx, s, testPassword); err != nil || bcrypt.CompareHashAndPassword([]byte(s.hashes["admin"]), []byte(testPassword)) != nil {
+	if err := EnsureFirstAdmin(ctx, s, testPassword, false); err != nil || bcrypt.CompareHashAndPassword([]byte(s.hashes["admin"]), []byte(testPassword)) != nil {
 		t.Errorf("%v", err)
 	}
 	if cost, _ := bcrypt.Cost([]byte(s.hashes["admin"])); cost != 12 {
 		t.Errorf("cost %d", cost)
 	}
-	if err := EnsureFirstAdmin(ctx, s, ""); err != nil {
+	if err := EnsureFirstAdmin(ctx, s, "", false); err != nil {
 		t.Errorf("with users: %v", err)
+	}
+	if !s.users["admin"].MustChangePassword {
+		t.Error("the first admin may keep the password")
+	}
+}
+
+func TestFirstAdminKeepsPassword(t *testing.T) {
+	ctx := context.Background()
+	s := &fakeAccounts{users: map[string]domain.User{}, hashes: map[string]string{}}
+	if err := EnsureFirstAdmin(ctx, s, "", true); err == nil || len(s.users) != 0 {
+		t.Errorf("no password: %v", err)
+	}
+	if err := EnsureFirstAdmin(ctx, s, "short", true); err != nil || s.users["admin"].MustChangePassword || bcrypt.CompareHashAndPassword([]byte(s.hashes["admin"]), []byte("short")) != nil {
+		t.Errorf("%v, %+v", err, s.users["admin"])
 	}
 }
 
