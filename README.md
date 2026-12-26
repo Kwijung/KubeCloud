@@ -262,6 +262,19 @@ COMMIT;
 SQL
 ```
 
+### HTTPS
+
+The console is served over HTTP until there is a certificate for its address. Then it is on HTTPS too, on node port
+30443. Restart `fjord-web` when the certificate is new or renewed:
+
+```bash
+kubectl -n fjord-system create secret tls fjord-web-tls --cert=<chain>.crt --key=<key>.key
+kubectl -n fjord-system rollout restart deploy/fjord-web
+```
+
+HTTP stays open next to it. Once users reach the console over HTTPS on port 443, set `FJORD_HTTPS_ONLY=true` on
+`fjord-web`, which sends HTTP there.
+
 ## Test Cluster Development
 
 The current test cluster runs on `cloudia@192.168.160.81`. Dev-only cluster
