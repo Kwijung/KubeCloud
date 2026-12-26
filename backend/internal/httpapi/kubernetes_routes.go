@@ -326,6 +326,9 @@ func (s kubernetesRoutes) setVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	k, err = s.k.Store.UpgradeKubernetesCluster(r.Context(), k.ProjectID, k.ID, k.Version, request.Version, s.k.Versions)
+	if err == nil {
+		s.sync.setRefused(k.ID, false) // that was about the version before
+	}
 	s.changed(w, r, "upgrade", k, err)
 }
 
@@ -405,11 +408,18 @@ type KubernetesSync struct {
 	linked map[string]string
 	// refused has the clusters whose control plane could not be written the last time.
 	refused map[string]bool
+	// stuck says until when a deleted cluster is left alone, as its pod did not go in time. Only the loop uses it.
+	stuck      map[string]time.Time
+	stuckPause time.Duration
 }
+
+// kubernetesStuckPause leaves the VPC to others between two waits for a pod on a dead node.
+const kubernetesStuckPause = 30 * time.Second
 
 func newKubernetesSync(store Store, k *Kubernetes, locks *vpcLocks) *KubernetesSync {
 	return &KubernetesSync{store: store, k: k, locks: locks, failures: failureLog{"kubernetes sync", map[string]time.Time{}},
-		woken: make(chan struct{}, 1), linked: map[string]string{}, refused: map[string]bool{}}
+		woken: make(chan struct{}, 1), linked: map[string]string{}, refused: map[string]bool{},
+		stuck: map[string]time.Time{}, stuckPause: kubernetesStuckPause}
 }
 
 // wake starts a round soon.
@@ -457,6 +467,10 @@ func (s *KubernetesSync) round(ctx context.Context) {
 
 // step does what a cluster needs next, reading it again under the lock of its VPC first.
 func (s *KubernetesSync) step(ctx context.Context, listed domain.KubernetesCluster) error {
+	if time.Now().Before(s.stuck[listed.ID]) {
+		return nil
+	}
+	delete(s.stuck, listed.ID)
 	waitCtx, cancelWait := context.WithTimeout(ctx, changeTimeout)
 	defer cancelWait()
 	unlock, err := s.locks.lock(waitCtx, listed.NetworkID)
@@ -476,12 +490,19 @@ func (s *KubernetesSync) step(ctx context.Context, listed domain.KubernetesClust
 	if k.Deleting {
 		ctx, cancel := context.WithTimeout(ctx, syncDeleteTimeout)
 		defer cancel()
-		return s.remove(ctx, k)
+		err := s.remove(ctx, k)
+		if errors.Is(err, context.DeadlineExceeded) {
+			s.stuck[k.ID] = time.Now().Add(s.stuckPause)
+		}
+		return err
 	}
 	err = s.k.ControlPlanes.Apply(ctx, domain.KubernetesControlPlane{
 		ID: k.ID, ProjectID: k.ProjectID, Version: k.Version, PrivateIP: k.PrivateIP, Replicas: 1,
 	})
-	s.setRefused(k.ID, err != nil)
+	// Not being able to read it says nothing about the change.
+	if err == nil || errors.Is(err, kubevirt.ErrControlPlaneRefused) {
+		s.setRefused(k.ID, err != nil)
+	}
 	if err != nil {
 		return err
 	}
