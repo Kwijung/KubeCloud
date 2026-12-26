@@ -1,10 +1,12 @@
 package kubevirt
 
 import (
+	"encoding/json"
 	"os/exec"
 	"strings"
 	"testing"
 
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 	"sigs.k8s.io/yaml"
 )
 
@@ -85,5 +87,26 @@ func TestKubernetesWorkerUserDataRefusesOddValues(t *testing.T) {
 		} else if strings.Contains(err.Error(), "hush") {
 			t.Errorf("the error shows the token: %v", err)
 		}
+	}
+}
+
+func TestKubernetesWorkerIsNotAUsersVM(t *testing.T) {
+	w := KubernetesWorker{ID: "k8s-1-w1", ClusterID: "k8s-1", ProjectID: "platform", Size: domain.MachineSize{CPU: 2, MemoryBytes: 2 << 30, RootDiskBytes: 20 << 30},
+		Subnet: domain.Subnet{NADName: "net-a"}, Image: domain.Image{SourceURL: "https://example.com/a.img"}}
+	r := buildKubernetesWorker("fjord-vms", "fast", w, "#cloud-config\nhush")
+	if r.Secret["stringData"].(map[string]any)["userdata"] != "#cloud-config\nhush" {
+		t.Errorf("secret %v", r.Secret["metadata"])
+	}
+	for what, object := range map[string]map[string]any{"disk": r.DataVolume, "vm": r.VirtualMachine} {
+		data, err := json.Marshal(object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text := string(data); strings.Contains(text, "hush") || strings.Contains(text, "vm-id") || !strings.Contains(text, `"fjord-cloud.io/worker-id":"k8s-1-w1"`) {
+			t.Errorf("%s: %s", what, text)
+		}
+	}
+	if data, _ := json.Marshal(r.VirtualMachine); !strings.Contains(string(data), `{"secretRef":{"name":"k8s-1-w1-first-boot"}}`) {
+		t.Errorf("vm does not read the secret: %s", data)
 	}
 }

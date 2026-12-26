@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
 
 // kubernetesWorkerScript turns a plain Ubuntu into a worker and joins it, at the first boot. It takes the version
@@ -119,4 +121,64 @@ nodeRegistration:
 		return "", errors.New("the worker's cloud-init cannot be written")
 	}
 	return "#cloud-config\n" + string(config) + "\n", nil
+}
+
+// KubernetesWorker is a VM that runs a cluster's pods. The console's list of VMs does not have it.
+type KubernetesWorker struct {
+	ID        string
+	ClusterID string
+	ProjectID string
+	Size      domain.MachineSize
+	Subnet    domain.Subnet
+	Image     domain.Image
+	// SecurityGroups holds the cluster's own group.
+	SecurityGroups []domain.SecurityGroupRef
+}
+
+// kubernetesWorkerResources are a worker's objects in the cluster. The Secret holds the first-boot configuration.
+type kubernetesWorkerResources struct {
+	Secret, DataVolume, VirtualMachine map[string]any
+}
+
+func kubernetesWorkerLabels(w KubernetesWorker) map[string]any {
+	return map[string]any{
+		"app.kubernetes.io/managed-by": "fjord",
+		"app.kubernetes.io/component":  "kubernetes-worker",
+		"fjord-cloud.io/project":       w.ProjectID,
+		kubernetesClusterIDLabel:       w.ClusterID,
+		"fjord-cloud.io/worker-id":     w.ID,
+	}
+}
+
+// buildKubernetesWorker builds a worker like any other VM, with labels of its own: those of a VM would show it to
+// the code that looks after users' VMs.
+func buildKubernetesWorker(namespace, storageClass string, w KubernetesWorker, userData string) kubernetesWorkerResources {
+	built := BuildResources(namespace, storageClass, domain.VirtualMachineProvisioningPlan{
+		VirtualMachine: domain.VirtualMachine{ID: w.ID, ProjectID: w.ProjectID, CPU: w.Size.CPU, MemoryBytes: w.Size.MemoryBytes, RootDiskBytes: w.Size.RootDiskBytes},
+		Image:          w.Image,
+		Subnet:         &w.Subnet,
+		SecurityGroups: w.SecurityGroups,
+		CloudInit:      &domain.CloudInitConfig{},
+	})
+	built.DataVolume["metadata"].(map[string]any)["labels"] = kubernetesWorkerLabels(w)
+	built.VirtualMachine["metadata"].(map[string]any)["labels"] = kubernetesWorkerLabels(w)
+	template := built.VirtualMachine["spec"].(map[string]any)["template"].(map[string]any)
+	template["metadata"].(map[string]any)["labels"] = kubernetesWorkerLabels(w)
+	secret := w.ID + "-first-boot"
+	for _, volume := range template["spec"].(map[string]any)["volumes"].([]any) {
+		if v := volume.(map[string]any); v["cloudInitNoCloud"] != nil {
+			v["cloudInitNoCloud"] = map[string]any{"secretRef": map[string]any{"name": secret}}
+		}
+	}
+	return kubernetesWorkerResources{
+		Secret: map[string]any{
+			"apiVersion": "v1",
+			"kind":       "Secret",
+			"metadata":   map[string]any{"name": secret, "namespace": namespace, "labels": kubernetesWorkerLabels(w)},
+			"type":       "Opaque",
+			"stringData": map[string]any{"userdata": userData},
+		},
+		DataVolume:     built.DataVolume,
+		VirtualMachine: built.VirtualMachine,
+	}
 }
