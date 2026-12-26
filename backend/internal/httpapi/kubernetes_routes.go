@@ -30,8 +30,8 @@ type KubernetesControlPlanes interface {
 // KubernetesTenants work inside users' clusters. Workers' IDs are the names of their nodes.
 type KubernetesTenants interface {
 	InstallNetwork(ctx context.Context, id string) error
-	// Nodes says for every node whether it is ready.
-	Nodes(ctx context.Context, id string) (map[string]bool, error)
+	// Nodes says for those of names that are nodes whether they are ready.
+	Nodes(ctx context.Context, id string, names []string) (map[string]bool, error)
 	// NewJoinToken returns a secret and the hash of the cluster's CA. The token replaces earlier ones of the worker.
 	NewJoinToken(ctx context.Context, id, worker string) (token, caHash string, err error)
 	DeleteJoinTokens(ctx context.Context, id, worker string) error
@@ -45,7 +45,8 @@ type KubernetesWorkers interface {
 	// ImageReady says whether VMs can be made; the first time it starts the download of their image.
 	ImageReady(ctx context.Context) (bool, error)
 	Create(ctx context.Context, w kubevirt.KubernetesWorker, join kubevirt.KubernetesWorkerJoin) error
-	Exists(ctx context.Context, id string) (vm, disk bool, err error)
+	// Exists also says whether the making of the VM was finished. One that was not will never join.
+	Exists(ctx context.Context, id string) (vm, disk, finished bool, err error)
 	// Delete asks for a VM and its disk to go. Exists says when they have.
 	Delete(ctx context.Context, id string) error
 }
@@ -69,6 +70,8 @@ type KubernetesStore interface {
 	MarkKubernetesClusterDeleting(ctx context.Context, projectID, id string) (domain.KubernetesCluster, error)
 	DeleteKubernetesCluster(ctx context.Context, id string) error
 
+	// SetKubernetesNetwork records that the pod network was made in a cluster.
+	SetKubernetesNetwork(ctx context.Context, id string) error
 	CreateKubernetesWorker(ctx context.Context, clusterID, version string) error
 	SetKubernetesWorkerNode(ctx context.Context, id string, joined, ready bool) error
 	// MarkKubernetesWorkerDeleting comes before DeleteKubernetesWorker, which only removes the record.
@@ -442,8 +445,6 @@ type KubernetesSync struct {
 	// stuck says until when a deleted cluster is left alone, as its pod did not go in time. Only the loop uses it.
 	stuck      map[string]time.Time
 	stuckPause time.Duration
-	// networked has the clusters whose pod network was made. Only the loop uses it.
-	networked map[string]bool
 }
 
 // kubernetesStuckPause leaves the VPC to others between two waits for a pod on a dead node.
@@ -452,7 +453,7 @@ const kubernetesStuckPause = 30 * time.Second
 func newKubernetesSync(store Store, k *Kubernetes, locks *vpcLocks) *KubernetesSync {
 	return &KubernetesSync{store: store, k: k, locks: locks, failures: failureLog{"kubernetes sync", map[string]time.Time{}},
 		woken: make(chan struct{}, 1), linked: map[string]string{}, refused: map[string]bool{},
-		stuck: map[string]time.Time{}, stuckPause: kubernetesStuckPause, networked: map[string]bool{}}
+		stuck: map[string]time.Time{}, stuckPause: kubernetesStuckPause}
 }
 
 // wake starts a round soon.
@@ -500,11 +501,12 @@ func (s *KubernetesSync) round(ctx context.Context) {
 
 // step does what a cluster needs next: first its control plane, then its workers.
 func (s *KubernetesSync) step(ctx context.Context, listed domain.KubernetesCluster) error {
+	lateErr := s.removeLateWorkers(ctx, listed)
 	k, state, err := s.controlPlane(ctx, listed)
-	if err != nil || state == nil || !state.Ready {
-		return err
+	if err == nil && state != nil && state.Ready {
+		err = s.workers(ctx, k, state.Version)
 	}
-	return s.workers(ctx, k, state.Version)
+	return errors.Join(lateErr, err)
 }
 
 // controlPlane brings a cluster's control plane and the way to it up to date, reading the cluster again under the
@@ -622,7 +624,6 @@ func (s *KubernetesSync) remove(ctx context.Context, k domain.KubernetesCluster)
 	}
 	s.setLinked(k.ID, "")
 	s.setRefused(k.ID, false)
-	delete(s.networked, k.ID)
 	if gone, err := s.removeWorkers(ctx, k); err != nil || !gone {
 		return err
 	}

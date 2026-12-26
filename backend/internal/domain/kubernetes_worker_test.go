@@ -10,7 +10,7 @@ import (
 func TestPlanKubernetesWorkers(t *testing.T) {
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 	// o and n are ready workers of the old and the new version, O and N ones that are not, c one that has yet to
-	// join, x one that never did, and d one that goes. Later ones are newer.
+	// join, x one that never did, b one of the new version that broke, and d one that goes. Later ones are newer.
 	cluster := func(count int, workers string) KubernetesCluster {
 		c := KubernetesCluster{Version: "v2", WorkerCount: count}
 		for i, kind := range workers {
@@ -21,7 +21,9 @@ func TestPlanKubernetesWorkers(t *testing.T) {
 			case 'O':
 				w.Version, w.Ready = "v1", false
 			case 'N':
-				w.Ready = false
+				w.Ready, w.NotReadySince = false, now
+			case 'b':
+				w.Ready, w.NotReadySince = false, now.Add(-time.Hour)
 			case 'c':
 				w.Joined, w.Ready = false, false
 			case 'x':
@@ -58,6 +60,14 @@ func TestPlanKubernetesWorkers(t *testing.T) {
 		{"upgrade: the new one never joined", "oox", 2, 0, []string{"x2"}},
 		{"upgrade: the old one that is not ready first", "Oon", 2, 0, []string{"O0"}},
 		{"upgrade and fewer at once", "oooc", 1, 0, []string{"o2", "o1"}},
+		{"upgrade and fewer: the only ready one stays", "occ", 1, 0, []string{"c2"}},
+		{"upgrade and fewer: enough ready ones stay", "ooocc", 3, 0, []string{"c4"}},
+		{"upgrade: a new one broke, more are wanted", "obn", 3, 1, []string{"b1"}},
+		{"upgrade: a new one broke, enough without it", "obn", 2, 0, []string{"b1"}},
+		{"one broke", "nb", 2, 1, []string{"b1"}},
+		{"one broke while another goes", "nbd", 2, 0, nil},
+		{"all broke", "bb", 2, 0, nil},
+		{"no more than fit with those that go", "dddddddddd", 10, 1, nil},
 		{"upgrade of a single worker", "o", 1, 1, nil},
 	} {
 		add, remove := PlanKubernetesWorkers(cluster(c.count, c.workers), now)

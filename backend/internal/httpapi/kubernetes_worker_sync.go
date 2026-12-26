@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
@@ -13,7 +14,46 @@ import (
 
 // kubernetesWorkersTimeout is how long one round may spend on the workers of a cluster. The loop goes from one
 // cluster to the next, so a user's cluster that answers slowly must not hold it up for long.
-const kubernetesWorkersTimeout = 30 * time.Second
+const kubernetesWorkersTimeout = 20 * time.Second
+
+// tenantError is an error from inside a user's cluster. Its users decide what it says, so in the log it is quoted,
+// which leaves it on one line, and cut.
+func tenantError(err error) error {
+	if err == nil {
+		return nil
+	}
+	const most = 300
+	text := err.Error()
+	if len(text) > most {
+		text = text[:most] + "..."
+	}
+	return errors.New(strconv.QuoteToASCII(text))
+}
+
+// removeLateWorkers takes away the workers whose pods had their time to leave. It asks only our own cluster, so
+// nothing the users of a cluster do keeps a VM.
+func (s *KubernetesSync) removeLateWorkers(ctx context.Context, k domain.KubernetesCluster) error {
+	if k.Deleting {
+		return nil // then all go anyway
+	}
+	ctx, cancel := context.WithTimeout(ctx, kubernetesWorkersTimeout)
+	defer cancel()
+	var errs []error
+	for _, w := range k.Workers {
+		if w.DeletingAt.IsZero() || time.Since(w.DeletingAt) < domain.KubernetesDrainTimeout {
+			continue
+		}
+		if gone, err := s.deleteWorkerVM(ctx, w.ID); err != nil {
+			errs = append(errs, err)
+		} else if gone && w.Joined {
+			// A node without a machine only looks bad, so this is tried once and may fail.
+			nodeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			_ = s.k.Tenants.DeleteNode(nodeCtx, k.ID, w.ID)
+			cancel()
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // workers takes the workers of a cluster with a ready control plane one step on. It does not hold the lock of the
 // VPC: only this loop changes workers, and a subnet with a cluster cannot go.
@@ -23,24 +63,30 @@ func (s *KubernetesSync) workers(ctx context.Context, k domain.KubernetesCluster
 	}
 	ctx, cancel := context.WithTimeout(ctx, kubernetesWorkersTimeout)
 	defer cancel()
-	if !s.networked[k.ID] {
-		if err := s.k.Tenants.InstallNetwork(ctx, k.ID); err != nil {
-			return fmt.Errorf("pod network: %w", err)
-		}
-		s.networked[k.ID] = true
-	}
-	nodes, err := s.k.Tenants.Nodes(ctx, k.ID)
-	if err != nil {
-		return err
-	}
 	var errs []error
+	if !k.HasNetwork {
+		// Only once: users may put another in its place. Workers come also without it, not ready.
+		if err := s.k.Tenants.InstallNetwork(ctx, k.ID); err != nil {
+			errs = append(errs, tenantError(fmt.Errorf("pod network: %w", err)))
+		} else if err := s.k.Store.SetKubernetesNetwork(ctx, k.ID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	names := make([]string, len(k.Workers))
+	for i, w := range k.Workers {
+		names[i] = w.ID
+	}
+	nodes, err := s.k.Tenants.Nodes(ctx, k.ID, names)
+	if err != nil {
+		return errors.Join(append(errs, tenantError(err))...)
+	}
 	for i := range k.Workers {
 		w := &k.Workers[i]
 		ready, joined := nodes[w.ID]
 		if joined && !w.Joined {
 			// First the token: once the worker counts as joined nobody looks for it again.
 			if err := s.k.Tenants.DeleteJoinTokens(ctx, k.ID, w.ID); err != nil {
-				errs = append(errs, err)
+				errs = append(errs, tenantError(err))
 				continue
 			}
 		}
@@ -66,24 +112,24 @@ func (s *KubernetesSync) workers(ctx context.Context, k domain.KubernetesCluster
 	return errors.Join(errs...)
 }
 
-// removeWorker takes a worker's pods off it and then the worker away, over as many rounds as that needs.
+// removeWorker takes a worker's pods off it and then the worker away, over as many rounds as that needs. The
+// cluster's users can refuse this; removeLateWorkers does not ask them.
 func (s *KubernetesSync) removeWorker(ctx context.Context, k domain.KubernetesCluster, w domain.KubernetesWorker, joined bool) error {
-	// The cluster's users can refuse all of this, but not keep the VM with it.
-	late := time.Since(w.DeletingAt) >= domain.KubernetesDrainTimeout
-	if joined && !late {
+	if joined {
 		if left, err := s.k.Tenants.Drain(ctx, k.ID, w.ID); err != nil || left > 0 {
-			return err
+			return tenantError(err)
 		}
 	}
-	err := s.k.Tenants.DeleteJoinTokens(ctx, k.ID, w.ID)
+	if err := s.k.Tenants.DeleteJoinTokens(ctx, k.ID, w.ID); err != nil {
+		return tenantError(err)
+	}
 	if joined {
-		err = errors.Join(err, s.k.Tenants.DeleteNode(ctx, k.ID, w.ID))
+		if err := s.k.Tenants.DeleteNode(ctx, k.ID, w.ID); err != nil {
+			return tenantError(err)
+		}
 	}
-	if err != nil && !late {
-		return err
-	}
-	_, vmErr := s.deleteWorkerVM(ctx, w.ID)
-	return errors.Join(err, vmErr)
+	_, err := s.deleteWorkerVM(ctx, w.ID)
+	return err
 }
 
 // deleteWorkerVM says whether a worker's VM and record are gone.
@@ -91,7 +137,7 @@ func (s *KubernetesSync) deleteWorkerVM(ctx context.Context, id string) (bool, e
 	if err := s.k.Workers.Delete(ctx, id); err != nil {
 		return false, fmt.Errorf("delete worker %s: %w", id, err)
 	}
-	if vm, disk, err := s.k.Workers.Exists(ctx, id); err != nil || vm || disk {
+	if vm, disk, _, err := s.k.Workers.Exists(ctx, id); err != nil || vm || disk {
 		return false, err
 	}
 	return true, s.k.Store.DeleteKubernetesWorker(ctx, id)
@@ -141,9 +187,17 @@ func (s *KubernetesSync) changeWorkers(ctx context.Context, k domain.KubernetesC
 		if w.Joined || !w.DeletingAt.IsZero() || leaves[w.ID] {
 			continue
 		}
-		if vm, _, err := s.k.Workers.Exists(ctx, w.ID); err != nil {
+		vm, _, finished, err := s.k.Workers.Exists(ctx, w.ID)
+		if err != nil {
 			return err
-		} else if vm {
+		}
+		if vm {
+			if !finished {
+				// The API stopped, or failed, in between. The next round makes it anew.
+				if err := s.k.Workers.Delete(ctx, w.ID); err != nil {
+					return fmt.Errorf("delete the unfinished worker %s: %w", w.ID, err)
+				}
+			}
 			continue
 		}
 		if err := s.createWorkerVM(ctx, k, w); err != nil {
@@ -165,7 +219,7 @@ func (s *KubernetesSync) createWorkerVM(ctx context.Context, k domain.Kubernetes
 	hasDNS := err == nil
 	token, caHash, err := s.k.Tenants.NewJoinToken(ctx, k.ID, w.ID)
 	if err != nil {
-		return err
+		return tenantError(err)
 	}
 	return s.k.Workers.Create(ctx, kubevirt.KubernetesWorker{
 		ID: w.ID, ClusterID: k.ID, ProjectID: k.ProjectID, Size: k.WorkerSize, Subnet: subnet, VPCDNS: hasDNS,

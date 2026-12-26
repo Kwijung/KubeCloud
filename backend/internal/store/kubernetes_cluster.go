@@ -43,11 +43,13 @@ CREATE TABLE IF NOT EXISTS kubernetes_clusters (
   CONSTRAINT kubernetes_clusters_address UNIQUE (subnet_id, private_ip),
   CONSTRAINT kubernetes_clusters_name UNIQUE (project_id, name)
 );
+-- Whether the pod network was made in the cluster. It is made once: later it is its users'.
+ALTER TABLE kubernetes_clusters ADD COLUMN IF NOT EXISTS has_network boolean NOT NULL DEFAULT false;
 `
 
 const kubernetesClusterSelect = `
 SELECT k.id, k.project_id, s.network_id, n.name, k.subnet_id, s.name, k.name, k.version, k.private_ip, k.machine_type_id,
-  k.cpu, k.memory_bytes, k.root_disk_bytes, k.worker_count, k.deleting, k.created_at
+  k.cpu, k.memory_bytes, k.root_disk_bytes, k.worker_count, k.has_network, k.deleting, k.created_at
 FROM kubernetes_clusters k
 JOIN subnets s ON s.id = k.subnet_id
 JOIN networks n ON n.id = s.network_id
@@ -56,7 +58,7 @@ JOIN networks n ON n.id = s.network_id
 func scanKubernetesCluster(row pgx.CollectableRow) (domain.KubernetesCluster, error) {
 	var k domain.KubernetesCluster
 	err := row.Scan(&k.ID, &k.ProjectID, &k.NetworkID, &k.NetworkName, &k.SubnetID, &k.SubnetName, &k.Name, &k.Version, &k.PrivateIP,
-		&k.MachineTypeID, &k.WorkerSize.CPU, &k.WorkerSize.MemoryBytes, &k.WorkerSize.RootDiskBytes, &k.WorkerCount, &k.Deleting, &k.CreatedAt)
+		&k.MachineTypeID, &k.WorkerSize.CPU, &k.WorkerSize.MemoryBytes, &k.WorkerSize.RootDiskBytes, &k.WorkerCount, &k.HasNetwork, &k.Deleting, &k.CreatedAt)
 	return k, err
 }
 
@@ -219,6 +221,12 @@ func (p *Postgres) MarkKubernetesClusterDeleting(ctx context.Context, projectID,
 		return domain.KubernetesCluster{}, err
 	}
 	return p.GetKubernetesCluster(ctx, projectID, id)
+}
+
+// SetKubernetesNetwork records that the pod network was made in a cluster.
+func (p *Postgres) SetKubernetesNetwork(ctx context.Context, id string) error {
+	_, err := p.pool.Exec(ctx, `UPDATE kubernetes_clusters SET has_network = true WHERE id = $1`, id)
+	return err
 }
 
 func (p *Postgres) DeleteKubernetesCluster(ctx context.Context, id string) error {

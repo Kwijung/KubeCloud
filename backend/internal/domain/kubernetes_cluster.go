@@ -182,6 +182,8 @@ type KubernetesCluster struct {
 	Message   string    `json:"message"`
 	CreatedAt time.Time `json:"createdAt"`
 
+	// HasNetwork says that the pod network was made once. After that it is the users'.
+	HasNetwork bool `json:"-"`
 	// Deleting is set once deleting was requested. Such a cluster cannot be changed any more.
 	Deleting bool `json:"-"`
 }

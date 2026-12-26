@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS kubernetes_workers (
   version text NOT NULL,
   joined boolean NOT NULL DEFAULT false,
   ready boolean NOT NULL DEFAULT false,
+  not_ready_since timestamptz,
   deleting_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -30,8 +31,11 @@ type kubernetesWorkerRow struct {
 func scanKubernetesWorker(row pgx.CollectableRow) (kubernetesWorkerRow, error) {
 	var r kubernetesWorkerRow
 	w := &r.worker
-	var deletingAt *time.Time
-	err := row.Scan(&r.clusterID, &w.ID, &w.Version, &w.Joined, &w.Ready, &deletingAt, &w.CreatedAt)
+	var notReadySince, deletingAt *time.Time
+	err := row.Scan(&r.clusterID, &w.ID, &w.Version, &w.Joined, &w.Ready, &notReadySince, &deletingAt, &w.CreatedAt)
+	if notReadySince != nil {
+		w.NotReadySince = *notReadySince
+	}
 	if deletingAt != nil {
 		w.DeletingAt = *deletingAt
 	}
@@ -48,7 +52,7 @@ func addKubernetesWorkers(ctx context.Context, q querier, clusters []domain.Kube
 		ids[i], byID[clusters[i].ID] = clusters[i].ID, &clusters[i]
 	}
 	rows, err := queryAll(ctx, q, scanKubernetesWorker, `
-SELECT cluster_id, id, version, joined, ready, deleting_at, created_at
+SELECT cluster_id, id, version, joined, ready, not_ready_since, deleting_at, created_at
 FROM kubernetes_workers WHERE cluster_id = ANY($1) ORDER BY created_at, id`, ids)
 	if err != nil {
 		return err
@@ -71,7 +75,10 @@ func (p *Postgres) CreateKubernetesWorker(ctx context.Context, clusterID, versio
 
 // SetKubernetesWorkerNode records what was seen of a worker's node. A worker that has joined stays so.
 func (p *Postgres) SetKubernetesWorkerNode(ctx context.Context, id string, joined, ready bool) error {
-	_, err := p.pool.Exec(ctx, `UPDATE kubernetes_workers SET joined = joined OR $2, ready = $3 WHERE id = $1`, id, joined, ready)
+	_, err := p.pool.Exec(ctx, `
+UPDATE kubernetes_workers SET joined = joined OR $2, ready = $3,
+  not_ready_since = CASE WHEN $3 THEN NULL ELSE COALESCE(not_ready_since, now()) END
+WHERE id = $1`, id, joined, ready)
 	return err
 }
 

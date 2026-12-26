@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net/http"
 	"strings"
 	"time"
 
@@ -35,6 +36,10 @@ var flannelManifest string
 
 const (
 	tenantTimeout = 10 * time.Second
+	// tenantAnswerLimit is the most that is read of an answer. In memory it grows about twentyfold.
+	tenantAnswerLimit = 4 << 20
+	// tenantPodLimit is more than a node may run.
+	tenantPodLimit = 500
 	// joinTokenWorkerLabel says for which worker a join token is.
 	joinTokenWorkerLabel = "fjord-cloud.io/worker-id"
 	kubeSystem           = "kube-system"
@@ -54,6 +59,37 @@ var (
 	}
 )
 
+// tenantTransport takes only what a well-behaved cluster sends: no redirects, which would get the credentials too,
+// and no endless answers.
+type tenantTransport struct{ next http.RoundTripper }
+
+func (t tenantTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	response, err := t.next.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode >= 300 && response.StatusCode < 400 {
+		response.Body.Close()
+		return nil, errors.New("the cluster answers with a redirect")
+	}
+	response.Body = &limitedBody{ReadCloser: response.Body, left: tenantAnswerLimit}
+	return response, nil
+}
+
+type limitedBody struct {
+	io.ReadCloser
+	left int
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		return 0, errors.New("the cluster's answer is too long")
+	}
+	n, err := b.ReadCloser.Read(p[:min(len(p), b.left)])
+	b.left -= n
+	return n, err
+}
+
 // dialTenant opens a user's cluster as its administrator, and returns the hash of its CA for new workers.
 func dialTenant(kubeconfig []byte) (dynamic.Interface, string, error) {
 	cfg, err := clientcmd.RESTConfigFromKubeConfig(kubeconfig)
@@ -69,6 +105,8 @@ func dialTenant(kubeconfig []byte) (dynamic.Interface, string, error) {
 		return nil, "", fmt.Errorf("read the ca: %w", err)
 	}
 	cfg.Timeout = tenantTimeout
+	cfg.QPS, cfg.Burst = 50, 100
+	cfg.Wrap(func(next http.RoundTripper) http.RoundTripper { return tenantTransport{next} })
 	client, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return nil, "", errors.New("the kubeconfig cannot be used")
@@ -118,23 +156,26 @@ func (c *ControlPlanes) InstallNetwork(ctx context.Context, id string) error {
 	}
 }
 
-// Nodes says for every node of a user's cluster whether it is ready.
-func (c *ControlPlanes) Nodes(ctx context.Context, id string) (map[string]bool, error) {
+// Nodes says for those of names that are nodes of a user's cluster whether they are ready.
+func (c *ControlPlanes) Nodes(ctx context.Context, id string, names []string) (map[string]bool, error) {
 	client, _, err := c.tenant(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	list, err := client.Resource(nodes).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("list nodes: %w", err)
-	}
-	found := make(map[string]bool, len(list.Items))
-	for _, node := range list.Items {
-		found[node.GetName()] = false
+	found := make(map[string]bool, len(names))
+	for _, name := range names {
+		node, err := client.Resource(nodes).Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read node %s: %w", name, err)
+		}
+		found[name] = false
 		conditions, _, _ := unstructured.NestedSlice(node.Object, "status", "conditions")
 		for _, item := range conditions {
 			if condition, ok := item.(map[string]any); ok && condition["type"] == "Ready" {
-				found[node.GetName()] = condition["status"] == "True"
+				found[name] = condition["status"] == "True"
 			}
 		}
 	}
@@ -206,15 +247,10 @@ func (c *ControlPlanes) DeleteJoinTokens(ctx context.Context, id, worker string)
 }
 
 func deleteJoinTokens(ctx context.Context, client dynamic.Interface, worker string) error {
-	resource := client.Resource(secrets).Namespace(kubeSystem)
-	list, err := resource.List(ctx, metav1.ListOptions{LabelSelector: joinTokenWorkerLabel + "=" + worker})
+	// In one request, as the users can add as many of these as they like.
+	err := client.Resource(secrets).Namespace(kubeSystem).DeleteCollection(ctx, metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: joinTokenWorkerLabel + "=" + worker})
 	if err != nil {
-		return fmt.Errorf("list join tokens of %s: %w", worker, err)
-	}
-	for _, token := range list.Items {
-		if err := resource.Delete(ctx, token.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("delete a join token of %s: %w", worker, err)
-		}
+		return fmt.Errorf("delete join tokens of %s: %w", worker, err)
 	}
 	return nil
 }
@@ -231,7 +267,7 @@ func (c *ControlPlanes) Drain(ctx context.Context, id, node string) (int, error)
 	} else if err != nil {
 		return 0, fmt.Errorf("close node %s: %w", node, err)
 	}
-	list, err := client.Resource(pods).List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + node})
+	list, err := client.Resource(pods).List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + node, Limit: tenantPodLimit})
 	if err != nil {
 		return 0, fmt.Errorf("list pods on %s: %w", node, err)
 	}

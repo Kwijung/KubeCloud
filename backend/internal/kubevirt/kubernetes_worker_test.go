@@ -3,6 +3,7 @@ package kubevirt
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os/exec"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/yaml"
 )
 
@@ -125,10 +127,11 @@ func TestKubernetesWorkerImageAndVM(t *testing.T) {
 	provisioner := NewProvisioner("fjord-vms", "fast", &DynamicApplier{client: client})
 	provisioner.SetVPCDNSAddress("198.18.0.53")
 	k := NewKubernetesWorkers(provisioner, NewStatusReader("fjord-vms", "fast", client), "https://example.com/a.img")
-	for range 2 {
-		if ready, err := k.ImageReady(ctx); err != nil || ready {
-			t.Fatalf("at once: %v %v", ready, err)
-		}
+	if ready, err := k.ImageReady(ctx); err != nil || ready {
+		t.Fatalf("at once: %v %v", ready, err)
+	}
+	if ready, err := k.ImageReady(ctx); err == nil || ready { // the fake client sets no creation time, so it looks old
+		t.Errorf("a download that takes too long: %v %v", ready, err)
 	}
 	image, err := client.Resource(dataVolumeGVR).Namespace("fjord-vms").Get(ctx, k.imageVolume(), metav1.GetOptions{})
 	if err != nil {
@@ -162,13 +165,22 @@ func TestKubernetesWorkerImageAndVM(t *testing.T) {
 	if source, _, _ := unstructured.NestedString(disk.Object, "spec", "source", "pvc", "name"); source != k.imageVolume() {
 		t.Errorf("the disk is a copy of %q", source)
 	}
-	if vm, disk, err := k.Exists(ctx, w.ID); err != nil || !vm || !disk {
-		t.Errorf("exists %v %v %v", vm, disk, err)
+	if vm, disk, finished, err := k.Exists(ctx, w.ID); err != nil || !vm || !disk || !finished {
+		t.Errorf("exists %v %v %v %v", vm, disk, finished, err)
+	}
+	client.PrependReactor("create", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, errors.New("no") })
+	half := w
+	half.ID = "k8s-1-w2"
+	if err := k.Create(ctx, half, testWorkerJoin()); err == nil {
+		t.Error("made without a secret")
+	}
+	if vm, _, finished, err := k.Exists(ctx, half.ID); err != nil || !vm || finished {
+		t.Errorf("a vm without its secret: %v %v %v", vm, finished, err)
 	}
 	if err := k.Delete(ctx, w.ID); err != nil {
 		t.Fatal(err)
 	}
-	if vm, disk, err := k.Exists(ctx, w.ID); err != nil || vm || disk {
+	if vm, disk, _, err := k.Exists(ctx, w.ID); err != nil || vm || disk {
 		t.Errorf("after deleting: %v %v %v", vm, disk, err)
 	}
 }

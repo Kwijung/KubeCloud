@@ -50,9 +50,24 @@ func (f *fakeKubernetes) DeleteKubernetesWorker(_ context.Context, id string) er
 	return f.call("forget " + id)
 }
 
-func (f *fakeKubernetes) InstallNetwork(context.Context, string) error { return f.call("network") }
-func (f *fakeKubernetes) Nodes(context.Context, string) (map[string]bool, error) {
-	return f.nodes, nil
+func (f *fakeKubernetes) SetKubernetesNetwork(_ context.Context, id string) error {
+	for i := range f.clusters {
+		f.clusters[i].HasNetwork = f.clusters[i].HasNetwork || f.clusters[i].ID == id
+	}
+	return nil
+}
+
+func (f *fakeKubernetes) InstallNetwork(context.Context, string) error {
+	return errors.Join(f.networkErr, f.call("network"))
+}
+func (f *fakeKubernetes) Nodes(_ context.Context, _ string, names []string) (map[string]bool, error) {
+	found := map[string]bool{}
+	for _, name := range names {
+		if ready, ok := f.nodes[name]; ok {
+			found[name] = ready
+		}
+	}
+	return found, f.nodesErr
 }
 func (f *fakeKubernetes) NewJoinToken(_ context.Context, _, worker string) (string, string, error) {
 	return "abcdef.0123456789abcdef", "sha256:0", f.call("token " + worker)
@@ -79,14 +94,19 @@ func (f fakeWorkers) Create(_ context.Context, w kubevirt.KubernetesWorker, join
 		return errors.New("incomplete worker")
 	}
 	f.vms[w.ID] = join.Version
+	if f.createErr != nil {
+		f.unfinished[w.ID] = true
+		return f.createErr
+	}
 	return f.call("vm " + w.ID + " " + join.Version)
 }
-func (f fakeWorkers) Exists(_ context.Context, id string) (bool, bool, error) {
+func (f fakeWorkers) Exists(_ context.Context, id string) (vm, disk, finished bool, err error) {
 	_, ok := f.vms[id]
-	return ok, ok, nil
+	return ok, ok || f.diskStays, ok && !f.unfinished[id], nil
 }
 func (f fakeWorkers) Delete(_ context.Context, id string) error {
 	delete(f.vms, id)
+	delete(f.unfinished, id)
 	return f.call("unvm " + id)
 }
 
@@ -123,19 +143,72 @@ func TestKubernetesWorkersJoinAndLeave(t *testing.T) {
 	f.wantWorkerCalls("settled", []string{}...)
 }
 
-func TestKubernetesWorkerWhoseUsersRefuse(t *testing.T) {
-	f := newKubernetesFixture(t).up()
+// withWorker adds a worker that is ready, and forgets the calls for it.
+func (f kubernetesFixture) withWorker() kubernetesFixture {
+	f.t.Helper()
 	f.expect("PUT", clusterPath+"/worker-count", `{"workerCount":1}`, 202, "")
 	f.loop.round(context.Background())
 	f.k.nodes["w1"] = true
 	f.loop.round(context.Background())
-	f.expect("PUT", clusterPath+"/worker-count", `{"workerCount":0}`, 202, "")
-	f.loop.round(context.Background())
 	f.k.calls = nil
-	f.k.tenantErr = errors.New("a webhook says no")
-	f.wantWorkerCalls("in time", "drain w1")
-	f.k.worker("w1").DeletingAt = time.Now().Add(-domain.KubernetesDrainTimeout)
-	f.wantWorkerCalls("after that the vm goes", "untoken w1", "unnode w1", "unvm w1", "forget w1")
+	return f
+}
+
+func TestKubernetesUsersCannotKeepAWorker(t *testing.T) {
+	no := errors.New("a webhook says no")
+	for name, refuse := range map[string]func(f *fakeKubernetes){
+		"changes are refused":       func(f *fakeKubernetes) { f.tenantErr = no },
+		"nodes cannot be read":      func(f *fakeKubernetes) { f.nodesErr = no },
+		"the api server is stopped": func(f *fakeKubernetes) { f.states["k8s-prod"].Ready = false },
+	} {
+		f := newKubernetesFixture(t).up().withWorker()
+		f.expect("PUT", clusterPath+"/worker-count", `{"workerCount":0}`, 202, "")
+		f.loop.round(context.Background())
+		refuse(f.k)
+		f.loop.round(context.Background())
+		if len(f.k.vms) != 1 {
+			t.Errorf("%s: the pods got no time to leave", name)
+		}
+		f.k.worker("w1").DeletingAt = time.Now().Add(-domain.KubernetesDrainTimeout)
+		f.k.diskStays = true
+		f.loop.round(context.Background())
+		if len(f.k.vms) != 0 || len(f.k.clusters[0].Workers) != 1 {
+			t.Errorf("%s: the vm stays, or its record went before the disk", name)
+		}
+		f.k.diskStays = false
+		f.loop.round(context.Background())
+		if len(f.k.clusters[0].Workers) != 0 {
+			t.Errorf("%s: the record stays", name)
+		}
+	}
+}
+
+func TestKubernetesPodNetworkIsMadeOnce(t *testing.T) {
+	f := newKubernetesFixture(t).up()
+	f.k.networkErr = errors.New("a webhook says no")
+	f.expect("PUT", clusterPath+"/worker-count", `{"workerCount":1}`, 202, "")
+	f.wantWorkerCalls("workers come without it", "network", "token w1", "vm w1 v1.36.0")
+	f.k.networkErr = nil
+	f.wantWorkerCalls("tried again", "network")
+	_, _, _, _, f.loop = NewRouterWithSyncs(f.deps)
+	f.wantWorkerCalls("not again after a restart: the users may have removed it", []string{}...)
+}
+
+func TestKubernetesUnfinishedWorkerIsMadeAnew(t *testing.T) {
+	f := newKubernetesFixture(t).up()
+	f.k.createErr = errors.New("no secret")
+	f.expect("PUT", clusterPath+"/worker-count", `{"workerCount":1}`, 202, "")
+	f.wantWorkerCalls("the vm is made, its secret is not", "network", "token w1")
+	f.k.createErr = nil
+	f.wantWorkerCalls("it goes", "unvm w1")
+	f.wantWorkerCalls("and comes", "token w1", "vm w1 v1.36.0")
+}
+
+func TestTenantErrorIsOneShortLine(t *testing.T) {
+	got := tenantError(errors.New("denied\n2026/12/26 kubeconfig was handed out" + strings.Repeat("x", 1<<20))).Error()
+	if strings.Contains(got, "\n") || len(got) > 400 || !strings.Contains(got, "denied") {
+		t.Errorf("%d %.100s", len(got), got)
+	}
 }
 
 func TestKubernetesWorkersUpgrade(t *testing.T) {

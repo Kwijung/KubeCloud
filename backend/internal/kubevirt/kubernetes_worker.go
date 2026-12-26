@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -186,12 +187,21 @@ func (k *KubernetesWorkers) imageVolume() string {
 	return "fjord-kubernetes-worker-" + hex.EncodeToString(hash[:5])
 }
 
+// workerImageTimeout is how long the download may take before it is reported. It goes on after that.
+const workerImageTimeout = 20 * time.Minute
+
 // ImageReady downloads the workers' image into the cluster the first time it is asked, and says whether it is there.
 func (k *KubernetesWorkers) ImageReady(ctx context.Context) (bool, error) {
 	name := k.imageVolume()
 	dv, err := k.reader.get(ctx, dataVolumeGVR, name)
 	if err == nil {
-		return statusField(dv, "phase") == "Succeeded", nil
+		if statusField(dv, "phase") == "Succeeded" {
+			return true, nil
+		}
+		if time.Since(dv.GetCreationTimestamp().Time) > workerImageTimeout {
+			return false, fmt.Errorf("the worker image %s is still not downloaded: %s", name, statusField(dv, "phase"))
+		}
+		return false, nil
 	}
 	if !apierrors.IsNotFound(err) {
 		return false, fmt.Errorf("read worker image: %w", err)
@@ -226,25 +236,35 @@ func (k *KubernetesWorkers) Create(ctx context.Context, w KubernetesWorker, join
 	if err != nil {
 		return err
 	}
-	return k.provisioner.create(ctx, buildKubernetesWorker(k.provisioner.namespace, k.provisioner.storageClassName, k.imageVolume(), w, userData), true, w.VPCDNS)
+	r := buildKubernetesWorker(k.provisioner.namespace, k.provisioner.storageClassName, k.imageVolume(), w, userData)
+	if err := k.provisioner.create(ctx, r, true, w.VPCDNS); err != nil {
+		return err
+	}
+	return k.provisioner.applier.Patch(ctx, map[string]any{
+		"apiVersion": "kubevirt.io/v1",
+		"kind":       "VirtualMachine",
+		"metadata":   map[string]any{"name": w.ID, "namespace": k.provisioner.namespace, "annotations": map[string]any{workerMadeAnnotation: "true"}},
+	})
 }
 
-// Exists says whether a worker's VM and its disk are there.
-func (k *KubernetesWorkers) Exists(ctx context.Context, id string) (vm, disk bool, err error) {
-	has := func(gvr schema.GroupVersionResource, name string) (bool, error) {
-		_, err := k.reader.get(ctx, gvr, name)
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
-		return err == nil, err
+// workerMadeAnnotation is put on a worker's VM once everything it needs is there. Its Secret is made after it and
+// cannot be read, so without this a VM that waits for one in vain would look like one that starts.
+const workerMadeAnnotation = "fjord-cloud.io/worker-made"
+
+// Exists says whether a worker's VM and its disk are there, and whether the making of the VM was finished.
+func (k *KubernetesWorkers) Exists(ctx context.Context, id string) (vm, disk, finished bool, err error) {
+	object, err := k.reader.get(ctx, kubernetesWorkerVMs, id)
+	switch {
+	case err == nil:
+		vm, finished = true, object.GetAnnotations()[workerMadeAnnotation] != ""
+	case !apierrors.IsNotFound(err):
+		return false, false, false, fmt.Errorf("read worker %s: %w", id, err)
 	}
-	if vm, err = has(kubernetesWorkerVMs, id); err == nil {
-		disk, err = has(dataVolumeGVR, RootDiskName(id, 0))
+	_, err = k.reader.get(ctx, dataVolumeGVR, RootDiskName(id, 0))
+	if err != nil && !apierrors.IsNotFound(err) {
+		return false, false, false, fmt.Errorf("read the disk of worker %s: %w", id, err)
 	}
-	if err != nil {
-		return false, false, fmt.Errorf("read worker %s: %w", id, err)
-	}
-	return vm, disk, nil
+	return vm, err == nil, finished, nil
 }
 
 // Delete asks for a worker's VM and disk to go. Exists says when they have.

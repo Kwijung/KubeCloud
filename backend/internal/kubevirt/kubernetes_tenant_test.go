@@ -3,15 +3,21 @@ package kubevirt
 import (
 	"context"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	k8slabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
@@ -75,7 +81,7 @@ func TestNodes(t *testing.T) {
 		return map[string]any{"status": map[string]any{"conditions": []any{map[string]any{"type": "DiskPressure", "status": "False"}, map[string]any{"type": "Ready", "status": status}}}}
 	}
 	c, _ := testTenant(object("v1", "Node", "", "a", ready("True")), object("v1", "Node", "", "b", ready("Unknown")), object("v1", "Node", "", "c", nil))
-	got, err := c.Nodes(context.Background(), "k8s-1")
+	got, err := c.Nodes(context.Background(), "k8s-1", []string{"a", "b", "c", "gone"})
 	if err != nil || len(got) != 3 || !got["a"] || got["b"] || got["c"] {
 		t.Errorf("%v %v", got, err)
 	}
@@ -84,6 +90,18 @@ func TestNodes(t *testing.T) {
 func TestJoinTokens(t *testing.T) {
 	ctx := context.Background()
 	c, tenant := testTenant(object("v1", "Secret", "kube-system", "bootstrap-token-users1", nil))
+	// The fake client does not know how to delete a collection.
+	tenant.PrependReactor("delete-collection", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		selector := action.(k8stesting.DeleteCollectionAction).GetListRestrictions().Labels
+		found, _ := tenant.Tracker().List(secrets, secrets.GroupVersion().WithKind("Secret"), "kube-system")
+		items, _ := meta.ExtractList(found)
+		for _, item := range items {
+			if o := item.(*unstructured.Unstructured); selector.Matches(k8slabels.Set(o.GetLabels())) {
+				_ = tenant.Tracker().Delete(secrets, "kube-system", o.GetName())
+			}
+		}
+		return true, nil, nil
+	})
 	list := func() []unstructured.Unstructured {
 		found, err := tenant.Resource(secrets).Namespace("kube-system").List(ctx, metav1.ListOptions{})
 		if err != nil {
@@ -163,5 +181,41 @@ func TestDrain(t *testing.T) {
 func TestDialTenantHidesTheKubeconfig(t *testing.T) {
 	if _, _, err := dialTenant([]byte("client-key-data: hush\n\tbroken")); err == nil || strings.Contains(err.Error(), "hush") {
 		t.Errorf("%v", err)
+	}
+}
+
+func TestDialTenantTakesNoFloodAndNoRedirect(t *testing.T) {
+	var body string
+	redirect := false
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if redirect {
+			http.Redirect(w, r, "/elsewhere", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+	}))
+	defer server.Close()
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	client, hash, err := dialTenant([]byte(`{"apiVersion":"v1","kind":"Config","current-context":"c","contexts":[{"name":"c","context":{"cluster":"c","user":"u"}}],
+"users":[{"name":"u","user":{"token":"t"}}],"clusters":[{"name":"c","cluster":{"server":"` + server.URL + `","certificate-authority-data":"` + base64.StdEncoding.EncodeToString(ca) + `"}}]}`))
+	if err != nil || !kubernetesCAHash.MatchString(hash) {
+		t.Fatalf("%q %v", hash, err)
+	}
+	get := func() error {
+		_, err := client.Resource(nodes).Get(context.Background(), "a", metav1.GetOptions{})
+		return err
+	}
+	body = `{"apiVersion":"v1","kind":"Node","metadata":{"name":"a"}}`
+	if err := get(); err != nil {
+		t.Errorf("a small answer: %v", err)
+	}
+	body = `{"apiVersion":"v1","kind":"Node","metadata":{"name":"a","annotations":{"a":"` + strings.Repeat("x", tenantAnswerLimit) + `"}}}`
+	if err := get(); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("a flood: %v", err)
+	}
+	redirect = true
+	if err := get(); err == nil || !strings.Contains(err.Error(), "redirect") {
+		t.Errorf("a redirect: %v", err)
 	}
 }
