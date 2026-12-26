@@ -106,7 +106,10 @@ FJORD_VPC_DNS_ADDRESS=198.18.0.53
 # eviction strategy is LiveMigrate.
 FJORD_KUBEVIRT_DISK_ACCESS_MODE=ReadWriteOnce
 # Image uploads: the largest file one may register (bytes, default 1 TiB), and CDI's upload proxy, whose
-# certificate is checked against the CA in ConfigMap cdi/cdi-uploadproxy-signer-bundle.
+# certificate is checked against the CA in ConfigMap cdi/cdi-uploadproxy-signer-bundle. The API does not check
+# the storage's free space before an upload: storage classes such as NFS report no capacity to Kubernetes. Keep
+# this limit well under the free space of the image storage class (deploy/kvirt sets 20 GiB). The nginx in
+# frontend/nginx.conf takes upload bodies up to 1 TiB; raise it too to go above that.
 FJORD_IMAGE_UPLOAD_MAX_BYTES=1099511627776
 FJORD_CDI_UPLOAD_PROXY_URL=https://cdi-uploadproxy.cdi.svc
 # HAProxy image that runs a load balancer. Set it when the nodes cannot pull from Docker Hub.
