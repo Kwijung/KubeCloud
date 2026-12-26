@@ -25,6 +25,10 @@ rules:
   - apiGroups: ["cdi.kubevirt.io"]
     resources: ["datavolumes/source"]
     verbs: ["create"]
+  # An uploaded image's file goes to CDI's upload proxy with a token CDI hands out for the cache volume.
+  - apiGroups: ["upload.cdi.kubevirt.io"]
+    resources: ["uploadtokenrequests"]
+    verbs: ["create"]
   # Volume snapshots (CSI). A volume made from a snapshot is a DataVolume whose source is the snapshot.
   - apiGroups: ["snapshot.storage.k8s.io"]
     resources: ["volumesnapshots"]
@@ -119,6 +123,32 @@ rules:
   - apiGroups: [""]
     resources: ["pods/exec"]
     verbs: ["get", "create"]
+---
+# The CA CDI signs its upload proxy's certificate with, to check whom uploaded image files go to.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fjord-api-upload-proxy-ca
+  namespace: cdi
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["cdi-uploadproxy-signer-bundle"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fjord-api-upload-proxy-ca
+  namespace: cdi
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fjord-api-upload-proxy-ca
+subjects:
+  - kind: ServiceAccount
+    name: fjord-api
+    namespace: fjord-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

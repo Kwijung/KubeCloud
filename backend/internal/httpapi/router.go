@@ -70,6 +70,10 @@ type Store interface {
 	ListVMsRevertingTo(ctx context.Context, projectID string, snapshotID string) ([]domain.VirtualMachine, error)
 	CreateSnapshotImage(ctx context.Context, projectID string, input domain.CreateSnapshotImageInput) (domain.Image, error)
 	ListImagesFillingFrom(ctx context.Context, projectID, snapshotID string) ([]domain.Image, error)
+	CreateUploadImage(ctx context.Context, projectID *string, input domain.CreateUploadImageInput) (domain.Image, error)
+	FinishImageUpload(ctx context.Context, imageID string) (bool, error)
+	FailImageUpload(ctx context.Context, imageID, message string) (bool, error)
+	SetImageProgress(ctx context.Context, imageID string, progress *int) error
 	ImageFirmwareOfVM(ctx context.Context, projectID, vmID string) (osType string, firmware string, err error)
 	CreateSnapshot(ctx context.Context, projectID string, name string, v domain.Volume) (domain.Snapshot, error)
 	ListSnapshots(ctx context.Context, projectID string) ([]domain.Snapshot, error)
@@ -432,6 +436,12 @@ type Dependencies struct {
 	BootLogReader BootLogReader
 	// ImageCache imports newly registered images into the cluster; nil keeps images download-only.
 	ImageCache ImageCache
+	// ImageUploader sends uploaded image files into the cluster; nil refuses uploads.
+	ImageUploader ImageUploader
+	// ImageUploads tracks the uploads this process is streaming; required with ImageUploader.
+	ImageUploads *UploadTable
+	// ImageUploadMaxBytes is the largest file an upload may register.
+	ImageUploadMaxBytes int64
 	// VolumeStateReader works out volumes' status from the cluster; nil reports them from the store alone.
 	VolumeStateReader VolumeStateReader
 	// SnapshotStateReader reads snapshots from the cluster; nil turns snapshots off.
@@ -592,7 +602,16 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			return store.CreateImage(ctx, projectID, input)
 		}, func(request imageRequest) {
 			createImageFromSnapshot(w, r, store, provisioner, deps.SnapshotStateReader, vmLocks, projectID, request)
+		}, func(request imageRequest) {
+			registerUpload(w, r, deps, store, &projectID, request)
 		})
+	})
+
+	router.Put("/api/v1/projects/{projectID}/images/{imageID}/upload", func(w http.ResponseWriter, r *http.Request) {
+		projectID := chi.URLParam(r, "projectID")
+		receiveUpload(w, r, deps, store, func(ctx context.Context) ([]domain.Image, error) {
+			return store.ListImages(ctx, projectID)
+		}, "project")
 	})
 
 	// A public image is not deletable here: DeleteImage only matches the project's own images.
@@ -618,7 +637,13 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 	})
 
 	router.Post("/api/v1/admin/images", func(w http.ResponseWriter, r *http.Request) {
-		createImage(w, r, deps.ImageProber, deps.ImageCache != nil, store.CreatePublicImage, nil)
+		createImage(w, r, deps.ImageProber, deps.ImageCache != nil, store.CreatePublicImage, nil, func(request imageRequest) {
+			registerUpload(w, r, deps, store, nil, request)
+		})
+	})
+
+	router.Put("/api/v1/admin/images/{imageID}/upload", func(w http.ResponseWriter, r *http.Request) {
+		receiveUpload(w, r, deps, store, store.ListPublicImages, "public")
 	})
 
 	router.Delete("/api/v1/admin/images/{imageID}", func(w http.ResponseWriter, r *http.Request) {

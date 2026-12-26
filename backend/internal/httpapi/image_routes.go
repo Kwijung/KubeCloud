@@ -24,19 +24,32 @@ type imageRequest struct {
 	SourceURL  string `json:"sourceUrl"`
 	SnapshotID string `json:"snapshotId"`
 	VMID       string `json:"vmId"`
+	Format     string `json:"format"`
+	// An upload's file: its name, size and first bytes (base64), read by the browser before sending it.
+	FileName  string `json:"fileName"`
+	FileBytes int64  `json:"fileBytes"`
+	Header    string `json:"header"`
 }
 
 // createImage handles an image registration request for either scope: it validates the body, reads the
 // image's virtual size when a prober is configured, and stores the image through create.
 // cache asks for the image to be imported into the cluster before use.
-// fromSnapshot, when set, makes an image from a snapshot or a VM; without it only URLs are accepted.
-func createImage(w http.ResponseWriter, r *http.Request, prober ImageProber, cache bool, create func(context.Context, domain.CreateImageInput) (domain.Image, error), fromSnapshot func(imageRequest)) {
+// fromSnapshot, when set, makes an image from a snapshot or a VM; upload registers an image whose file
+// comes next.
+func createImage(w http.ResponseWriter, r *http.Request, prober ImageProber, cache bool, create func(context.Context, domain.CreateImageInput) (domain.Image, error), fromSnapshot, upload func(imageRequest)) {
 	var request imageRequest
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must be valid JSON")
 		return
 	}
 	switch request.Source {
+	case domain.ImageSourceUpload:
+		if request.SnapshotID != "" || request.VMID != "" || request.SourceURL != "" {
+			writeError(w, http.StatusBadRequest, "INVALID_IMAGE_SOURCE", "an uploaded image names no url, snapshot or virtual machine")
+			return
+		}
+		upload(request)
+		return
 	case "", domain.ImageSourceURL:
 		if request.SnapshotID != "" || request.VMID != "" {
 			writeError(w, http.StatusBadRequest, "INVALID_IMAGE_SOURCE", "a url image names no snapshot or virtual machine")
@@ -58,7 +71,7 @@ func createImage(w http.ResponseWriter, r *http.Request, prober ImageProber, cac
 		fromSnapshot(request)
 		return
 	default:
-		writeError(w, http.StatusBadRequest, "INVALID_IMAGE_SOURCE", "source must be url, snapshot or vm")
+		writeError(w, http.StatusBadRequest, "INVALID_IMAGE_SOURCE", "source must be url, upload, snapshot or vm")
 		return
 	}
 	input := domain.CreateImageInput{Name: request.Name, OSType: request.OSType, SourceURL: request.SourceURL, Cache: cache}

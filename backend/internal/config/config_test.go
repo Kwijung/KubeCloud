@@ -173,3 +173,23 @@ func TestVPCDNS(t *testing.T) {
 		}
 	}
 }
+
+func TestImageUploadMaxBytes(t *testing.T) {
+	t.Setenv("FJORD_IMAGE_UPLOAD_MAX_BYTES", "")
+	if got, err := Load().ImageUploadMaxBytes(); err != nil || got != 1<<40 {
+		t.Fatalf("default: %d %v", got, err)
+	}
+	t.Setenv("FJORD_IMAGE_UPLOAD_MAX_BYTES", "53687091200")
+	if got, err := Load().ImageUploadMaxBytes(); err != nil || got != 50<<30 {
+		t.Fatalf("set: %d %v", got, err)
+	}
+	for _, bad := range []string{"0", "-1", "50G"} {
+		t.Setenv("FJORD_IMAGE_UPLOAD_MAX_BYTES", bad)
+		if _, err := Load().ImageUploadMaxBytes(); err == nil {
+			t.Fatalf("%q accepted", bad)
+		}
+	}
+	if got := Load().CDIUploadProxyURL; got != "https://cdi-uploadproxy.cdi.svc" {
+		t.Fatalf("proxy %q", got)
+	}
+}

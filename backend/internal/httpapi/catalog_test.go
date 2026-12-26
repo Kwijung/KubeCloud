@@ -47,6 +47,7 @@ type fakeCatalogStore struct {
 	groupErr        error // creating or deleting a group, or adding a rule
 	snapshots       []domain.Snapshot
 	containers      []domain.Container // under containerMu
+	progressSeen    []int              // image progress values recorded, under fakeImageMu
 }
 
 func (s *fakeCatalogStore) GetCustomMachineTypeSettings(context.Context) (domain.CustomMachineTypeSettings, error) {

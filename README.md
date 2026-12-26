@@ -105,6 +105,10 @@ FJORD_VPC_DNS_ADDRESS=198.18.0.53
 # KubeVirt live-migrate VMs; the default is ReadWriteOnce. Draining a node migrates VMs only if KubeVirt's
 # eviction strategy is LiveMigrate.
 FJORD_KUBEVIRT_DISK_ACCESS_MODE=ReadWriteOnce
+# Image uploads: the largest file one may register (bytes, default 1 TiB), and CDI's upload proxy, whose
+# certificate is checked against the CA in ConfigMap cdi/cdi-uploadproxy-signer-bundle.
+FJORD_IMAGE_UPLOAD_MAX_BYTES=1099511627776
+FJORD_CDI_UPLOAD_PROXY_URL=https://cdi-uploadproxy.cdi.svc
 # HAProxy image that runs a load balancer. Set it when the nodes cannot pull from Docker Hub.
 FJORD_LOAD_BALANCER_IMAGE=docker.io/library/haproxy:3.4.10-alpine
 # Containers run as Kata pods: the RuntimeClass they use, and the namespace they are in. Without the

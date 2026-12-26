@@ -1,0 +1,241 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/imageprobe"
+	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
+)
+
+// ImageUploader sends an uploaded image's file into its cache DataVolume.
+type ImageUploader interface {
+	// WaitUploadReady waits until the DataVolume takes a file.
+	WaitUploadReady(ctx context.Context, dataVolume string) error
+	// Send streams size bytes of body into the DataVolume.
+	Send(ctx context.Context, dataVolume string, body io.Reader, size int64) error
+}
+
+const (
+	uploadBroken   = "업로드가 끊겼습니다"
+	uploadMismatch = "올린 파일이 등록한 파일과 다릅니다"
+	// progressEvery is how often an upload's progress is written to the database.
+	progressEvery = 2 * time.Second
+)
+
+// expectedUpload is what a registration told about the file that follows: its first bytes and its size.
+type expectedUpload struct {
+	header []byte
+	size   int64
+}
+
+// UploadTable remembers the uploads this process registered and which of them are being streamed. The API
+// runs as a single replica, so an upload registered elsewhere, or before a restart, is not in it.
+type UploadTable struct {
+	mu       sync.Mutex
+	expected map[string]expectedUpload
+	active   map[string]bool
+}
+
+func NewUploadTable() *UploadTable {
+	return &UploadTable{expected: map[string]expectedUpload{}, active: map[string]bool{}}
+}
+
+// Expect records a registered upload's file.
+func (t *UploadTable) Expect(imageID string, header []byte, size int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.expected[imageID] = expectedUpload{header: header, size: size}
+}
+
+// Begin starts streaming an upload. ok is false when this process did not register it, busy when it is
+// already being streamed.
+func (t *UploadTable) Begin(imageID string) (want expectedUpload, ok bool, busy bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.active[imageID] {
+		return expectedUpload{}, false, true
+	}
+	want, ok = t.expected[imageID]
+	if ok {
+		t.active[imageID] = true
+	}
+	return want, ok, false
+}
+
+// End forgets an upload once its stream is over, whether it succeeded or not: it is never streamed again.
+func (t *UploadTable) End(imageID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.active, imageID)
+	delete(t.expected, imageID)
+}
+
+// Active reports whether an upload is being streamed now.
+func (t *UploadTable) Active(imageID string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.active[imageID]
+}
+
+// registerUpload stores an image whose file the browser sends next. projectID nil registers a public image.
+func registerUpload(w http.ResponseWriter, r *http.Request, deps Dependencies, store Store, projectID *string, request imageRequest) {
+	if deps.ImageUploader == nil || deps.ImageUploads == nil {
+		writeError(w, http.StatusServiceUnavailable, "IMAGE_UPLOAD_UNAVAILABLE", "image uploads need the cluster")
+		return
+	}
+	header, err := base64.StdEncoding.DecodeString(request.Header)
+	if strings.TrimSpace(request.Name) == "" || strings.TrimSpace(request.FileName) == "" || request.FileBytes <= 0 || err != nil ||
+		len(header) == 0 || int64(len(header)) != min(request.FileBytes, imageprobe.HeaderLen) {
+		writeError(w, http.StatusBadRequest, "INVALID_IMAGE_REQUEST", "name, fileName, fileBytes and the file's first bytes (header) are required")
+		return
+	}
+	if deps.ImageUploadMaxBytes > 0 && request.FileBytes > deps.ImageUploadMaxBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "IMAGE_TOO_LARGE", "the file is larger than uploads may be")
+		return
+	}
+	size, err := imageprobe.ReadHeader(header, request.FileBytes)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "IMAGE_FORMAT_UNSUPPORTED", "upload qcow2, raw or iso files")
+		return
+	}
+	if request.OSType == "" {
+		request.OSType = "linux"
+	}
+	image, err := store.CreateUploadImage(r.Context(), projectID, domain.CreateUploadImageInput{
+		Name: request.Name, OSType: request.OSType, Format: request.Format, FileName: request.FileName, VirtualSizeBytes: size})
+	switch {
+	case err == nil:
+	case errors.Is(err, storepkg.ErrImageNameTaken):
+		writeError(w, http.StatusConflict, "IMAGE_NAME_TAKEN", "an image with this name already exists")
+		return
+	case errors.Is(err, storepkg.ErrImageOSTypeInvalid):
+		writeError(w, http.StatusBadRequest, "IMAGE_OS_TYPE_INVALID", "osType must be linux or windows")
+		return
+	case errors.Is(err, storepkg.ErrImageFormatInvalid):
+		writeError(w, http.StatusBadRequest, "IMAGE_FORMAT_INVALID", "format must be disk or iso")
+		return
+	default:
+		log.Printf("register upload %q: %v", request.Name, err)
+		writeError(w, http.StatusInternalServerError, "IMAGE_CREATE_FAILED", "failed to create image")
+		return
+	}
+	deps.ImageUploads.Expect(image.ID, header, request.FileBytes)
+	writeJSON(w, http.StatusCreated, map[string]any{"data": image})
+}
+
+// receiveUpload streams a registered upload's file to CDI. list returns the images of the route's scope.
+func receiveUpload(w http.ResponseWriter, r *http.Request, deps Dependencies, store Store, list func(context.Context) ([]domain.Image, error), scope string) {
+	if deps.ImageUploader == nil || deps.ImageUploads == nil {
+		writeError(w, http.StatusServiceUnavailable, "IMAGE_UPLOAD_UNAVAILABLE", "image uploads need the cluster")
+		return
+	}
+	imageID := chi.URLParam(r, "imageID")
+	images, err := list(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "IMAGES_UNAVAILABLE", "failed to list images")
+		return
+	}
+	var image *domain.Image
+	for i := range images {
+		if images[i].ID == imageID && images[i].Scope == scope {
+			image = &images[i]
+		}
+	}
+	if image == nil {
+		writeError(w, http.StatusNotFound, "IMAGE_NOT_FOUND", "image was not found")
+		return
+	}
+	if image.Status != "Uploading" || image.SourceKind != domain.ImageSourceUpload {
+		writeError(w, http.StatusConflict, "IMAGE_NOT_UPLOADING", "this image takes no upload; delete it and register it again")
+		return
+	}
+	want, ok, busy := deps.ImageUploads.Begin(imageID)
+	if busy {
+		writeError(w, http.StatusConflict, "IMAGE_UPLOAD_BUSY", "this image is already being uploaded")
+		return
+	}
+	// Recording the outcome must not depend on the browser staying connected.
+	ctx := context.WithoutCancel(r.Context())
+	fail := func(message string) {
+		if _, err := store.FailImageUpload(ctx, imageID, message); err != nil {
+			log.Printf("upload %s: record failure: %v", imageID, err)
+		}
+		deleteImageCache(ctx, deps.ImageCache, imageID, nil)
+	}
+	if !ok {
+		// Registered before this process started: its header is gone and so is its stream.
+		fail(uploadBroken)
+		writeError(w, http.StatusConflict, "IMAGE_NOT_UPLOADING", "this upload was cut off; delete the image and register it again")
+		return
+	}
+	defer deps.ImageUploads.End(imageID)
+
+	if r.ContentLength >= 0 && r.ContentLength != want.size {
+		fail(uploadMismatch)
+		writeError(w, http.StatusBadRequest, "IMAGE_UPLOAD_MISMATCH", "the file is not the one registered")
+		return
+	}
+	head := make([]byte, len(want.header))
+	if _, err := io.ReadFull(r.Body, head); err != nil {
+		fail(uploadBroken)
+		writeError(w, http.StatusBadRequest, "IMAGE_UPLOAD_BROKEN", "the upload broke off")
+		return
+	}
+	if !bytes.Equal(head, want.header) {
+		fail(uploadMismatch)
+		writeError(w, http.StatusBadRequest, "IMAGE_UPLOAD_MISMATCH", "the file is not the one registered")
+		return
+	}
+	if err := deps.ImageUploader.WaitUploadReady(r.Context(), image.CacheVolume); err != nil {
+		log.Printf("upload %s: %v", imageID, err)
+		fail(uploadBroken)
+		writeError(w, http.StatusServiceUnavailable, "IMAGE_UPLOAD_FAILED", "the cluster did not get ready for the file")
+		return
+	}
+	counter := &progressReader{reader: io.MultiReader(bytes.NewReader(head), r.Body), size: want.size, report: func(percent int) {
+		if err := store.SetImageProgress(ctx, imageID, &percent); err != nil {
+			log.Printf("upload %s: progress: %v", imageID, err)
+		}
+	}}
+	if err := deps.ImageUploader.Send(r.Context(), image.CacheVolume, counter, want.size); err != nil || counter.sent != want.size {
+		log.Printf("upload %s: sent %d of %d bytes: %v", imageID, counter.sent, want.size, err)
+		fail(uploadBroken)
+		writeError(w, http.StatusBadGateway, "IMAGE_UPLOAD_FAILED", "the upload broke off")
+		return
+	}
+	if _, err := store.FinishImageUpload(ctx, imageID); err != nil {
+		log.Printf("upload %s: record finish: %v", imageID, err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// progressReader counts what passes through it and reports the share sent, at most every progressEvery.
+// It stays below 100 until the cluster has the whole file.
+type progressReader struct {
+	reader   io.Reader
+	size     int64
+	sent     int64
+	reported time.Time
+	report   func(percent int)
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.reader.Read(b)
+	p.sent += int64(n)
+	if n > 0 && time.Since(p.reported) >= progressEvery {
+		p.reported = time.Now()
+		p.report(int(min(p.sent*100/p.size, 99)))
+	}
+	return n, err
+}

@@ -3,7 +3,6 @@ package imageprobe
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -51,12 +50,9 @@ func (p *Prober) VirtualSize(ctx context.Context, url string) (int64, error) {
 	if _, err := io.ReadFull(resp.Body, header); err != nil {
 		return 0, ErrUnknownFormat
 	}
-	if string(header[:4]) != string(qcow2Magic) {
+	size, ok := qcow2Size(header)
+	if !ok {
 		return 0, ErrUnknownFormat
 	}
-	size := binary.BigEndian.Uint64(header[24:32])
-	if size == 0 || size > 1<<50 {
-		return 0, ErrUnknownFormat
-	}
-	return int64(size), nil
+	return size, nil
 }
