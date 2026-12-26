@@ -105,10 +105,16 @@ func TestWindowsEFIManifest(t *testing.T) {
 	spec := at(t, vm, "spec", "template", "spec").(map[string]any)
 	d := spec["domain"]
 	checks := map[string][2]any{
-		"efi":    {at(t, d, "firmware", "bootloader", "efi"), map[string]any{"secureBoot": true, "persistent": true}},
-		"smm":    {at(t, d, "features", "smm"), map[string]any{"enabled": true}},
-		"tpm":    {at(t, d, "devices", "tpm"), map[string]any{"persistent": true}},
-		"hyperv": {at(t, d, "features", "hyperv"), map[string]any{"relaxed": map[string]any{}, "vapic": map[string]any{}, "spinlocks": map[string]any{"spinlocks": float64(8191)}}},
+		"efi": {at(t, d, "firmware", "bootloader", "efi"), map[string]any{"secureBoot": true, "persistent": true}},
+		"smm": {at(t, d, "features", "smm"), map[string]any{"enabled": true}},
+		"tpm": {at(t, d, "devices", "tpm"), map[string]any{"persistent": true}},
+		// common-instancetypes@acc0bf2 preferences/components/hyperv/hyperv.yaml:18-35
+		"hyperv": {at(t, d, "features", "hyperv"), map[string]any{"relaxed": map[string]any{}, "vapic": map[string]any{}, "vpindex": map[string]any{},
+			"spinlocks": map[string]any{"spinlocks": float64(8191)}, "synic": map[string]any{}, "synictimer": map[string]any{"direct": map[string]any{}},
+			"tlbflush": map[string]any{}, "frequencies": map[string]any{}, "reenlightenment": map[string]any{}, "ipi": map[string]any{},
+			"runtime": map[string]any{}, "reset": map[string]any{}}},
+		"acpi":   {at(t, d, "features", "acpi"), map[string]any{}},
+		"apic":   {at(t, d, "features", "apic"), map[string]any{}},
 		"clock":  {at(t, d, "clock"), map[string]any{"utc": map[string]any{}, "timer": map[string]any{"hpet": map[string]any{"present": false}, "pit": map[string]any{"tickPolicy": "delay"}, "rtc": map[string]any{"tickPolicy": "catchup"}, "hyperv": map[string]any{}}}},
 		"inputs": {at(t, d, "devices", "inputs"), []any{map[string]any{"name": "tablet", "type": "tablet", "bus": "usb"}}},
 		"grace":  {spec["terminationGracePeriodSeconds"], float64(3600)},

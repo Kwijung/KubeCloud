@@ -168,9 +168,9 @@ func buildCDROMDataVolume(namespace, storageClassName string, plan domain.Virtua
 }
 
 // applyFirmware sets what a VM boots with. UEFI boots with Secure Boot and SMM, and keeps its variables and TPM
-// between boots (KubeVirt needs vmStateStorageClass for that). Windows gets the devices of KubeVirt's own
-// Windows example (kubevirt v1.9.1 examples/vmi-windows.yaml), a tablet so the pointer follows the screen
-// console, and an hour to shut down, since it installs updates while it does.
+// between boots (KubeVirt needs vmStateStorageClass for that). Windows gets the Hyper-V features and clock of
+// KubeVirt's Windows preferences (common-instancetypes acc0bf2 preferences/components/hyperv/hyperv.yaml), a
+// tablet so the pointer follows the screen console, and an hour to shut down, since it installs updates then.
 func applyFirmware(vm map[string]any, firmware, osType string) {
 	spec := templateSpec(vm)
 	d := spec["domain"].(map[string]any)
@@ -188,7 +188,11 @@ func applyFirmware(vm map[string]any, firmware, osType string) {
 		features = map[string]any{}
 		d["features"] = features
 	}
-	features["hyperv"] = map[string]any{"relaxed": map[string]any{}, "vapic": map[string]any{}, "spinlocks": map[string]any{"spinlocks": int64(8191)}}
+	features["acpi"], features["apic"] = map[string]any{}, map[string]any{}
+	on := map[string]any{}
+	features["hyperv"] = map[string]any{"relaxed": on, "vapic": on, "vpindex": on, "spinlocks": map[string]any{"spinlocks": int64(8191)},
+		"synic": on, "synictimer": map[string]any{"direct": on}, "tlbflush": on, "frequencies": on, "reenlightenment": on, "ipi": on,
+		"runtime": on, "reset": on}
 	d["clock"] = map[string]any{
 		"utc": map[string]any{},
 		"timer": map[string]any{
