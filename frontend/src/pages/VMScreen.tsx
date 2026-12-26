@@ -65,12 +65,18 @@ export function ScreenConsole({
         return; // a newer connection replaced this one, or the user disconnected
       }
       rfbRef.current = null;
-      // noVNC does not pass the close code on, so whether another session took the screen is asked again.
+      // noVNC does not pass the close code on, so why the screen went is asked again: another session took it,
+      // or the VM no longer runs.
       setState("closed");
       void api
         .console(projectId, vmId)
         .then((now) => {
-          if (now.screenInUse && rfbRef.current === null) {
+          if (rfbRef.current !== null) {
+            return;
+          }
+          if (!now.available) {
+            setState("unavailable");
+          } else if (now.screenInUse) {
             setState("replaced");
           }
         })

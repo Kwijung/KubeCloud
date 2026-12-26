@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 	"github.com/vldskj/fjord-cloud/backend/internal/imageprobe"
+	"github.com/vldskj/fjord-cloud/backend/internal/kubevirt"
 	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
@@ -38,6 +39,7 @@ type expectedUpload struct {
 	header []byte
 	size   int64
 	seq    uint64 // which registration, when an image is registered again under the same ID
+	at     time.Time
 }
 
 // UploadTable remembers the uploads this process registered and which of them are being streamed. The API
@@ -47,18 +49,27 @@ type UploadTable struct {
 	expected map[string]expectedUpload
 	active   map[string]bool
 	seq      uint64
+	now      func() time.Time
 }
 
 func NewUploadTable() *UploadTable {
-	return &UploadTable{expected: map[string]expectedUpload{}, active: map[string]bool{}}
+	return &UploadTable{expected: map[string]expectedUpload{}, active: map[string]bool{}, now: time.Now}
 }
 
 // Expect records a registered upload's file.
 func (t *UploadTable) Expect(imageID string, header []byte, size int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	now := t.now()
+	// A file that has not come by the end of the start window never will: the image cache has failed it, or the
+	// image was deleted.
+	for id, want := range t.expected {
+		if !t.active[id] && now.Sub(want.at) > kubevirt.UploadStartWindow {
+			delete(t.expected, id)
+		}
+	}
 	t.seq++
-	t.expected[imageID] = expectedUpload{header: header, size: size, seq: t.seq}
+	t.expected[imageID] = expectedUpload{header: header, size: size, seq: t.seq, at: now}
 }
 
 // Begin starts streaming an upload. ok is false when this process did not register it, busy when it is

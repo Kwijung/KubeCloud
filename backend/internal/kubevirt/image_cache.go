@@ -109,8 +109,8 @@ type UploadActivity interface {
 // imageUploadBroken is the message of an image whose upload stopped before its file was sent.
 const imageUploadBroken = "업로드가 끊겼습니다"
 
-// uploadStartWindow is how long a registered upload may wait for its file before it counts as abandoned.
-const uploadStartWindow = 10 * time.Minute
+// UploadStartWindow is how long a registered upload may wait for its file before it counts as abandoned.
+const UploadStartWindow = 10 * time.Minute
 
 // imageDataLost is the message of an image whose cache is gone with nothing left to fill it again from.
 const imageDataLost = "이미지 데이터가 사라졌습니다"
@@ -160,7 +160,7 @@ func (c *ImageCache) uploadAbandoned(image domain.Image) bool {
 	if c.uploads != nil && c.uploads.Active(image.ID) {
 		return false
 	}
-	return image.CreatedAt.Before(c.started) || time.Since(image.CreatedAt) > uploadStartWindow
+	return image.CreatedAt.Before(c.started) || time.Since(image.CreatedAt) > UploadStartWindow
 }
 
 // Run reconciles every interval until ctx ends. The API runs as a single replica, so one loop owns caches.

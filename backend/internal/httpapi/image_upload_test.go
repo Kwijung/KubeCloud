@@ -13,8 +13,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	"github.com/vldskj/fjord-cloud/backend/internal/kubevirt"
 	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
@@ -399,5 +401,29 @@ func TestUploadTableEndKeepsANewerRegistration(t *testing.T) {
 	want, ok, busy := table.Begin("a")
 	if !ok || busy || string(want.header) != "new" {
 		t.Fatalf("the new registration was lost: %v %v %q", ok, busy, want.header)
+	}
+}
+
+// A registration whose file never came, or whose image was deleted, is forgotten once the upload could no longer
+// start: by then the image cache has failed it.
+func TestUploadTableForgetsRegistrationsPastTheStartWindow(t *testing.T) {
+	table := NewUploadTable()
+	now := time.Now()
+	table.now = func() time.Time { return now }
+	table.Expect("never-sent", []byte("head"), 10)
+	table.Expect("streaming", []byte("head"), 10)
+	if _, ok, _ := table.Begin("streaming"); !ok {
+		t.Fatal("begin")
+	}
+	now = now.Add(kubevirt.UploadStartWindow + time.Second)
+	table.Expect("fresh", []byte("head"), 10)
+	if _, left := table.expected["never-sent"]; left {
+		t.Fatal("a registration past the start window is still kept")
+	}
+	if _, kept := table.expected["streaming"]; !kept {
+		t.Fatal("the registration of a running stream was dropped")
+	}
+	if _, ok, _ := table.Begin("fresh"); !ok {
+		t.Fatal("the new registration was dropped")
 	}
 }
