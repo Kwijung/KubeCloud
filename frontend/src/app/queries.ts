@@ -30,6 +30,11 @@ export const keys = {
   snapshots: (projectId: string) => ["snapshots", projectId] as const,
   adminMachineTypes: ["admin", "machine-types"] as const,
   adminImages: ["admin", "images"] as const,
+  me: ["me"] as const,
+  adminUsers: ["admin", "users"] as const,
+  adminProjects: ["admin", "projects"] as const,
+  adminProject: (projectId: string) => ["admin", "projects", projectId] as const,
+  adminMembers: (projectId: string) => ["admin", "projects", projectId, "members"] as const,
 };
 
 const busyVMStatuses = new Set(["Provisioning", "Importing", "Starting", "Stopping", "Reverting"]);

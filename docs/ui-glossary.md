@@ -74,4 +74,10 @@
 | 화면에 Ctrl+Alt+Del을 보냄 | Ctrl+Alt+Del 보내기 | Send Ctrl+Alt+Del | - |
 | 첫 부팅 때 만드는 로그인 계정 | 접속 계정 (cloud-init) | Login account (cloud-init) | 유저 데이터, 초기 설정 |
 | 시리얼 출력 기록 | 부팅 로그 | Boot log | 콘솔 로그 |
-| 관리자 전용 화면 묶음 | 관리 | Admin | 어드민 |
+| 관리자 전용 화면 묶음 | 관리자 모드 | Admin mode | 관리, 어드민 |
+| 콘솔에 로그인하는 사람 | 사용자 | User | 계정, 회원, 유저 |
+| 모든 프로젝트와 관리자 모드를 쓰는 역할 | 관리자 | Admin | 어드민, 운영자 |
+| 프로젝트에 속한 사용자 | 멤버 | Member | 구성원, 참여자 |
+| 관리자가 전달하고 첫 로그인 때 바꾸는 비밀번호 | 임시 비밀번호 | Temporary password | 초기 비밀번호 |
+| 사용자가 로그인하지 못하게 함 / 다시 하게 함 | 비활성화 / 활성화 | Disable / Enable | 정지, 잠금, 차단 |
+| 사용자 상태 | 활성, 첫 로그인 전, 비활성화됨 | Active, Never logged in, Disabled | |

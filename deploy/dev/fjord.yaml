@@ -89,6 +89,10 @@ rules:
   - apiGroups: ["upload.cdi.kubevirt.io"]
     resources: ["uploadtokenrequests"]
     verbs: ["create"]
+  # What cloud-init sets up in a VM, its password included. The API cannot read it back; it goes with the VM.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -289,6 +293,23 @@ spec:
                   key: POSTGRES_PASSWORD
             - name: DATABASE_URL
               value: postgres://fjord:$(POSTGRES_PASSWORD)@fjord-postgres:5432/fjord?sslmode=disable
+            # The password of the first admin, read only while there are no users. The Secret may be deleted after that.
+            - name: FJORD_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: fjord-bootstrap-admin
+                  key: password
+                  optional: true
+            # "true" in the Secret lets that password be short and stay. For development only.
+            - name: FJORD_BOOTSTRAP_ADMIN_KEEP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: fjord-bootstrap-admin
+                  key: keep-password
+                  optional: true
+            # The console is served over plain HTTP here. Remove this where there is HTTPS.
+            - name: FJORD_COOKIE_SECURE
+              value: "false"
             - name: FJORD_KUBEVIRT_ENABLED
               value: "true"
             - name: FJORD_KUBEVIRT_NAMESPACE
@@ -365,6 +386,12 @@ spec:
           ports:
             - name: http
               containerPort: 80
+            - name: https
+              containerPort: 443
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/nginx/tls
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /
@@ -374,6 +401,12 @@ spec:
             requests:
               cpu: 20m
               memory: 32Mi
+      volumes:
+        # Without this Secret (type kubernetes.io/tls) the console is served over HTTP only.
+        - name: tls
+          secret:
+            secretName: fjord-web-tls
+            optional: true
 ---
 apiVersion: v1
 kind: Service
@@ -389,3 +422,8 @@ spec:
       port: 80
       targetPort: http
       nodePort: 30080
+    # Refuses connections while there is no certificate.
+    - name: https
+      port: 443
+      targetPort: https
+      nodePort: 30443

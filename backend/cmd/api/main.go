@@ -26,12 +26,19 @@ func main() {
 	if err := db.ApplySchema(ctx); err != nil {
 		log.Fatalf("database schema setup failed: %v", err)
 	}
+	if err := httpapi.EnsureFirstAdmin(ctx, db, cfg.BootstrapAdminPassword, cfg.BootstrapAdminKeepPassword); err != nil {
+		log.Fatalf("first admin: %v", err)
+	}
 
 	reservedCIDRs, err := cfg.ReservedPrefixes()
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
-	prober := imageprobe.New()
+	imageAllowedCIDRs, err := cfg.ImageAllowedPrefixes()
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+	prober := imageprobe.New(reservedCIDRs, imageAllowedCIDRs)
 	go backfillImageSizes(db, prober)
 	handler := httpapi.NewRouterWithDependencies(httpapi.Dependencies{Version: cfg.Version, Store: db, ReservedCIDRs: reservedCIDRs, ImageProber: prober})
 	if cfg.KubeVirtEnabled {
@@ -155,6 +162,17 @@ func main() {
 				log.Fatalf("container setup failed: %v", err)
 			}
 			deps.Containers = containers
+			// Links to control planes use the images of load balancers and DNS servers, which are set above.
+			versions, maxClusters, err := cfg.Kubernetes()
+			if err != nil {
+				log.Fatalf("config: %v", err)
+			}
+			controlPlanes, err := kubevirt.NewControlPlanes(cfg.KubernetesNamespace, cfg.KubeconfigPath)
+			if err != nil {
+				log.Fatalf("kubernetes setup failed: %v", err)
+			}
+			deps.Kubernetes = &httpapi.Kubernetes{Store: db, ControlPlanes: controlPlanes, Links: networkProvisioner, Versions: versions, MaxClusters: maxClusters}
+			log.Printf("kubernetes clusters: versions=%v", versions)
 			go deleteLeftoverFloatingIPs(networkProvisioner, db, time.Minute)
 			log.Printf("floating ips: range=%q", cfg.FloatingIPRange)
 		} else {
@@ -164,9 +182,11 @@ func main() {
 		var loadBalancers *httpapi.LoadBalancerSync
 		var dns *httpapi.VPCDNSSync
 		var containers *httpapi.ContainerSync
-		handler, loadBalancers, dns, containers = httpapi.NewRouterWithSyncs(deps)
+		var kubernetes *httpapi.KubernetesSync
+		handler, loadBalancers, dns, containers, kubernetes = httpapi.NewRouterWithSyncs(deps)
 		if cfg.NetworkProvisioningEnabled {
 			go containers.Run(context.Background(), 10*time.Second)
+			go kubernetes.Run(context.Background(), 5*time.Second)
 			go loadBalancers.Run(context.Background(), 15*time.Second)
 			go dns.Run(context.Background(), 5*time.Second)
 		}
@@ -175,7 +195,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:    cfg.Addr,
-		Handler: handler,
+		Handler: httpapi.WithAccounts(handler, db, httpapi.AccountOptions{SecureCookie: cfg.CookieSecure}),
 	}
 
 	log.Printf("fjord api listening on %s", cfg.Addr)

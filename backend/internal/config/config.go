@@ -11,10 +11,16 @@ import (
 )
 
 type Config struct {
-	Addr                       string
-	Version                    string
-	DatabaseURL                string
-	CORSOrigin                 string
+	Addr        string
+	Version     string
+	DatabaseURL string
+	CORSOrigin  string
+	// BootstrapAdminPassword is the first admin's, read only while there are no users. It has to be changed at login,
+	// unless BootstrapAdminKeepPassword is on, which also allows a short one. That is for development only.
+	BootstrapAdminPassword     string
+	BootstrapAdminKeepPassword bool
+	// CookieSecure keeps browsers from sending the session over plain HTTP. Turn it off only where there is no HTTPS.
+	CookieSecure               bool
 	KubeVirtEnabled            bool
 	KubeconfigPath             string
 	KubeVirtNamespace          string
@@ -49,10 +55,19 @@ type Config struct {
 	// ReservedCIDRs is a comma-separated list of ranges VPC CIDRs must not overlap: the cluster's pod,
 	// service and kube-ovn internal ranges, plus the node network when NAT egress uses it.
 	ReservedCIDRs string
+	// ImageAllowedCIDRs is a comma-separated list of internal ranges image URLs may lead to. By default they may
+	// only lead to public addresses.
+	ImageAllowedCIDRs string
 	// VMDNSServers is a comma-separated list of DNS server IPs for VMs attached to a VPC subnet.
 	VMDNSServers string
 	// KubeVirtDiskAccessMode is the access mode of VM root disks: ReadWriteOnce or ReadWriteMany.
 	KubeVirtDiskAccessMode string
+	// KubernetesNamespace holds the control planes of users' Kubernetes clusters. KubernetesVersions lists the
+	// versions they can have, separated by commas; empty turns the feature off. KubernetesMaxClusters is how many
+	// there may be in all projects together: they share one etcd.
+	KubernetesNamespace   string
+	KubernetesVersions    string
+	KubernetesMaxClusters string
 	// SnapshotClass is the VolumeSnapshotClass volume snapshots use; empty uses the cluster's default.
 	SnapshotClass string
 	// ImageUploadMax is the largest image file an upload may register, in bytes; see ImageUploadMaxBytes.
@@ -67,6 +82,9 @@ func Load() Config {
 		Version:                    env("FJORD_VERSION", "dev"),
 		DatabaseURL:                env("DATABASE_URL", "postgres://fjord:fjord@localhost:5432/fjord?sslmode=disable"),
 		CORSOrigin:                 env("FJORD_CORS_ORIGIN", "http://localhost:5173"),
+		BootstrapAdminPassword:     env("FJORD_BOOTSTRAP_ADMIN_PASSWORD", ""),
+		BootstrapAdminKeepPassword: env("FJORD_BOOTSTRAP_ADMIN_KEEP_PASSWORD", "false") == "true",
+		CookieSecure:               env("FJORD_COOKIE_SECURE", "true") != "false",
 		KubeVirtEnabled:            env("FJORD_KUBEVIRT_ENABLED", "false") == "true",
 		KubeconfigPath:             env("KUBECONFIG", ""),
 		KubeVirtNamespace:          env("FJORD_KUBEVIRT_NAMESPACE", "fjord-vms"),
@@ -78,10 +96,14 @@ func Load() Config {
 		LoadBalancerImage:          env("FJORD_LOAD_BALANCER_IMAGE", "docker.io/library/haproxy:3.4.10-alpine"),
 		ContainerNamespace:         env("FJORD_CONTAINER_NAMESPACE", "fjord-containers"),
 		ContainerRuntimeClass:      env("FJORD_CONTAINER_RUNTIME_CLASS", "kata-qemu"),
+		KubernetesNamespace:        env("FJORD_KUBERNETES_NAMESPACE", "fjord-kubernetes"),
+		KubernetesVersions:         env("FJORD_KUBERNETES_VERSIONS", ""),
+		KubernetesMaxClusters:      env("FJORD_KUBERNETES_MAX_CLUSTERS", "5"),
 		VPCDNSImage:                env("FJORD_VPC_DNS_IMAGE", "registry.k8s.io/coredns/coredns:v1.12.1"),
 		VPCDNSAddress:              env("FJORD_VPC_DNS_ADDRESS", "198.18.0.53"),
 		EgressBlockedCIDRs:         env("FJORD_EGRESS_BLOCKED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"),
 		FloatingIPRange:            env("FJORD_FLOATING_IP_RANGE", ""),
+		ImageAllowedCIDRs:          env("FJORD_IMAGE_ALLOWED_CIDRS", ""),
 		// Defaults: Cilium pod CIDR, Kubernetes service CIDR, kube-ovn default and join subnets.
 		VMDNSServers:           env("FJORD_VM_DNS_SERVERS", ""),
 		KubeVirtDiskAccessMode: env("FJORD_KUBEVIRT_DISK_ACCESS_MODE", "ReadWriteOnce"),
@@ -109,6 +131,18 @@ func (c Config) VPCDNS() (image, address string, err error) {
 	return image, addr.String(), nil
 }
 
+// Kubernetes returns the versions on offer, newest first and none when the feature is off, and the most clusters
+// there may be.
+func (c Config) Kubernetes() (versions []string, maxClusters int, err error) {
+	if versions, err = domain.ParseKubernetesVersions(c.KubernetesVersions); err != nil {
+		return nil, 0, fmt.Errorf("FJORD_KUBERNETES_VERSIONS: %w", err)
+	}
+	if maxClusters, err = strconv.Atoi(c.KubernetesMaxClusters); err != nil || maxClusters < 0 {
+		return nil, 0, fmt.Errorf("FJORD_KUBERNETES_MAX_CLUSTERS: %q is not a number of clusters", c.KubernetesMaxClusters)
+	}
+	return versions, maxClusters, nil
+}
+
 // FloatingIPRanges parses FloatingIPRange.
 func (c Config) FloatingIPRanges() ([]domain.IPRange, error) {
 	var ranges []domain.IPRange
@@ -133,6 +167,11 @@ func (c Config) FloatingIPRanges() ([]domain.IPRange, error) {
 // ReservedPrefixes parses ReservedCIDRs.
 func (c Config) ReservedPrefixes() ([]netip.Prefix, error) {
 	return parsePrefixes("FJORD_RESERVED_CIDRS", c.ReservedCIDRs)
+}
+
+// ImageAllowedPrefixes parses ImageAllowedCIDRs.
+func (c Config) ImageAllowedPrefixes() ([]netip.Prefix, error) {
+	return parsePrefixes("FJORD_IMAGE_ALLOWED_CIDRS", c.ImageAllowedCIDRs)
 }
 
 func parsePrefixes(name string, list string) ([]netip.Prefix, error) {

@@ -12,8 +12,8 @@ import (
 	storepkg "github.com/vldskj/fjord-cloud/backend/internal/store"
 )
 
-// registerMachineTypeRoutes adds machine type management under /api/v1/admin. Like the other admin routes they are
-// unauthenticated until accounts and roles exist; then only the admin role may call them.
+// registerMachineTypeRoutes adds machine type management under /api/v1/admin. Only admins get
+// there (WithAccounts).
 func registerMachineTypeRoutes(router chi.Router, store Store) {
 	router.Get("/api/v1/admin/machine-types", func(w http.ResponseWriter, r *http.Request) {
 		machineTypes, err := store.ListAllMachineTypes(r.Context())
