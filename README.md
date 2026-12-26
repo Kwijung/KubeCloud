@@ -250,7 +250,8 @@ everywhere and asks for a new password at the next login:
 HASH=$(htpasswd -nBC 12 "" | tr -d ':\n')   # asks for the temporary password; from apache2-utils
 kubectl -n fjord-system exec -i deploy/fjord-postgres -- psql -U fjord -d fjord -v ON_ERROR_STOP=1 -v hash="$HASH" <<'SQL'
 BEGIN;
-UPDATE users SET password_hash = :'hash', must_change_password = true, disabled = false, role = 'admin' WHERE id = 'admin';
+UPDATE users SET password_hash = :'hash', must_change_password = true, disabled = false, deleted_at = NULL,
+  role = 'admin' WHERE id = 'admin';
 DELETE FROM sessions WHERE user_id = 'admin';
 COMMIT;
 SQL

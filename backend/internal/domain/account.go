@@ -49,6 +49,24 @@ type ProjectSummary struct {
 	MemberCount    int `json:"memberCount"`
 	VMCount        int `json:"vmCount"`
 	ContainerCount int `json:"containerCount"`
+	// What the project's VMs, stopped ones too, and containers were given. Disks are root disks and volumes.
+	CPUMillis       int64 `json:"cpuMillis"`
+	MemoryBytes     int64 `json:"memoryBytes"`
+	DiskBytes       int64 `json:"diskBytes"`
+	SnapshotCount   int   `json:"snapshotCount"`
+	FloatingIPCount int   `json:"floatingIpCount"`
+}
+
+// ProjectContents counts by kind what has to be deleted before a project is.
+type ProjectContents struct {
+	VMs           int `json:"vms"`
+	Containers    int `json:"containers"`
+	Volumes       int `json:"volumes"`
+	Snapshots     int `json:"snapshots"`
+	Images        int `json:"images"`
+	Networks      int `json:"networks"`
+	LoadBalancers int `json:"loadBalancers"`
+	FloatingIPs   int `json:"floatingIps"`
 }
 
 type ProjectMember struct {

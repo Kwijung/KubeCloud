@@ -172,6 +172,29 @@ func (s *fakeAccounts) UpdateUser(_ context.Context, id string, update domain.Us
 	s.users[id] = u
 	return u, nil
 }
+func (s *fakeAccounts) DeleteUser(_ context.Context, id string) error {
+	defer s.locked()()
+	u, ok := s.users[id]
+	switch {
+	case !ok:
+		return storepkg.ErrNotFound
+	case !u.Disabled:
+		return storepkg.ErrUserActive
+	}
+	delete(s.users, id)
+	return nil
+}
+func (s *fakeAccounts) DeleteProject(_ context.Context, id string) (domain.ProjectContents, error) {
+	defer s.locked()()
+	if _, ok := s.projects[id]; !ok {
+		return domain.ProjectContents{}, storepkg.ErrNotFound
+	}
+	if id == "mine" {
+		return domain.ProjectContents{VMs: 2, Networks: 1}, storepkg.ErrProjectInUse
+	}
+	delete(s.projects, id)
+	return domain.ProjectContents{}, nil
+}
 func (s *fakeAccounts) ListProjects(context.Context) ([]domain.Project, error) {
 	return []domain.Project{s.projects["mine"], s.projects["other"]}, nil
 }
@@ -786,6 +809,25 @@ func TestAdminUsers(t *testing.T) {
 	if w := a.send("root", "GET", users, ""); w.Code != 200 || strings.Contains(w.Body.String(), "$2a$") {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
+}
+
+func TestDeleteUsersAndProjects(t *testing.T) {
+	a := newAccountTest(t, reached, AccountOptions{})
+	del := func(user, path string) *httptest.ResponseRecorder {
+		return a.send(user, "DELETE", "/api/v1/admin/"+path, "")
+	}
+	a.want(del("member", "users/gone"), 403, "ADMIN_REQUIRED")
+	a.want(del("member", "projects/other"), 403, "ADMIN_REQUIRED")
+	a.want(del("root", "users/member"), 409, "USER_ACTIVE")
+	a.want(del("root", "users/gone"), 204, "")
+	a.want(del("root", "users/gone"), 404, "USER_NOT_FOUND")
+	full := del("root", "projects/mine")
+	a.want(full, 409, "PROJECT_NOT_EMPTY")
+	if !strings.Contains(full.Body.String(), `"vms":2`) || !strings.Contains(full.Body.String(), `"networks":1`) {
+		t.Errorf("does not say what is left: %s", full.Body)
+	}
+	a.want(del("root", "projects/other"), 204, "")
+	a.want(del("root", "projects/other"), 404, "PROJECT_NOT_FOUND")
 }
 
 func TestAdminProjects(t *testing.T) {

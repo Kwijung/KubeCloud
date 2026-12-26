@@ -1,0 +1,194 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+)
+
+func exec(t *testing.T, db *Postgres, sql string, args ...any) {
+	t.Helper()
+	if _, err := db.pool.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+func TestDeleteUser(t *testing.T) {
+	db, ctx := accountDB(t), context.Background()
+	mustUser(t, db, "root", "admin")
+	mustUser(t, db, "minji", "user", "platform")
+	if err := db.CreateSession(ctx, "minji", "hash-minji", "s", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]error{"minji": ErrUserActive, "root": ErrUserActive, "nobody": ErrNotFound} {
+		if err := db.DeleteUser(ctx, id); !errors.Is(err, want) {
+			t.Errorf("delete %s: %v", id, err)
+		}
+	}
+	if _, err := db.SessionUser(ctx, "s"); err != nil {
+		t.Errorf("a refused delete ended the session: %v", err)
+	}
+	if _, err := db.UpdateUser(ctx, "minji", domain.UserUpdate{Disabled: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteUser(ctx, "minji"); err != nil {
+		t.Fatal(err)
+	}
+
+	// From here on they are like nobody, except that the ID stays theirs.
+	if users, err := db.ListUsers(ctx); err != nil || len(users) != 1 || users[0].ID != "root" {
+		t.Errorf("users: %+v %v", users, err)
+	}
+	if _, _, err := db.GetLogin(ctx, "minji"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("login: %v", err)
+	}
+	if err := db.ResetPassword(ctx, "minji", "h"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("reset: %v", err)
+	}
+	if _, err := db.UpdateUser(ctx, "minji", domain.UserUpdate{Disabled: ptr(false)}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("enable: %v", err)
+	}
+	if err := db.AddProjectMembers(ctx, "platform", []string{"minji"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("add to a project: %v", err)
+	}
+	if err := db.DeleteUser(ctx, "minji"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("delete twice: %v", err)
+	}
+	if _, err := db.CreateUser(ctx, domain.User{ID: "minji", DisplayName: "x", Role: "user"}, "h", nil); !errors.Is(err, ErrUserIDRetired) {
+		t.Errorf("the id for somebody else: %v", err)
+	}
+	if _, err := db.CreateUser(ctx, domain.User{ID: "root", DisplayName: "x", Role: "user"}, "h", nil); !errors.Is(err, ErrUserIDTaken) {
+		t.Errorf("an id in use: %v", err)
+	}
+	var name, hash string
+	var disabled bool
+	var members int
+	if err := db.pool.QueryRow(ctx, `SELECT display_name, password_hash, disabled, (SELECT count(*) FROM project_members WHERE user_id = 'minji') FROM users WHERE id = 'minji'`).
+		Scan(&name, &hash, &disabled, &members); err != nil || name != "Name minji" || hash != "" || !disabled || members != 0 {
+		t.Errorf("what is kept: %q %q %v %d %v", name, hash, disabled, members, err)
+	}
+}
+
+// contents makes one of everything in a project, and in the order given each can be deleted again.
+var contents = []struct{ table, insert string }{
+	{"snapshots", `INSERT INTO snapshots (id, project_id, name, volume_id, volume_name, size_bytes) VALUES ('web-s', 'web', 's', 'gone', 'gone', 1)`},
+	{"volumes", `INSERT INTO volumes (id, project_id, name, size_bytes) VALUES ('web-d', 'web', 'd', 5000)`},
+	{"floating_ips", `INSERT INTO floating_ips (id, project_id, address) VALUES ('web-f', 'web', '10.9.9.9')`},
+	{"virtual_machines", `INSERT INTO virtual_machines (id, project_id, name, image_id, status, cpu, memory_bytes, root_disk_bytes)
+VALUES ('web-v', 'web', 'v', 'platform-cirros', 'Stopped', 2, 100, 1000)`},
+	{"images", `INSERT INTO images (id, project_id, name, os_type, source_url, status, scope) VALUES ('web-i', 'web', 'i', 'linux', 'http://x/', 'Ready', 'project')`},
+	{"networks", `INSERT INTO networks (id, project_id, name, ovn_vpc_name, status) VALUES ('web-n', 'web', 'n', 'web-n', 'Ready')`},
+}
+
+func TestDeleteProject(t *testing.T) {
+	db, ctx := accountDB(t), context.Background()
+	mustUser(t, db, "minji", "user")
+	if _, err := db.CreateProject(ctx, "web", "Web", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddProjectMembers(ctx, "web", []string{"minji"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range contents {
+		exec(t, db, c.insert)
+		left, err := db.DeleteProject(ctx, "web")
+		counts := []int{left.VMs, left.Containers, left.Volumes, left.Snapshots, left.Images, left.Networks, left.LoadBalancers, left.FloatingIPs}
+		slices.Sort(counts)
+		if !errors.Is(err, ErrProjectInUse) || counts[len(counts)-1] != 1 || counts[len(counts)-2] != 0 {
+			t.Errorf("with one of %s: %+v %v", c.table, left, err)
+		}
+		exec(t, db, `DELETE FROM `+c.table+` WHERE project_id = 'web'`)
+	}
+	if _, err := db.DeleteProject(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DeleteProject(ctx, "web"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("delete twice: %v", err)
+	}
+	if projects, err := db.ListUserProjects(ctx, "minji"); err != nil || len(projects) != 0 {
+		t.Errorf("still a member: %+v %v", projects, err)
+	}
+}
+
+// A new table of projects has to be counted in DeleteProject, or its rows would go without a word.
+func TestDeleteProjectKnowsEveryTable(t *testing.T) {
+	db, ctx := accountDB(t), context.Background()
+	rows, err := db.pool.Query(ctx, `
+SELECT DISTINCT conrelid::regclass::text FROM pg_constraint
+WHERE contype = 'f' AND confrelid = 'projects'::regclass ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	want := []string{"containers", "floating_ips", "images", "load_balancers", "networks", "project_members", "security_groups", "snapshots", "subnets", "virtual_machines", "volumes"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("tables of a project are %v, %v; count new ones in DeleteProject and then add them here", got, err)
+	}
+}
+
+func TestDeleteProjectWhileSomethingIsMade(t *testing.T) {
+	db, ctx := accountDB(t), context.Background()
+	for range 20 {
+		if _, err := db.CreateProject(ctx, "web", "Web", ""); err != nil {
+			t.Fatal(err)
+		}
+		made := make(chan error, 1)
+		go func() {
+			_, err := db.pool.Exec(ctx, `INSERT INTO volumes (id, project_id, name, size_bytes) VALUES ('web-d', 'web', 'd', 1)`)
+			made <- err
+		}()
+		_, deleted := db.DeleteProject(ctx, "web")
+		if err := <-made; (err == nil) == (deleted == nil) {
+			t.Fatalf("volume: %v, delete: %v", err, deleted)
+		}
+		exec(t, db, `DELETE FROM projects WHERE id = 'web'`)
+	}
+}
+
+func TestDeletedDefaultsStayDeleted(t *testing.T) {
+	db, ctx := accountDB(t), context.Background()
+	if left, err := db.DeleteProject(ctx, "data"); !errors.Is(err, ErrProjectInUse) || left.Images != 1 {
+		t.Fatalf("with its image: %+v %v", left, err)
+	}
+	if err := db.DeleteImage(ctx, "data", "data-ubuntu-22"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DeleteProject(ctx, "data"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ApplySchema(ctx); err != nil {
+		t.Fatalf("the API would not start again: %v", err)
+	}
+	if projects, err := db.ListProjects(ctx); err != nil || len(projects) != 1 || projects[0].ID != "platform" {
+		t.Errorf("%+v %v", projects, err)
+	}
+}
+
+func TestProjectUsage(t *testing.T) {
+	db, ctx := accountDB(t), context.Background()
+	if p, err := db.CreateProject(ctx, "web", "Web", ""); err != nil || p.CPUMillis != 0 || p.MemoryBytes != 0 || p.DiskBytes != 0 {
+		t.Fatalf("an empty project: %+v %v", p, err)
+	}
+	for _, c := range contents {
+		exec(t, db, c.insert)
+	}
+	exec(t, db, `INSERT INTO subnets (id, network_id, project_id, name, cidr, gateway, type, ovn_subnet_name, nad_name, status)
+VALUES ('web-n-a', 'web-n', 'web', 'a', '10.0.0.0/24', '10.0.0.1', 'private', 'a', 'a', 'Ready')`)
+	exec(t, db, `INSERT INTO containers (id, project_id, subnet_id, name, image, cpu_millis, memory_bytes, private_ip, restart_policy, command, env)
+VALUES ('web-c', 'web', 'web-n-a', 'c', 'x', 250, 30, '10.0.0.5', 'always', '{}', '{}')`)
+	p, err := db.GetProjectSummary(ctx, "web")
+	if err != nil || p.CPUMillis != 2250 || p.MemoryBytes != 130 || p.DiskBytes != 6000 || p.SnapshotCount != 1 || p.FloatingIPCount != 1 || p.VMCount != 1 || p.ContainerCount != 1 {
+		t.Errorf("%+v %v", p, err)
+	}
+	if left, err := db.DeleteProject(ctx, "web"); !errors.Is(err, ErrProjectInUse) || left.Containers != 1 {
+		t.Errorf("%+v %v", left, err)
+	}
+	if other, err := db.GetProjectSummary(ctx, "platform"); err != nil || other.CPUMillis != 0 || other.DiskBytes != 0 {
+		t.Errorf("another project: %+v %v", other, err)
+	}
+}

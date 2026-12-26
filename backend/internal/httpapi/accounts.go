@@ -43,6 +43,7 @@ type AccountStore interface {
 	ListUsers(ctx context.Context) ([]domain.User, error)
 	CreateUser(ctx context.Context, user domain.User, passwordHash string, projectIDs []string) (domain.User, error)
 	UpdateUser(ctx context.Context, id string, update domain.UserUpdate) (domain.User, error)
+	DeleteUser(ctx context.Context, id string) error
 	ListProjects(ctx context.Context) ([]domain.Project, error)
 	ListUserProjects(ctx context.Context, userID string) ([]domain.Project, error)
 	CanUseProject(ctx context.Context, projectID, userID string, admin bool) (bool, error)
@@ -50,6 +51,7 @@ type AccountStore interface {
 	GetProjectSummary(ctx context.Context, id string) (domain.ProjectSummary, error)
 	CreateProject(ctx context.Context, id, name, description string) (domain.ProjectSummary, error)
 	UpdateProject(ctx context.Context, id string, name, description *string) (domain.ProjectSummary, error)
+	DeleteProject(ctx context.Context, id string) (domain.ProjectContents, error)
 	ListProjectMembers(ctx context.Context, projectID string) ([]domain.ProjectMember, error)
 	AddProjectMembers(ctx context.Context, projectID string, userIDs []string) error
 	RemoveProjectMember(ctx context.Context, projectID, userID string) error

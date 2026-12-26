@@ -165,7 +165,10 @@ const ko = {
   errorINVALID_PROJECT: "프로젝트 ID, 이름, 설명을 확인하세요",
   errorUSER_NOT_FOUND: "사용자를 찾을 수 없습니다",
   errorUSER_ID_TAKEN: "같은 아이디의 사용자가 이미 있습니다",
+  errorUSER_ID_RETIRED: "삭제한 사용자가 쓰던 아이디라 다시 쓸 수 없습니다",
+  errorUSER_ACTIVE: "비활성화한 사용자만 삭제할 수 있습니다",
   errorPROJECT_ID_TAKEN: "같은 ID의 프로젝트가 이미 있습니다",
+  errorPROJECT_NOT_EMPTY: "프로젝트 안의 자원을 먼저 삭제하세요",
   errorLAST_ADMIN: "마지막 관리자는 비활성화하거나 역할을 바꿀 수 없습니다",
   errorACCOUNTS_UNAVAILABLE: "계정 정보를 처리하지 못했습니다. 잠시 뒤 다시 시도하세요",
 
@@ -1164,7 +1167,10 @@ const en: Messages = {
   errorINVALID_PROJECT: "Check the project ID, name and description",
   errorUSER_NOT_FOUND: "User not found",
   errorUSER_ID_TAKEN: "A user with this ID already exists",
+  errorUSER_ID_RETIRED: "A deleted user had this ID, so it cannot be used again",
+  errorUSER_ACTIVE: "Only a disabled user can be deleted",
   errorPROJECT_ID_TAKEN: "A project with this ID already exists",
+  errorPROJECT_NOT_EMPTY: "Delete what is in the project first",
   errorLAST_ADMIN: "The last admin cannot be disabled or given another role",
   errorACCOUNTS_UNAVAILABLE: "Accounts could not be read or changed. Try again shortly",
 

@@ -15,6 +15,9 @@ var (
 	ErrLastAdmin      = errors.New("the last active admin cannot be disabled or made a user")
 	ErrUserIDTaken    = errors.New("a user with this id already exists")
 	ErrProjectIDTaken = errors.New("a project with this id already exists")
+	ErrUserIDRetired  = errors.New("a deleted user had this id, which is not given out again")
+	ErrUserActive     = errors.New("disable the user first")
+	ErrProjectInUse   = errors.New("the project still has resources")
 )
 
 const accountSchema = `
@@ -36,6 +39,11 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- A deleted user keeps the row, disabled and without a password, so that nobody else gets the ID and records of what
+-- they did still say who it was.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
 
 -- Admins use every project without being in here. A user made an admin keeps the rows for when they are a user again.
@@ -88,11 +96,11 @@ ON CONFLICT (id) DO NOTHING`, passwordHash, mustChange)
 	return tag.RowsAffected() == 1, err
 }
 
-// GetLogin returns a user, disabled or not, with the hash of their password.
+// GetLogin returns a user, disabled or not but not a deleted one, with the hash of their password.
 func (p *Postgres) GetLogin(ctx context.Context, id string) (domain.User, string, error) {
 	var u domain.User
 	var hash string
-	err := p.pool.QueryRow(ctx, `SELECT `+userColumns+`, u.password_hash FROM users u WHERE u.id = $1`, id).Scan(append(userFields(&u), &hash)...)
+	err := p.pool.QueryRow(ctx, `SELECT `+userColumns+`, u.password_hash FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL`, id).Scan(append(userFields(&u), &hash)...)
 	return u, hash, notFound(err)
 }
 
@@ -147,7 +155,7 @@ func (p *Postgres) ChangePassword(ctx context.Context, userID, currentHash, pass
 func (p *Postgres) setPassword(ctx context.Context, userID string, currentHash *string, passwordHash string, mustChange bool, keepSession string) error {
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, must_change_password = $3
-WHERE id = $1 AND ($4::text IS NULL OR password_hash = $4)`, userID, passwordHash, mustChange, currentHash)
+WHERE id = $1 AND deleted_at IS NULL AND ($4::text IS NULL OR password_hash = $4)`, userID, passwordHash, mustChange, currentHash)
 		if err != nil {
 			return err
 		}
@@ -169,7 +177,7 @@ func listUsers(ctx context.Context, q queryer, id string) ([]domain.User, error)
 SELECT `+userColumns+`,
   COALESCE((SELECT json_agg(json_build_object('id', p.id, 'name', p.name) ORDER BY p.name, p.id)
             FROM project_members m JOIN projects p ON p.id = m.project_id WHERE m.user_id = u.id), '[]')
-FROM users u WHERE $1 = '' OR u.id = $1
+FROM users u WHERE u.deleted_at IS NULL AND ($1 = '' OR u.id = $1)
 ORDER BY u.display_name, u.id`, id)
 	if err != nil {
 		return nil, err
@@ -213,7 +221,35 @@ func (p *Postgres) CreateUser(ctx context.Context, user domain.User, passwordHas
 		created, err = getUser(ctx, tx, user.ID)
 		return err
 	})
+	if errors.Is(err, ErrUserIDTaken) {
+		var retired bool
+		if e := p.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NOT NULL)`, user.ID).Scan(&retired); e == nil && retired {
+			err = ErrUserIDRetired
+		}
+	}
 	return created, err
+}
+
+// DeleteUser deletes a disabled user. The last active admin cannot be disabled, so one is always left.
+func (p *Postgres) DeleteUser(ctx context.Context, id string) error {
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+UPDATE users SET deleted_at = now(), password_hash = '' WHERE id = $1 AND disabled AND deleted_at IS NULL`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			if _, err := getUser(ctx, tx, id); err != nil {
+				return err
+			}
+			return ErrUserActive
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM project_members WHERE user_id = $1`, id)
+		return err
+	})
 }
 
 func (p *Postgres) UpdateUser(ctx context.Context, id string, update domain.UserUpdate) (domain.User, error) {
@@ -235,7 +271,7 @@ func (p *Postgres) UpdateUser(ctx context.Context, id string, update domain.User
 		}
 		if _, err := tx.Exec(ctx, `
 UPDATE users SET display_name = COALESCE($2, display_name), role = COALESCE($3, role), disabled = COALESCE($4, disabled)
-WHERE id = $1`, id, update.DisplayName, update.Role, update.Disabled); err != nil {
+WHERE id = $1 AND deleted_at IS NULL`, id, update.DisplayName, update.Role, update.Disabled); err != nil {
 			return err
 		}
 		if update.Disabled != nil && *update.Disabled {
@@ -281,9 +317,17 @@ func (p *Postgres) ListProjectSummaries(ctx context.Context) ([]domain.ProjectSu
 func listProjectSummaries(ctx context.Context, q queryer, id string) ([]domain.ProjectSummary, error) {
 	rows, err := q.Query(ctx, `
 SELECT p.id, p.name, p.description, p.created_at,
-  (SELECT count(*) FROM project_members m JOIN users u ON u.id = m.user_id WHERE m.project_id = p.id AND u.role = 'user'),
+  (SELECT count(*) FROM project_members m JOIN users u ON u.id = m.user_id WHERE m.project_id = p.id AND u.role = 'user' AND u.deleted_at IS NULL),
   (SELECT count(*) FROM virtual_machines v WHERE v.project_id = p.id),
-  (SELECT count(*) FROM containers c WHERE c.project_id = p.id)
+  (SELECT count(*) FROM containers c WHERE c.project_id = p.id),
+  (SELECT COALESCE(sum(v.cpu), 0) * 1000 FROM virtual_machines v WHERE v.project_id = p.id)
+    + (SELECT COALESCE(sum(c.cpu_millis), 0) FROM containers c WHERE c.project_id = p.id)::bigint,
+  ((SELECT COALESCE(sum(v.memory_bytes), 0) FROM virtual_machines v WHERE v.project_id = p.id)
+    + (SELECT COALESCE(sum(c.memory_bytes), 0) FROM containers c WHERE c.project_id = p.id))::bigint,
+  ((SELECT COALESCE(sum(v.root_disk_bytes), 0) FROM virtual_machines v WHERE v.project_id = p.id)
+    + (SELECT COALESCE(sum(d.size_bytes), 0) FROM volumes d WHERE d.project_id = p.id))::bigint,
+  (SELECT count(*) FROM snapshots s WHERE s.project_id = p.id),
+  (SELECT count(*) FROM floating_ips f WHERE f.project_id = p.id)
 FROM projects p WHERE $1 = '' OR p.id = $1
 ORDER BY p.name, p.id`, id)
 	if err != nil {
@@ -291,7 +335,8 @@ ORDER BY p.name, p.id`, id)
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.ProjectSummary, error) {
 		var s domain.ProjectSummary
-		err := row.Scan(&s.ID, &s.Name, &s.Description, &s.CreatedAt, &s.MemberCount, &s.VMCount, &s.ContainerCount)
+		err := row.Scan(&s.ID, &s.Name, &s.Description, &s.CreatedAt, &s.MemberCount, &s.VMCount, &s.ContainerCount,
+			&s.CPUMillis, &s.MemoryBytes, &s.DiskBytes, &s.SnapshotCount, &s.FloatingIPCount)
 		return s, err
 	})
 }
@@ -325,12 +370,45 @@ func (p *Postgres) UpdateProject(ctx context.Context, id string, name, descripti
 	return p.GetProjectSummary(ctx, id)
 }
 
+// DeleteProject deletes an empty project. Otherwise the answer is ErrProjectInUse and what is in it: deleting the
+// rows with the project would leave the VMs and disks in the cluster with nobody to look after them.
+func (p *Postgres) DeleteProject(ctx context.Context, id string) (domain.ProjectContents, error) {
+	var c domain.ProjectContents
+	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		// Everything is recorded here before it is made in the cluster. With the project locked, a request that is
+		// making something either has its row counted below, or waits and then finds no project.
+		var locked string
+		if err := tx.QueryRow(ctx, `SELECT id FROM projects WHERE id = $1 FOR UPDATE`, id).Scan(&locked); err != nil {
+			return notFound(err)
+		}
+		// Subnets and security groups are in networks. A test fails when another table of a project is left out.
+		if err := tx.QueryRow(ctx, `
+SELECT (SELECT count(*) FROM virtual_machines WHERE project_id = $1),
+  (SELECT count(*) FROM containers WHERE project_id = $1),
+  (SELECT count(*) FROM volumes WHERE project_id = $1),
+  (SELECT count(*) FROM snapshots WHERE project_id = $1),
+  (SELECT count(*) FROM images WHERE project_id = $1),
+  (SELECT count(*) FROM networks WHERE project_id = $1),
+  (SELECT count(*) FROM load_balancers WHERE project_id = $1),
+  (SELECT count(*) FROM floating_ips WHERE project_id = $1)`, id).
+			Scan(&c.VMs, &c.Containers, &c.Volumes, &c.Snapshots, &c.Images, &c.Networks, &c.LoadBalancers, &c.FloatingIPs); err != nil {
+			return err
+		}
+		if c != (domain.ProjectContents{}) {
+			return ErrProjectInUse
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM projects WHERE id = $1`, id)
+		return err
+	})
+	return c, err
+}
+
 // ListProjectMembers leaves out admins, who use every project anyway.
 func (p *Postgres) ListProjectMembers(ctx context.Context, projectID string) ([]domain.ProjectMember, error) {
 	rows, err := p.pool.Query(ctx, `
 SELECT u.id, u.display_name, u.disabled, m.added_at
 FROM project_members m JOIN users u ON u.id = m.user_id
-WHERE m.project_id = $1 AND u.role = 'user' ORDER BY u.display_name, u.id`, projectID)
+WHERE m.project_id = $1 AND u.role = 'user' AND u.deleted_at IS NULL ORDER BY u.display_name, u.id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +426,7 @@ func (p *Postgres) AddProjectMembers(ctx context.Context, projectID string, user
 		var missing bool
 		if err := tx.QueryRow(ctx, `
 SELECT EXISTS (SELECT 1 FROM unnest($1::text[]) AS wanted (id)
-               WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = wanted.id AND u.role = 'user'))`, userIDs).Scan(&missing); err != nil {
+               WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = wanted.id AND u.role = 'user' AND u.deleted_at IS NULL))`, userIDs).Scan(&missing); err != nil {
 			return err
 		}
 		if missing {
