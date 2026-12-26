@@ -72,6 +72,10 @@ type Config struct {
 	KubernetesWorkerImage string
 	// SnapshotClass is the VolumeSnapshotClass volume snapshots use; empty uses the cluster's default.
 	SnapshotClass string
+	// ImageUploadMax is the largest image file an upload may register, in bytes; see ImageUploadMaxBytes.
+	ImageUploadMax string
+	// CDIUploadProxyURL is where uploaded image files go: CDI's upload proxy service.
+	CDIUploadProxyURL string
 }
 
 func Load() Config {
@@ -107,6 +111,8 @@ func Load() Config {
 		VMDNSServers:           env("FJORD_VM_DNS_SERVERS", ""),
 		KubeVirtDiskAccessMode: env("FJORD_KUBEVIRT_DISK_ACCESS_MODE", "ReadWriteOnce"),
 		SnapshotClass:          env("FJORD_SNAPSHOT_CLASS", ""),
+		ImageUploadMax:         env("FJORD_IMAGE_UPLOAD_MAX_BYTES", "1099511627776"),
+		CDIUploadProxyURL:      env("FJORD_CDI_UPLOAD_PROXY_URL", "https://cdi-uploadproxy.cdi.svc"),
 		ReservedCIDRs:          env("FJORD_RESERVED_CIDRS", "10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16"),
 	}
 }
@@ -249,4 +255,13 @@ func env(key string, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+// ImageUploadMaxBytes returns the largest image file an upload may register: 1 TiB unless set, as Glance.
+func (c Config) ImageUploadMaxBytes() (int64, error) {
+	n, err := strconv.ParseInt(c.ImageUploadMax, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("FJORD_IMAGE_UPLOAD_MAX_BYTES: a positive number of bytes, got %q", c.ImageUploadMax)
+	}
+	return n, nil
 }

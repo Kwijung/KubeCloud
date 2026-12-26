@@ -120,6 +120,13 @@ FJORD_VPC_DNS_ADDRESS=198.18.0.53
 # KubeVirt live-migrate VMs; the default is ReadWriteOnce. Draining a node migrates VMs only if KubeVirt's
 # eviction strategy is LiveMigrate.
 FJORD_KUBEVIRT_DISK_ACCESS_MODE=ReadWriteOnce
+# Image uploads: the largest file one may register (bytes, default 1 TiB), and CDI's upload proxy, whose
+# certificate is checked against the CA in ConfigMap cdi/cdi-uploadproxy-signer-bundle. The API does not check
+# the storage's free space before an upload: storage classes such as NFS report no capacity to Kubernetes. Keep
+# this limit well under the free space of the image storage class (deploy/kvirt sets 20 GiB). The nginx in
+# frontend/nginx.conf takes upload bodies up to 1 TiB; raise it too to go above that.
+FJORD_IMAGE_UPLOAD_MAX_BYTES=1099511627776
+FJORD_CDI_UPLOAD_PROXY_URL=https://cdi-uploadproxy.cdi.svc
 # HAProxy image that runs a load balancer. Set it when the nodes cannot pull from Docker Hub.
 FJORD_LOAD_BALANCER_IMAGE=docker.io/library/haproxy:3.4.10-alpine
 # Containers run as Kata pods: the RuntimeClass they use, and the namespace they are in. Without the
@@ -226,6 +233,16 @@ A starting API changes the database schema, and an older image may not run on th
 starts only after a backup is written to the volume `fjord-postgres-backup`; there is a daily one too. Postgres
 and the namespaces are not part of `deploy/kvirt`. The API reads the database password from the Secret
 `fjord-postgres`, which is only in the cluster.
+
+VMs that boot with UEFI (Windows ones, installed from an ISO or made from such an image) keep their firmware
+variables and TPM in a volume KubeVirt makes. KubeVirt needs a storage class for it in its own settings, which
+are not part of `deploy/kvirt`; without one, and without a default storage class, it refuses such a VM:
+
+```bash
+KUBEVIRT_VM_STATE_STORAGE_CLASS=kvirt ./scripts/install-kubevirt.sh   # sets it on a new or existing KubeVirt
+```
+
+The VM detail then says so for such a VM. The state volume belongs to the VM and goes when it is deleted.
 
 The API also does not start on a database without users unless the Secret `fjord-bootstrap-admin` has the first
 admin's password (10 characters or more). Make it before the first deploy with accounts, also before a branch trial,

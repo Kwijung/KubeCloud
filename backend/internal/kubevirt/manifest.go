@@ -15,6 +15,17 @@ type Resources struct {
 	VirtualMachine map[string]any
 	// FirstBoot is the Secret with what cloud-init sets up in the VM, its password included; nil without any.
 	FirstBoot map[string]any
+	// CDROMs are the DataVolumes of an ISO install's CD-ROMs, cloned from the ISOs' caches; made before the VM.
+	CDROMs []map[string]any
+}
+
+// CDROMName names the DataVolume in a VM's CD-ROM: 0 holds the install ISO, 1 the driver ISO.
+func CDROMName(vmID string, index int) string {
+	return fmt.Sprintf("%s-cdrom-%d", vmID, index)
+}
+
+func cdromDiskName(index int) string {
+	return fmt.Sprintf("cdrom-%d", index)
 }
 
 func BuildResources(namespace string, storageClassName string, plan domain.VirtualMachineProvisioningPlan) Resources {
@@ -30,7 +41,7 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 			"labels":    labels(plan),
 		},
 		"spec": map[string]any{
-			"source": rootDiskSource(namespace, plan.Image),
+			"source": rootDiskSource(namespace, plan),
 			"pvc": map[string]any{
 				"accessModes": []any{"ReadWriteOnce"},
 				"resources": map[string]any{
@@ -101,7 +112,7 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 		}
 	}
 	var firstBoot map[string]any
-	if plan.CloudInit != nil {
+	if plan.CloudInit != nil && plan.InstallISO == nil {
 		firstBoot = map[string]any{
 			"apiVersion": "v1",
 			"kind":       "Secret",
@@ -116,6 +127,29 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 		}
 		applyCloudInit(vm, firstBoot)
 	}
+	var cdroms []map[string]any
+	if plan.InstallISO != nil {
+		// The blank root disk boots first, so a finished install starts from it; until then the installer starts.
+		spec := templateSpec(vm)
+		devices := spec["domain"].(map[string]any)["devices"].(map[string]any)
+		devices["disks"].([]any)[0].(map[string]any)["bootOrder"] = int64(1)
+		for index, iso := range []*domain.Image{plan.InstallISO, plan.DriverISO} {
+			if iso == nil {
+				continue
+			}
+			disk := map[string]any{"name": cdromDiskName(index), "cdrom": map[string]any{"bus": "sata"}}
+			if index == 0 {
+				disk["bootOrder"] = int64(2)
+			}
+			devices["disks"] = append(devices["disks"].([]any), disk)
+			spec["volumes"] = append(spec["volumes"].([]any), map[string]any{
+				"name":       cdromDiskName(index),
+				"dataVolume": map[string]any{"name": CDROMName(vmName, index)},
+			})
+			cdroms = append(cdroms, buildCDROMDataVolume(namespace, storageClassName, plan, index, *iso))
+		}
+	}
+	applyFirmware(vm, plan.VirtualMachine.Firmware, plan.VirtualMachine.OSType)
 	for _, v := range plan.Volumes {
 		AttachVolumeToSpec(vm, v)
 	}
@@ -123,8 +157,78 @@ func BuildResources(namespace string, storageClassName string, plan domain.Virtu
 	return Resources{
 		DataVolume:     dataVolume,
 		VirtualMachine: vm,
+		CDROMs:         cdroms,
 		FirstBoot:      firstBoot,
 	}
+}
+
+// buildCDROMDataVolume clones an ISO's cache into a CD-ROM of the VM, as large as the cache, since a clone
+// cannot be smaller than its source.
+func buildCDROMDataVolume(namespace, storageClassName string, plan domain.VirtualMachineProvisioningPlan, index int, iso domain.Image) map[string]any {
+	return map[string]any{
+		"apiVersion": "cdi.kubevirt.io/v1beta1",
+		"kind":       "DataVolume",
+		"metadata": map[string]any{
+			"name":      CDROMName(plan.VirtualMachine.ID, index),
+			"namespace": namespace,
+			"labels":    labels(plan),
+		},
+		"spec": map[string]any{
+			"source": map[string]any{"pvc": map[string]any{"namespace": namespace, "name": iso.CacheVolume}},
+			"pvc": map[string]any{
+				"accessModes":      []any{"ReadWriteOnce"},
+				"resources":        map[string]any{"requests": map[string]any{"storage": formatBytes(imageCacheBytes(iso))}},
+				"storageClassName": storageClassName,
+			},
+		},
+	}
+}
+
+// applyFirmware sets what a VM boots with. UEFI boots with Secure Boot and SMM, and keeps its variables and TPM
+// between boots (KubeVirt needs vmStateStorageClass for that). Windows gets the Hyper-V features and clock of
+// KubeVirt's Windows preferences (common-instancetypes acc0bf2 preferences/components/hyperv/hyperv.yaml), a
+// tablet so the pointer follows the screen console, and an hour to shut down, since it installs updates then.
+func applyFirmware(vm map[string]any, firmware, osType string) {
+	spec := templateSpec(vm)
+	d := spec["domain"].(map[string]any)
+	devices := d["devices"].(map[string]any)
+	if firmware == domain.FirmwareEFI {
+		d["firmware"] = map[string]any{"bootloader": map[string]any{"efi": map[string]any{"secureBoot": true, "persistent": true}}}
+		d["features"] = map[string]any{"smm": map[string]any{"enabled": true}}
+		devices["tpm"] = map[string]any{"persistent": true}
+	}
+	if osType != "windows" {
+		return
+	}
+	features, _ := d["features"].(map[string]any)
+	if features == nil {
+		features = map[string]any{}
+		d["features"] = features
+	}
+	features["acpi"], features["apic"] = map[string]any{}, map[string]any{}
+	on := map[string]any{}
+	features["hyperv"] = map[string]any{"relaxed": on, "vapic": on, "vpindex": on, "spinlocks": map[string]any{"spinlocks": int64(8191)},
+		"synic": on, "synictimer": map[string]any{"direct": on}, "tlbflush": on, "frequencies": on, "reenlightenment": on, "ipi": on,
+		"runtime": on, "reset": on}
+	d["clock"] = map[string]any{
+		"utc": map[string]any{},
+		"timer": map[string]any{
+			"hpet":   map[string]any{"present": false},
+			"pit":    map[string]any{"tickPolicy": "delay"},
+			"rtc":    map[string]any{"tickPolicy": "catchup"},
+			"hyperv": map[string]any{},
+		},
+	}
+	devices["inputs"] = []any{map[string]any{"name": "tablet", "type": "tablet", "bus": "usb"}}
+	spec["terminationGracePeriodSeconds"] = int64(3600)
+}
+
+// imageCacheBytes is the size the image's cache volume was made with (BuildImageCacheDataVolume).
+func imageCacheBytes(image domain.Image) int64 {
+	if image.MinRootDiskBytes != nil {
+		return domain.ImageCacheBytes(*image.MinRootDiskBytes)
+	}
+	return int64(1) << 30
 }
 
 // applyCloudInit gives the VM a disk with the user data of a Secret. In the VM itself everybody who may read VMs
@@ -243,7 +347,11 @@ func applyDNSServers(vm map[string]any, servers []string, search ...string) {
 }
 
 // rootDiskSource clones the image's cache when it is ready and downloads the image URL otherwise.
-func rootDiskSource(namespace string, image domain.Image) map[string]any {
+func rootDiskSource(namespace string, plan domain.VirtualMachineProvisioningPlan) map[string]any {
+	if plan.InstallISO != nil {
+		return map[string]any{"blank": map[string]any{}}
+	}
+	image := plan.Image
 	if image.CacheStatus == domain.ImageCacheReady && image.CacheVolume != "" {
 		return map[string]any{"pvc": map[string]any{"namespace": namespace, "name": image.CacheVolume}}
 	}

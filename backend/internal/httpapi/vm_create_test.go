@@ -24,6 +24,7 @@ type recordingProvisioner struct {
 	reverts      revertCalls
 	dnsCalls     []string
 	roots        rootCalls
+	ejected      []string // vmID@cdrom index
 }
 
 func (p *recordingProvisioner) CreateVirtualMachine(_ context.Context, plan domain.VirtualMachineProvisioningPlan) error {
@@ -255,6 +256,7 @@ func TestCreateVirtualMachineMapsCatalogErrors(t *testing.T) {
 		wantCode   string
 	}{
 		{"unknown image", `{"name":"web-1","imageId":"missing","machineTypeId":"small"}`, http.StatusBadRequest, "INVALID_IMAGE"},
+		{"install iso", `{"name":"web-1","imageId":"alpine-iso","machineTypeId":"small"}`, http.StatusBadRequest, "IMAGE_IS_ISO"},
 		{"image not ready", `{"name":"web-1","imageId":"importing","machineTypeId":"small"}`, http.StatusConflict, "IMAGE_NOT_READY"},
 		{"unknown machine type", `{"name":"web-1","imageId":"platform-cirros","machineTypeId":"missing"}`, http.StatusBadRequest, "INVALID_MACHINE_TYPE"},
 		{"machine type disk too small", `{"name":"web-1","imageId":"platform-cirros","machineTypeId":"tiny"}`, http.StatusBadRequest, "MACHINE_TYPE_DISK_TOO_SMALL"},

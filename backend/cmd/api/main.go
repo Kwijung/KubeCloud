@@ -58,8 +58,17 @@ func main() {
 		if err != nil {
 			log.Fatalf("kubevirt boot log reader setup failed: %v", err)
 		}
+		uploader, err := kubevirt.NewDynamicUploader(cfg.KubeVirtNamespace, cfg.KubeconfigPath, cfg.CDIUploadProxyURL)
+		if err != nil {
+			log.Fatalf("image uploader setup failed: %v", err)
+		}
+		uploadMaxBytes, err := cfg.ImageUploadMaxBytes()
+		if err != nil {
+			log.Fatalf("config: %v", err)
+		}
+		uploads := httpapi.NewUploadTable()
 		imageCache := kubevirt.NewImageCache(cfg.KubeVirtNamespace, cfg.KubeVirtStorageClassName, cfg.KubeVirtDiskAccessMode, applier, statusReader, db,
-			httpapi.NewImageSnapshotSource(db, statusReader))
+			httpapi.NewImageSnapshotSource(db, statusReader)).WithUploads(uploads, time.Now())
 		go imageCache.Run(context.Background(), 15*time.Second)
 		provisioner := kubevirt.NewProvisioner(cfg.KubeVirtNamespace, cfg.KubeVirtStorageClassName, applier)
 		vmDNSServers, err := cfg.VMDNSServerList()
@@ -74,15 +83,18 @@ func main() {
 		provisioner.SetDiskAccessMode(diskAccessMode)
 		provisioner.SetSnapshotClass(cfg.SnapshotClass)
 		deps := httpapi.Dependencies{
-			Version:         cfg.Version,
-			Store:           db,
-			Provisioner:     provisioner,
-			StatusReader:    statusReader,
-			ConsoleStreamer: consoleStreamer,
-			ReservedCIDRs:   reservedCIDRs,
-			ImageProber:     prober,
-			BootLogReader:   bootLogReader,
-			ImageCache:      imageCache,
+			Version:             cfg.Version,
+			Store:               db,
+			Provisioner:         provisioner,
+			StatusReader:        statusReader,
+			ConsoleStreamer:     consoleStreamer,
+			ReservedCIDRs:       reservedCIDRs,
+			ImageProber:         prober,
+			BootLogReader:       bootLogReader,
+			ImageCache:          imageCache,
+			ImageUploader:       uploader,
+			ImageUploads:        uploads,
+			ImageUploadMaxBytes: uploadMaxBytes,
 			// The status reader also works out volumes' status.
 			VolumeStateReader: statusReader,
 			// And snapshots'; /api/v1/health reports whether the cluster serves them.
