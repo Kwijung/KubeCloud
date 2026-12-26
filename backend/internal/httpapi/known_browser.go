@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,30 +24,39 @@ const (
 
 // signBrowser signs with the hash of the user's password. That is a secret of the server with a random salt in it, so
 // no other key is needed, and a new password ends the cookies from before.
-func signBrowser(userID, passwordHash, nonce string) string {
+func signBrowser(userID, passwordHash, nonce, until string) string {
 	mac := hmac.New(sha256.New, []byte(passwordHash))
-	mac.Write([]byte("fjord known browser\n" + userID + "\n" + nonce))
+	mac.Write([]byte("fjord known browser\n" + userID + "\n" + nonce + "\n" + until))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func browserValue(userID, passwordHash, nonce string, until time.Time) string {
+	end := strconv.FormatInt(until.Unix(), 10)
+	return nonce + "." + end + "." + signBrowser(userID, passwordHash, nonce, end)
 }
 
 // rememberBrowser lets the browser be known as one the user has logged in with.
 func (a *accounts) rememberBrowser(w http.ResponseWriter, userID, passwordHash string) {
-	nonce := rand.Text()
-	cookie := a.cookie(nonce + "." + signBrowser(userID, passwordHash, nonce))
+	cookie := a.cookie(browserValue(userID, passwordHash, rand.Text(), a.options.Now().Add(browserIsKnown)))
 	cookie.Name, cookie.Path, cookie.MaxAge = browserCookie, browserAuthPath, int(browserIsKnown/time.Second)
 	http.SetCookie(w, cookie)
 }
 
 // knownBrowser returns what a browser's failed logins are counted under, or "" when the user has not logged in with it
-// or has another password since.
-func knownBrowser(r *http.Request, userID, passwordHash string) string {
-	cookie, err := r.Cookie(browserCookie)
-	if err != nil || passwordHash == "" {
-		return ""
+// or has another password since. There may be more than one cookie, as others on the same host can add theirs.
+func (a *accounts) knownBrowser(r *http.Request, userID, passwordHash string) string {
+	if passwordHash == "" {
+		return "" // no such user, and anybody could sign with an empty key
 	}
-	nonce, signature, _ := strings.Cut(cookie.Value, ".")
-	if !hmac.Equal([]byte(signature), []byte(signBrowser(userID, passwordHash, nonce))) {
-		return ""
+	cookies := r.CookiesNamed(browserCookie)
+	for _, cookie := range cookies[:min(len(cookies), 5)] {
+		parts := strings.Split(cookie.Value, ".")
+		if len(parts) != 3 || !hmac.Equal([]byte(parts[2]), []byte(signBrowser(userID, passwordHash, parts[0], parts[1]))) {
+			continue
+		}
+		if until, err := strconv.ParseInt(parts[1], 10, 64); err == nil && a.options.Now().Unix() < until {
+			return "browser " + parts[0] // no user ID has a space
+		}
 	}
-	return "browser " + nonce // no user ID has a space
+	return ""
 }

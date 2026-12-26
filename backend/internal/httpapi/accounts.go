@@ -325,7 +325,7 @@ func (a *accounts) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A known browser that has used up its own tries is like any other.
-	count := knownBrowser(r, request.ID, hash)
+	count := a.knownBrowser(r, request.ID, hash)
 	if count == "" || !a.lock.try(count) {
 		count = request.ID
 		if !a.lock.try(count) {

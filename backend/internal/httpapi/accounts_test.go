@@ -519,6 +519,63 @@ func TestOthersCannotLockOutAKnownBrowser(t *testing.T) {
 	a.want(a.loginFrom(map[string]string{browserCookie: mine[browserCookie]}, "nobody", testPassword), 429, "LOGIN_LOCKED")
 }
 
+// Without a user there is no hash to sign with, and a cookie signed with an empty one must not give new tries: that
+// would tell that there is no such user.
+func TestNoKnownBrowserOfNobody(t *testing.T) {
+	a := newAccountTest(t, reached, AccountOptions{})
+	try := func(i int) *httptest.ResponseRecorder {
+		forged := browserValue("nobody", "", fmt.Sprintf("nonce%d", i), time.Now().Add(time.Hour))
+		return a.loginFrom(map[string]string{browserCookie: forged}, "nobody", testPassword)
+	}
+	for i := range 10 {
+		a.want(try(i), 401, "LOGIN_FAILED")
+	}
+	a.want(try(10), 429, "LOGIN_LOCKED")
+}
+
+func TestKnownBrowsersAreCountedApart(t *testing.T) {
+	a := newAccountTest(t, reached, AccountOptions{})
+	one, two := map[string]string{}, map[string]string{}
+	a.loginFrom(one, "member", testPassword)
+	a.loginFrom(two, "member", testPassword)
+	for range 20 {
+		a.want(a.loginFrom(one, "member", "wrong password"), 401, "LOGIN_FAILED")
+	}
+	a.want(a.loginFrom(one, "member", testPassword), 429, "LOGIN_LOCKED")
+	if w := a.loginFrom(two, "member", testPassword); w.Code != 200 {
+		t.Errorf("the other browser: %d", w.Code)
+	}
+}
+
+func TestKnownBrowserCookies(t *testing.T) {
+	now := time.Now()
+	a := newAccountTest(t, reached, AccountOptions{Now: func() time.Time { return now }})
+	mine := map[string]string{}
+	a.loginFrom(mine, "member", testPassword)
+	lock := func() {
+		for range 10 {
+			a.want(a.login("member", "wrong password"), 401, "LOGIN_FAILED")
+		}
+	}
+	login := func(cookies string) *httptest.ResponseRecorder {
+		return a.send("", "POST", "/api/v1/auth/login", `{"id":"member","password":"`+testPassword+`"}`, "Cookie", cookies)
+	}
+	lock()
+	good := browserCookie + "=" + mine[browserCookie]
+	if w := login(browserCookie + "=planted; " + good); w.Code != 200 {
+		t.Errorf("with a planted cookie before the real one: %d", w.Code)
+	}
+	now = now.Add(browserIsKnown + time.Second)
+	lock()
+	a.want(login(good), 429, "LOGIN_LOCKED") // kept for longer than it is good for
+
+	for _, w := range []*httptest.ResponseRecorder{a.login("gone", testPassword), a.login("outsider", "wrong password")} {
+		if w.Code != 401 || len(w.Result().Cookies()) != 0 {
+			t.Errorf("a failed login: %d, cookies %v", w.Code, w.Result().Cookies())
+		}
+	}
+}
+
 func TestKnownBrowserHasALimitToo(t *testing.T) {
 	a := newAccountTest(t, reached, AccountOptions{})
 	mine := map[string]string{}
