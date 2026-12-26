@@ -1,0 +1,12 @@
+# Clone volumes of the kvirt storage class by copying them (CDI "host-assisted"), never through a snapshot.
+# With a snapshot class installed CDI clones a volume as large as the new disk through a snapshot, and
+# csi-driver-nfs v4.13.3 restores it at the snapshot's archive size (about 30 MB for a CirrOS root disk), which
+# CDI then has to grow; the class cannot grow volumes, so the clone fails. A VM made from an image whose
+# cache is as large as its root disk failed this way (2026-12-26). CDI takes spec.cloneStrategy as it is
+# (containerized-data-importer pkg/controller/storageprofile-controller.go reconcileCloneStrategy).
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: StorageProfile
+metadata:
+  name: kvirt
+spec:
+  cloneStrategy: copy

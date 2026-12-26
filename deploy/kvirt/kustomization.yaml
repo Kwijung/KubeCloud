@@ -13,6 +13,7 @@ resources:
   - ../dev
   - backup.yaml
   - containers.yaml
+  - storageprofile.yaml
 images:
   - name: localhost/fjord-api
     newName: ghcr.io/vldskj/fjord-api

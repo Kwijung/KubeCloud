@@ -97,18 +97,28 @@ func createRootDiskSnapshot(w http.ResponseWriter, r *http.Request, store Store,
 		return
 	}
 	defer unlock()
+	s, ok := takeRootDiskSnapshot(w, r, store, provisioner, reader, projectID, name, vmID)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"data": withSnapshotState(r.Context(), store, reader, []domain.Snapshot{s})[0]})
+}
+
+// takeRootDiskSnapshot snapshots a stopped VM's root disk, or writes why not and returns false. A snapshot the
+// cluster refuses is removed again. The caller holds the VM's lock.
+func takeRootDiskSnapshot(w http.ResponseWriter, r *http.Request, store Store, provisioner Provisioner, reader SnapshotStateReader, projectID, name, vmID string) (domain.Snapshot, bool) {
 	vm, err := store.GetVirtualMachine(r.Context(), projectID, vmID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
-		return
+		return domain.Snapshot{}, false
 	}
 	if !refuseWhileVMReverting(w, vm) || !refuseUnlessHalted(w, r, reader, vm) || !refuseUnlessRootDiskReady(w, r, reader, vm) {
-		return
+		return domain.Snapshot{}, false
 	}
 	s, err := store.CreateRootDiskSnapshot(r.Context(), projectID, name, vm)
 	if err != nil {
 		writeSnapshotError(w, err)
-		return
+		return domain.Snapshot{}, false
 	}
 	if err := provisioner.CreateSnapshot(r.Context(), s); err != nil {
 		log.Printf("provision snapshot %s: %v", s.ID, err)
@@ -116,9 +126,9 @@ func createRootDiskSnapshot(w http.ResponseWriter, r *http.Request, store Store,
 			log.Printf("roll back snapshot %s: %v", s.ID, derr)
 		}
 		writeError(w, http.StatusBadGateway, "SNAPSHOT_PROVISION_FAILED", "failed to create the snapshot in the cluster")
-		return
+		return domain.Snapshot{}, false
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"data": withSnapshotState(r.Context(), store, reader, []domain.Snapshot{s})[0]})
+	return s, true
 }
 
 // registerVMRevertRoutes serves reverting a stopped VM's root disk to one of its snapshots, the way volumes

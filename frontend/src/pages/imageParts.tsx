@@ -131,6 +131,14 @@ export function ImageTable({
   };
 }) {
   const { t, statusText } = useI18n();
+  // While importing, how far it is, when the cluster says.
+  const statusLabel = (image: Image) =>
+    image.status === "Importing" && image.progress != null
+      ? fill(image.sourceKind === "snapshot" ? t.imgMakingPct : t.imgImportingPct, { n: image.progress })
+      : statusText(image.status);
+  const sourceKindText = (image: Image) =>
+    image.sourceKind === "snapshot" ? t.imgSourceSnapshot : image.sourceKind === "upload" ? t.imgSourceUpload : t.imgSourceUrl;
+  const sourceText = (image: Image) => (image.sourceKind === "url" ? image.sourceUrl : image.sourceName ?? "");
   if (loading) {
     return <Empty title={<Spinner label={t.loading} />} />;
   }
@@ -156,11 +164,12 @@ export function ImageTable({
               </th>
             )}
             <th>{t.name}</th>
-            <th>{t.status}</th>
             <th>{t.imgOs}</th>
-            <th>{t.imgSize}</th>
-            <th>{t.imgMinDisk}</th>
+            <th>{t.imgFormat}</th>
+            <th>{t.imgInCluster}</th>
+            <th className="num">{t.imgSize}</th>
             {usageLabel && <th className="num">{usageLabel}</th>}
+            <th>{t.imgSource}</th>
           </tr>
         </thead>
         <tbody>
@@ -178,17 +187,14 @@ export function ImageTable({
                   />
                 </td>
               )}
-              <td>
-                <div className="cell-main">
-                  <span>{image.name}</span>
-                  <span className="cell-sub">{image.sourceUrl}</span>
-                </div>
-              </td>
+              <td>{image.name}</td>
+              <td>{image.osType}</td>
+              <td>{image.format === "iso" ? t.imgFormatIso : t.imgFormatDisk}</td>
               <td>
                 <div className="cell-main">
                   <span>
                     <Badge tone={statusTone(image.status)} dot>
-                      {statusText(image.status)}
+                      {statusLabel(image)}
                     </Badge>
                   </span>
                   {image.status === "Failed" && image.statusMessage && (
@@ -198,10 +204,11 @@ export function ImageTable({
                   )}
                 </div>
               </td>
-              <td>{image.osType}</td>
-              <td>{image.virtualSizeBytes ? formatBytes(image.virtualSizeBytes) : <span className="muted">{t.imgSizeUnknown}</span>}</td>
-              <td>{image.minRootDiskBytes ? formatBytes(image.minRootDiskBytes) : "—"}</td>
+              <td className="num">{image.virtualSizeBytes ? formatBytes(image.virtualSizeBytes) : <span className="muted">{t.imgSizeUnknown}</span>}</td>
               {usageLabel && <td className="num">{usage?.(image)}</td>}
+              <td className="cell-sub" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={sourceText(image)}>
+                <strong>{sourceKindText(image)}</strong> {sourceText(image)}
+              </td>
             </tr>
           ))}
         </tbody>

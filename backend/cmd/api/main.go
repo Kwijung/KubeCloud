@@ -54,7 +54,8 @@ func main() {
 		if err != nil {
 			log.Fatalf("kubevirt boot log reader setup failed: %v", err)
 		}
-		imageCache := kubevirt.NewImageCache(cfg.KubeVirtNamespace, cfg.KubeVirtStorageClassName, cfg.KubeVirtDiskAccessMode, applier, statusReader, db)
+		imageCache := kubevirt.NewImageCache(cfg.KubeVirtNamespace, cfg.KubeVirtStorageClassName, cfg.KubeVirtDiskAccessMode, applier, statusReader, db,
+			httpapi.NewImageSnapshotSource(db, statusReader))
 		go imageCache.Run(context.Background(), 15*time.Second)
 		provisioner := kubevirt.NewProvisioner(cfg.KubeVirtNamespace, cfg.KubeVirtStorageClassName, applier)
 		vmDNSServers, err := cfg.VMDNSServerList()

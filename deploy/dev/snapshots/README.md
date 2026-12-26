@@ -33,7 +33,19 @@ kubectl apply -f deploy/dev/snapshots/volumesnapshotclass.yaml
 
 To use another class, set `FJORD_SNAPSHOT_CLASS` on the fjord-api deployment.
 
-## 3. fjord-api permissions
+## 3. Clone by copying
+
+Once a snapshot class exists CDI clones a volume through a snapshot when the source is at least as large
+as the new volume. csi-driver-nfs restores such a snapshot at its archive size and the `kvirt` class
+cannot grow volumes, so that clone fails (2026-12-26: a VM made from an image whose cache was as large as
+the VM's root disk). Tell CDI to copy instead; on the kvirt cluster `deploy/kvirt/storageprofile.yaml`
+does it. The StorageProfile is named after the storage class:
+
+```bash
+kubectl patch storageprofile kvirt --type=merge -p '{"spec":{"cloneStrategy":"copy"}}'
+```
+
+## 4. fjord-api permissions
 
 `deploy/dev/fjord.yaml` grants the API `volumesnapshots` get/list/watch/create/delete in
 `snapshot.storage.k8s.io`. Restoring uses the `datavolumes/source` permission it already has.

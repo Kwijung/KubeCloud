@@ -225,3 +225,27 @@ func TestRuntimeDetailWithoutVMI(t *testing.T) {
 		t.Fatalf("unexpected detail for a stopped VM: %#v", detail)
 	}
 }
+
+// KubeVirt reports ErrorPvcNotFound while the root disk's DataVolume has no volume yet (kubevirt v1.9.1
+// pkg/virt-controller/watch/vmi/datavolumes.go:130), as when a VM clones an image cache that is still coming.
+func TestRuntimeStatusKeepsImportingWhileTheRootDiskVolumeIsComing(t *testing.T) {
+	status := runtimeStatus(
+		objectWithStatus("VirtualMachine", "ErrorPvcNotFound", ""),
+		nil,
+		objectWithStatus("DataVolume", "", ""),
+	)
+	if status != "Importing" {
+		t.Fatalf("expected Importing, got %q", status)
+	}
+}
+
+func TestRuntimeStatusFailsWhenAFinishedRootDiskVolumeIsGone(t *testing.T) {
+	status := runtimeStatus(
+		objectWithStatus("VirtualMachine", "ErrorPvcNotFound", ""),
+		nil,
+		objectWithStatus("DataVolume", "Succeeded", ""),
+	)
+	if status != "Failed" {
+		t.Fatalf("expected Failed, got %q", status)
+	}
+}
