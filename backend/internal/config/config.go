@@ -48,6 +48,9 @@ type Config struct {
 	// ReservedCIDRs is a comma-separated list of ranges VPC CIDRs must not overlap: the cluster's pod,
 	// service and kube-ovn internal ranges, plus the node network when NAT egress uses it.
 	ReservedCIDRs string
+	// ImageAllowedCIDRs is a comma-separated list of internal ranges image URLs may lead to. By default they may
+	// only lead to public addresses.
+	ImageAllowedCIDRs string
 	// VMDNSServers is a comma-separated list of DNS server IPs for VMs attached to a VPC subnet.
 	VMDNSServers string
 	// KubeVirtDiskAccessMode is the access mode of VM root disks: ReadWriteOnce or ReadWriteMany.
@@ -77,6 +80,7 @@ func Load() Config {
 		VPCDNSAddress:              env("FJORD_VPC_DNS_ADDRESS", "198.18.0.53"),
 		EgressBlockedCIDRs:         env("FJORD_EGRESS_BLOCKED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"),
 		FloatingIPRange:            env("FJORD_FLOATING_IP_RANGE", ""),
+		ImageAllowedCIDRs:          env("FJORD_IMAGE_ALLOWED_CIDRS", ""),
 		// Defaults: Cilium pod CIDR, Kubernetes service CIDR, kube-ovn default and join subnets.
 		VMDNSServers:           env("FJORD_VM_DNS_SERVERS", ""),
 		KubeVirtDiskAccessMode: env("FJORD_KUBEVIRT_DISK_ACCESS_MODE", "ReadWriteOnce"),
@@ -126,6 +130,11 @@ func (c Config) FloatingIPRanges() ([]domain.IPRange, error) {
 // ReservedPrefixes parses ReservedCIDRs.
 func (c Config) ReservedPrefixes() ([]netip.Prefix, error) {
 	return parsePrefixes("FJORD_RESERVED_CIDRS", c.ReservedCIDRs)
+}
+
+// ImageAllowedPrefixes parses ImageAllowedCIDRs.
+func (c Config) ImageAllowedPrefixes() ([]netip.Prefix, error) {
+	return parsePrefixes("FJORD_IMAGE_ALLOWED_CIDRS", c.ImageAllowedCIDRs)
 }
 
 func parsePrefixes(name string, list string) ([]netip.Prefix, error) {

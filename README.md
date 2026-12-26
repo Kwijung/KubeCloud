@@ -91,6 +91,9 @@ FJORD_OVN_EXTERNAL_NETWORK=ovn-vpc-external-network
 # Ranges a VPC CIDR must not overlap. The default covers the Cilium pod, service and kube-ovn
 # internal ranges; add the node network when NAT egress uses it.
 FJORD_RESERVED_CIDRS=10.244.0.0/16,10.96.0.0/12,10.16.0.0/16,100.64.0.0/16
+# Internal ranges image URLs may lead to, such as an image server's; by default only public addresses. The pods that
+# download images are held to the same by deploy/dev/image-import-policy.yaml, so add the range there too.
+FJORD_IMAGE_ALLOWED_CIDRS=
 # DNS servers for VMs on a VPC subnet. A VPC cannot reach the cluster DNS service, so set a resolver the
 # VPC can reach (through the NAT gateway for public subnets). Empty keeps the cluster DNS.
 FJORD_VM_DNS_SERVERS=10.0.0.2
@@ -209,6 +212,7 @@ manifests are in `deploy/dev`:
 ```bash
 kubectl apply -f deploy/dev/fjord-namespaces.yaml
 kubectl apply -f deploy/dev/postgres.yaml
+kubectl apply -f deploy/dev/image-import-policy.yaml
 ```
 
 On the control-plane VM, the backend can run against the cluster Postgres through

@@ -31,7 +31,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
-	prober := imageprobe.New()
+	imageAllowedCIDRs, err := cfg.ImageAllowedPrefixes()
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+	prober := imageprobe.New(reservedCIDRs, imageAllowedCIDRs)
 	go backfillImageSizes(db, prober)
 	handler := httpapi.NewRouterWithDependencies(httpapi.Dependencies{Version: cfg.Version, Store: db, ReservedCIDRs: reservedCIDRs, ImageProber: prober})
 	if cfg.KubeVirtEnabled {
