@@ -84,10 +84,14 @@ func (e *env) login(id, password string) (*http.Cookie, error) {
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK || len(resp.Cookies()) != 1 {
-		return nil, fmt.Errorf("%d: %s", resp.StatusCode, raw)
+	if resp.StatusCode == http.StatusOK {
+		for _, cookie := range resp.Cookies() {
+			if cookie.Name == "fjord_session" {
+				return cookie, nil
+			}
+		}
 	}
-	return resp.Cookies()[0], nil
+	return nil, fmt.Errorf("%d: %s", resp.StatusCode, raw)
 }
 
 // apiClient gives up on an API that does not answer, so that no test waits for ever. The slowest requests change
