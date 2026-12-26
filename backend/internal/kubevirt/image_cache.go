@@ -36,10 +36,7 @@ var (
 // when the VM starts. Nothing ever runs on the cache, so it asks CDI to bind its volume immediately even on
 // storage classes that wait for a consumer.
 func BuildImageCacheDataVolume(namespace, storageClassName, accessMode string, image domain.Image) map[string]any {
-	size := int64(1) << 30
-	if image.MinRootDiskBytes != nil {
-		size = domain.ImageCacheBytes(*image.MinRootDiskBytes)
-	}
+	size := imageCacheBytes(image)
 	if accessMode == "" {
 		accessMode = "ReadWriteOnce"
 	}
