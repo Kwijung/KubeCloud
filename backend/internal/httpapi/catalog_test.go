@@ -164,6 +164,8 @@ func (s *fakeCatalogStore) CreateVirtualMachine(_ context.Context, projectID str
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrImageNotFound
 	case input.ImageID == "importing":
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrImageNotReady
+	case input.ImageID == "alpine-iso":
+		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrImageIsISO
 	case input.MachineTypeID == "missing":
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrMachineTypeNotFound
 	case input.MachineTypeID == "tiny":

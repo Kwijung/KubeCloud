@@ -796,6 +796,8 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 				writeError(w, http.StatusConflict, "VM_NAME_TAKEN", "a virtual machine with this name already exists")
 			case errors.Is(err, storepkg.ErrImageNotFound):
 				writeError(w, http.StatusBadRequest, "INVALID_IMAGE", "imageId not found in this project")
+			case errors.Is(err, storepkg.ErrImageIsISO):
+				writeError(w, http.StatusBadRequest, "IMAGE_IS_ISO", "an install iso cannot be a virtual machine's disk")
 			case errors.Is(err, storepkg.ErrImageNotReady):
 				writeError(w, http.StatusConflict, "IMAGE_NOT_READY", "image has not finished importing")
 			case errors.Is(err, storepkg.ErrMachineTypeNotFound):

@@ -96,6 +96,16 @@ type CreateImageInput struct {
 	Firmware string
 }
 
+// CreateUploadImageInput registers an image whose file the browser uploads next. VirtualSizeBytes is read from
+// a qcow2 header, or is the file's size.
+type CreateUploadImageInput struct {
+	Name             string
+	OSType           string
+	Format           string // ImageFormatDisk (default) or ImageFormatISO
+	FileName         string
+	VirtualSizeBytes int64
+}
+
 // CreateSnapshotImageInput makes a project image from a root disk snapshot.
 type CreateSnapshotImageInput struct {
 	Name     string

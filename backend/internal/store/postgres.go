@@ -469,6 +469,9 @@ WHERE id = $1 AND (project_id = $2 OR scope = 'public')`, imageID, projectID).
 		return domain.VirtualMachineProvisioningPlan{}, err
 	}
 	setMinRootDisk(&image)
+	if image.Format == domain.ImageFormatISO {
+		return domain.VirtualMachineProvisioningPlan{}, fmt.Errorf("image %s: %w", image.ID, ErrImageIsISO)
+	}
 	if image.Status != "Ready" {
 		return domain.VirtualMachineProvisioningPlan{}, fmt.Errorf("image %s is %s: %w", image.ID, image.Status, ErrImageNotReady)
 	}
