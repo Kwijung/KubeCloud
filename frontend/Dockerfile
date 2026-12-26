@@ -8,6 +8,8 @@ ENV VITE_API_BASE_URL=""
 RUN npm run build
 
 FROM nginx:1.30-alpine
+# Fixes released since the image was made.
+RUN apk upgrade --no-cache
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY nginx-console.conf /etc/nginx/fjord/console.conf
 COPY nginx-tls.conf /etc/nginx/fjord/tls.conf
