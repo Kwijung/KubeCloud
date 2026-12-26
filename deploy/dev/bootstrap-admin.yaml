@@ -1,0 +1,10 @@
+# The first admin of a development cluster. Not in the kustomization: deploy/kvirt builds on it and has a password of
+# its own.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fjord-bootstrap-admin
+  namespace: fjord-system
+type: Opaque
+stringData:
+  password: fjord-admin
