@@ -215,6 +215,32 @@ func (a *DynamicApplier) DeleteAndWait(ctx context.Context, resource map[string]
 	}
 }
 
+func (a *DynamicApplier) WaitSubnetUnused(ctx context.Context, name string) error {
+	if a == nil || a.client == nil {
+		return fmt.Errorf("dynamic client is not configured")
+	}
+	for {
+		list, err := a.client.Resource(ovnIPs).List(ctx, v1.ListOptions{})
+		if err != nil {
+			return err
+		}
+		var left []string
+		for i := range list.Items {
+			if subnet, _, _ := unstructured.NestedString(list.Items[i].Object, "spec", "subnet"); subnet == name {
+				left = append(left, list.Items[i].GetName())
+			}
+		}
+		if len(left) == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("addresses still in use: %s: %w", strings.Join(left, ", "), ctx.Err())
+		case <-time.After(deletePollInterval):
+		}
+	}
+}
+
 func (a *DynamicApplier) ListFloatingIPs(ctx context.Context) ([]string, error) {
 	if a == nil || a.client == nil {
 		return nil, fmt.Errorf("dynamic client is not configured")
