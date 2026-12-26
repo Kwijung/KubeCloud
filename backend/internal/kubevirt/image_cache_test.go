@@ -371,3 +371,16 @@ func TestSnapshotImageFailsWhenItsSnapshotFailsDuringARefill(t *testing.T) {
 		t.Fatalf("%#v", got)
 	}
 }
+
+// CDI copies the target's labels and annotations to the temporary volumes of a snapshot clone
+// (tmp-pvc-<uid>, tmp-source-pvc-<uid>). They are not orphan caches: deleting them restarts the clone forever.
+func TestOrphanSweepLeavesCDITemporaryCloneVolumes(t *testing.T) {
+	image := snapshotImage("platform-web", "snap-1", "Importing", domain.ImageCacheImporting)
+	dv := cacheObject("cdi.kubevirt.io/v1beta1", "DataVolume", image.CacheVolume, "uid-dv", "snapshot:snap-1", map[string]any{"phase": "CloneInProgress"})
+	tmp := cacheObject("v1", "PersistentVolumeClaim", "tmp-pvc-0f05f62f", "uid-tmp", "snapshot:snap-1", nil)
+	tmpSource := cacheObject("v1", "PersistentVolumeClaim", "tmp-source-pvc-0f05f62f", "uid-tmp-source", "snapshot:snap-1", nil)
+	_, applier := reconcileSnapshotImages(t, fakeSnapshotSource{"snap-1": {exists: true, ready: true}}, []domain.Image{image}, dv, tmp, tmpSource)
+	if len(applier.deletedResources) != 0 {
+		t.Fatalf("deleted %v", applier.deletedResources)
+	}
+}

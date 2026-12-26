@@ -22,6 +22,8 @@ const (
 	imageIDAnnotation       = "fjord-cloud.io/image-id"
 	imageSourceAnnotation   = "fjord-cloud.io/source-url"
 	bindImmediateAnnotation = "cdi.kubevirt.io/storage.bind.immediate.requested"
+	// imageCacheVolumePrefix starts every cache volume's name (domain.ImageCacheVolumeName).
+	imageCacheVolumePrefix = "image-"
 )
 
 var (
@@ -362,7 +364,9 @@ func (c *ImageCache) sweepOrphans(ctx context.Context) error {
 			continue
 		}
 		for _, item := range list.Items {
-			if !owned[item.GetName()] {
+			// CDI copies a cache's labels to the temporary volumes of a clone (tmp-pvc-<uid>,
+			// tmp-source-pvc-<uid>); only volumes named as caches are ours to sweep.
+			if strings.HasPrefix(item.GetName(), imageCacheVolumePrefix) && !owned[item.GetName()] {
 				errs = append(errs, c.deleteVolume(ctx, item.GetName()))
 			}
 		}
