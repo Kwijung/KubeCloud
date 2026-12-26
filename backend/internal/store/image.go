@@ -23,6 +23,8 @@ var (
 	ErrImageFormatInvalid = errors.New("image format must be disk or iso")
 	// ErrImageIsISO is returned when a VM's disk would be made from an install ISO.
 	ErrImageIsISO = errors.New("an install iso cannot be a virtual machine's disk")
+	// ErrImageNotISO is returned when an install or driver ISO is a disk image.
+	ErrImageNotISO = errors.New("the image is not an iso")
 	// ErrImageFirmwareInvalid is returned for a firmware other than bios or efi.
 	ErrImageFirmwareInvalid = errors.New("image firmware must be bios or efi")
 )
@@ -107,7 +109,7 @@ RETURNING `+imageSelectColumns, id, projectID, input.Name, input.OSType, input.S
 // ListPublicImages returns the public images with how many VMs use each, across all projects.
 func (p *Postgres) ListPublicImages(ctx context.Context) ([]domain.Image, error) {
 	rows, err := p.pool.Query(ctx, `
-SELECT `+imageSelectColumns+`, (SELECT count(*) FROM virtual_machines v WHERE v.image_id = images.id)
+SELECT `+imageSelectColumns+`, (SELECT count(*) FROM virtual_machines v WHERE v.image_id = images.id OR v.driver_iso_image_id = images.id)
 FROM images
 WHERE scope = 'public'
 ORDER BY created_at DESC, name`)
@@ -141,7 +143,7 @@ func (p *Postgres) DeletePublicImage(ctx context.Context, imageID string) error 
 	if err := tx.QueryRow(ctx, `
 SELECT
   EXISTS (SELECT 1 FROM images WHERE scope = 'public' AND id = $1),
-  EXISTS (SELECT 1 FROM virtual_machines WHERE image_id = $1)`, imageID).Scan(&exists, &inUse); err != nil {
+  EXISTS (SELECT 1 FROM virtual_machines WHERE image_id = $1 OR driver_iso_image_id = $1)`, imageID).Scan(&exists, &inUse); err != nil {
 		return err
 	}
 	if !exists {
@@ -168,7 +170,7 @@ func (p *Postgres) DeleteImage(ctx context.Context, projectID string, imageID st
 	if err := tx.QueryRow(ctx, `
 SELECT
   EXISTS (SELECT 1 FROM images WHERE project_id = $1 AND id = $2),
-  EXISTS (SELECT 1 FROM virtual_machines WHERE image_id = $2)`, projectID, imageID).Scan(&exists, &inUse); err != nil {
+  EXISTS (SELECT 1 FROM virtual_machines WHERE image_id = $2 OR driver_iso_image_id = $2)`, projectID, imageID).Scan(&exists, &inUse); err != nil {
 		return err
 	}
 	if !exists {
@@ -420,12 +422,12 @@ func (p *Postgres) SetImageProgress(ctx context.Context, imageID string, progres
 	return err
 }
 
-// ImageFirmwareOfVM returns the OS type and firmware of the image a VM was made from.
+// ImageFirmwareOfVM returns the OS type and firmware a VM runs with, for an image made from it.
 func (p *Postgres) ImageFirmwareOfVM(ctx context.Context, projectID, vmID string) (string, string, error) {
 	var osType, firmware string
 	err := p.pool.QueryRow(ctx, `
-SELECT i.os_type, i.firmware
-FROM virtual_machines v JOIN images i ON i.id = v.image_id
-WHERE v.project_id = $1 AND v.id = $2`, projectID, vmID).Scan(&osType, &firmware)
+SELECT os_type, firmware
+FROM virtual_machines
+WHERE project_id = $1 AND id = $2`, projectID, vmID).Scan(&osType, &firmware)
 	return osType, firmware, err
 }
