@@ -68,16 +68,25 @@ func oneKubernetesCluster(ctx context.Context, q querier, where string, args ...
 	if len(found) == 0 {
 		return domain.KubernetesCluster{}, ErrNotFound
 	}
-	return found[0], nil
+	err = addKubernetesWorkers(ctx, q, found)
+	return found[0], err
 }
 
 func (p *Postgres) ListKubernetesClusters(ctx context.Context, projectID string) ([]domain.KubernetesCluster, error) {
-	return queryAll(ctx, p.pool, scanKubernetesCluster, kubernetesClusterSelect+`WHERE k.project_id = $1 ORDER BY k.created_at, k.id`, projectID)
+	return p.listKubernetesClusters(ctx, `WHERE k.project_id = $1 `, projectID)
 }
 
 // ListAllKubernetesClusters lists the clusters of all projects.
 func (p *Postgres) ListAllKubernetesClusters(ctx context.Context) ([]domain.KubernetesCluster, error) {
-	return queryAll(ctx, p.pool, scanKubernetesCluster, kubernetesClusterSelect+`ORDER BY k.created_at, k.id`)
+	return p.listKubernetesClusters(ctx, "")
+}
+
+func (p *Postgres) listKubernetesClusters(ctx context.Context, where string, args ...any) ([]domain.KubernetesCluster, error) {
+	clusters, err := queryAll(ctx, p.pool, scanKubernetesCluster, kubernetesClusterSelect+where+`ORDER BY k.created_at, k.id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	return clusters, addKubernetesWorkers(ctx, p.pool, clusters)
 }
 
 func (p *Postgres) GetKubernetesCluster(ctx context.Context, projectID, id string) (domain.KubernetesCluster, error) {

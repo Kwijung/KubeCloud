@@ -1,6 +1,9 @@
 package kubevirt
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // kubernetesWorkerScript turns a plain Ubuntu into a worker and joins it, at the first boot. It takes the version
@@ -130,14 +135,8 @@ type KubernetesWorker struct {
 	ProjectID string
 	Size      domain.MachineSize
 	Subnet    domain.Subnet
-	Image     domain.Image
-	// SecurityGroups holds the cluster's own group.
-	SecurityGroups []domain.SecurityGroupRef
-}
-
-// kubernetesWorkerResources are a worker's objects in the cluster. The Secret holds the first-boot configuration.
-type kubernetesWorkerResources struct {
-	Secret, DataVolume, VirtualMachine map[string]any
+	// VPCDNS is set when the VPC has a DNS server for the VM to ask.
+	VPCDNS bool
 }
 
 func kubernetesWorkerLabels(w KubernetesWorker) map[string]any {
@@ -151,34 +150,104 @@ func kubernetesWorkerLabels(w KubernetesWorker) map[string]any {
 }
 
 // buildKubernetesWorker builds a worker like any other VM, with labels of its own: those of a VM would show it to
-// the code that looks after users' VMs.
-func buildKubernetesWorker(namespace, storageClass string, w KubernetesWorker, userData string) kubernetesWorkerResources {
+// the code that looks after users' VMs. It has no security group, as rules a user changes could cut off its pods.
+func buildKubernetesWorker(namespace, storageClass, imageVolume string, w KubernetesWorker, userData string) Resources {
 	built := BuildResources(namespace, storageClass, domain.VirtualMachineProvisioningPlan{
 		VirtualMachine: domain.VirtualMachine{ID: w.ID, ProjectID: w.ProjectID, CPU: w.Size.CPU, MemoryBytes: w.Size.MemoryBytes, RootDiskBytes: w.Size.RootDiskBytes},
-		Image:          w.Image,
+		Image:          domain.Image{CacheStatus: domain.ImageCacheReady, CacheVolume: imageVolume},
 		Subnet:         &w.Subnet,
-		SecurityGroups: w.SecurityGroups,
+		VPCDNS:         w.VPCDNS,
 		CloudInit:      &domain.CloudInitConfig{},
 	})
-	built.DataVolume["metadata"].(map[string]any)["labels"] = kubernetesWorkerLabels(w)
-	built.VirtualMachine["metadata"].(map[string]any)["labels"] = kubernetesWorkerLabels(w)
-	template := built.VirtualMachine["spec"].(map[string]any)["template"].(map[string]any)
-	template["metadata"].(map[string]any)["labels"] = kubernetesWorkerLabels(w)
-	secret := w.ID + "-first-boot"
-	for _, volume := range template["spec"].(map[string]any)["volumes"].([]any) {
-		if v := volume.(map[string]any); v["cloudInitNoCloud"] != nil {
-			v["cloudInitNoCloud"] = map[string]any{"secretRef": map[string]any{"name": secret}}
+	for _, object := range []map[string]any{built.DataVolume, built.VirtualMachine, built.FirstBoot,
+		built.VirtualMachine["spec"].(map[string]any)["template"].(map[string]any)} {
+		object["metadata"].(map[string]any)["labels"] = kubernetesWorkerLabels(w)
+	}
+	built.FirstBoot["stringData"] = map[string]any{"userdata": userData}
+	return built
+}
+
+var kubernetesWorkerVMs = schema.GroupVersionResource{Group: "kubevirt.io", Version: "v1", Resource: "virtualmachines"}
+
+// KubernetesWorkers runs the workers' VMs.
+type KubernetesWorkers struct {
+	provisioner *Provisioner
+	reader      *StatusReader
+	imageURL    string
+}
+
+func NewKubernetesWorkers(provisioner *Provisioner, reader *StatusReader, imageURL string) *KubernetesWorkers {
+	return &KubernetesWorkers{provisioner: provisioner, reader: reader, imageURL: imageURL}
+}
+
+// imageVolume is named after the URL, so another image gets another volume.
+func (k *KubernetesWorkers) imageVolume() string {
+	hash := sha256.Sum256([]byte(k.imageURL))
+	return "fjord-kubernetes-worker-" + hex.EncodeToString(hash[:5])
+}
+
+// ImageReady downloads the workers' image into the cluster the first time it is asked, and says whether it is there.
+func (k *KubernetesWorkers) ImageReady(ctx context.Context) (bool, error) {
+	name := k.imageVolume()
+	dv, err := k.reader.get(ctx, dataVolumeGVR, name)
+	if err == nil {
+		return statusField(dv, "phase") == "Succeeded", nil
+	}
+	if !apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("read worker image: %w", err)
+	}
+	// CDI may remove a finished DataVolume and keep its volume.
+	pvc, err := k.reader.get(ctx, pvcGVR, name)
+	if err == nil {
+		return statusField(pvc, "phase") == "Bound", nil
+	}
+	if !apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("read worker image: %w", err)
+	}
+	size := int64(domain.MinKubernetesWorkerDiskBytes)
+	volume := BuildImageCacheDataVolume(k.provisioner.namespace, k.provisioner.storageClassName, k.provisioner.diskAccessMode, domain.Image{SourceURL: k.imageURL, MinRootDiskBytes: &size})
+	// Not an image cache: that code removes the ones no image owns.
+	volume["metadata"] = map[string]any{
+		"name":        name,
+		"namespace":   k.provisioner.namespace,
+		"labels":      map[string]any{"app.kubernetes.io/managed-by": "fjord", "app.kubernetes.io/component": "kubernetes-worker-image"},
+		"annotations": map[string]any{bindImmediateAnnotation: "true"},
+	}
+	volume["spec"].(map[string]any)["source"] = map[string]any{"http": map[string]any{"url": k.imageURL}}
+	if err := k.provisioner.applier.Apply(ctx, volume); err != nil {
+		return false, fmt.Errorf("download worker image: %w", err)
+	}
+	return false, nil
+}
+
+// Create makes a worker's VM, which joins its cluster at its first boot. ImageReady must have said yes.
+func (k *KubernetesWorkers) Create(ctx context.Context, w KubernetesWorker, join KubernetesWorkerJoin) error {
+	userData, err := buildKubernetesWorkerUserData(join)
+	if err != nil {
+		return err
+	}
+	return k.provisioner.create(ctx, buildKubernetesWorker(k.provisioner.namespace, k.provisioner.storageClassName, k.imageVolume(), w, userData), true, w.VPCDNS)
+}
+
+// Exists says whether a worker's VM and its disk are there.
+func (k *KubernetesWorkers) Exists(ctx context.Context, id string) (vm, disk bool, err error) {
+	has := func(gvr schema.GroupVersionResource, name string) (bool, error) {
+		_, err := k.reader.get(ctx, gvr, name)
+		if apierrors.IsNotFound(err) {
+			return false, nil
 		}
+		return err == nil, err
 	}
-	return kubernetesWorkerResources{
-		Secret: map[string]any{
-			"apiVersion": "v1",
-			"kind":       "Secret",
-			"metadata":   map[string]any{"name": secret, "namespace": namespace, "labels": kubernetesWorkerLabels(w)},
-			"type":       "Opaque",
-			"stringData": map[string]any{"userdata": userData},
-		},
-		DataVolume:     built.DataVolume,
-		VirtualMachine: built.VirtualMachine,
+	if vm, err = has(kubernetesWorkerVMs, id); err == nil {
+		disk, err = has(dataVolumeGVR, RootDiskName(id, 0))
 	}
+	if err != nil {
+		return false, false, fmt.Errorf("read worker %s: %w", id, err)
+	}
+	return vm, disk, nil
+}
+
+// Delete asks for a worker's VM and disk to go. Exists says when they have.
+func (k *KubernetesWorkers) Delete(ctx context.Context, id string) error {
+	return k.provisioner.DeleteVirtualMachine(ctx, domain.VirtualMachine{ID: id})
 }

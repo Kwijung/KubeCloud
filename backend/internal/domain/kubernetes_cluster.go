@@ -175,7 +175,9 @@ type KubernetesCluster struct {
 	MachineTypeID string      `json:"machineTypeId"`
 	WorkerSize    MachineSize `json:"workerSize"`
 	WorkerCount   int         `json:"workerCount"`
-	Status        string      `json:"status"`
+	// Workers are those there are, also ones that come or go.
+	Workers []KubernetesWorker `json:"workers"`
+	Status  string             `json:"status"`
 	// Message is the cluster's own wording in status Error.
 	Message   string    `json:"message"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -196,7 +198,9 @@ func (c *KubernetesCluster) SetState(state *KubernetesControlPlaneState) {
 	case state == nil || state.Version == "":
 	case !state.Ready:
 		c.Status, c.Message = KubernetesError, state.Message
-	case state.Version != c.Version:
+	case state.Version != c.Version || slices.ContainsFunc(c.Workers, func(w KubernetesWorker) bool {
+		return w.DeletingAt.IsZero() && w.Version != c.Version
+	}):
 		c.Status = KubernetesUpgrading
 	default:
 		c.Status = KubernetesRunning

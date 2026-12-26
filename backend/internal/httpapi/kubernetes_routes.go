@@ -27,6 +27,29 @@ type KubernetesControlPlanes interface {
 	Kubeconfig(ctx context.Context, id string) ([]byte, error)
 }
 
+// KubernetesTenants work inside users' clusters. Workers' IDs are the names of their nodes.
+type KubernetesTenants interface {
+	InstallNetwork(ctx context.Context, id string) error
+	// Nodes says for every node whether it is ready.
+	Nodes(ctx context.Context, id string) (map[string]bool, error)
+	// NewJoinToken returns a secret and the hash of the cluster's CA. The token replaces earlier ones of the worker.
+	NewJoinToken(ctx context.Context, id, worker string) (token, caHash string, err error)
+	DeleteJoinTokens(ctx context.Context, id, worker string) error
+	// Drain asks the pods of a node to leave and returns how many are still there.
+	Drain(ctx context.Context, id, node string) (int, error)
+	DeleteNode(ctx context.Context, id, node string) error
+}
+
+// KubernetesWorkers are the VMs of users' clusters.
+type KubernetesWorkers interface {
+	// ImageReady says whether VMs can be made; the first time it starts the download of their image.
+	ImageReady(ctx context.Context) (bool, error)
+	Create(ctx context.Context, w kubevirt.KubernetesWorker, join kubevirt.KubernetesWorkerJoin) error
+	Exists(ctx context.Context, id string) (vm, disk bool, err error)
+	// Delete asks for a VM and its disk to go. Exists says when they have.
+	Delete(ctx context.Context, id string) error
+}
+
 // KubernetesLinks lead from an address in a VPC to a control plane.
 type KubernetesLinks interface {
 	ReserveSubnetIP(ctx context.Context, ovnVPCName string, subnet domain.Subnet, ip string) error
@@ -45,12 +68,20 @@ type KubernetesStore interface {
 	// MarkKubernetesClusterDeleting comes before DeleteKubernetesCluster, which only removes the record.
 	MarkKubernetesClusterDeleting(ctx context.Context, projectID, id string) (domain.KubernetesCluster, error)
 	DeleteKubernetesCluster(ctx context.Context, id string) error
+
+	CreateKubernetesWorker(ctx context.Context, clusterID, version string) error
+	SetKubernetesWorkerNode(ctx context.Context, id string, joined, ready bool) error
+	// MarkKubernetesWorkerDeleting comes before DeleteKubernetesWorker, which only removes the record.
+	MarkKubernetesWorkerDeleting(ctx context.Context, id string) error
+	DeleteKubernetesWorker(ctx context.Context, id string) error
 }
 
 // Kubernetes is what users' clusters need. Without versions none can be made, and those there are stay.
 type Kubernetes struct {
 	Store         KubernetesStore
 	ControlPlanes KubernetesControlPlanes
+	Tenants       KubernetesTenants
+	Workers       KubernetesWorkers
 	Links         KubernetesLinks
 	Versions      []string
 	MaxClusters   int
@@ -411,6 +442,8 @@ type KubernetesSync struct {
 	// stuck says until when a deleted cluster is left alone, as its pod did not go in time. Only the loop uses it.
 	stuck      map[string]time.Time
 	stuckPause time.Duration
+	// networked has the clusters whose pod network was made. Only the loop uses it.
+	networked map[string]bool
 }
 
 // kubernetesStuckPause leaves the VPC to others between two waits for a pod on a dead node.
@@ -419,7 +452,7 @@ const kubernetesStuckPause = 30 * time.Second
 func newKubernetesSync(store Store, k *Kubernetes, locks *vpcLocks) *KubernetesSync {
 	return &KubernetesSync{store: store, k: k, locks: locks, failures: failureLog{"kubernetes sync", map[string]time.Time{}},
 		woken: make(chan struct{}, 1), linked: map[string]string{}, refused: map[string]bool{},
-		stuck: map[string]time.Time{}, stuckPause: kubernetesStuckPause}
+		stuck: map[string]time.Time{}, stuckPause: kubernetesStuckPause, networked: map[string]bool{}}
 }
 
 // wake starts a round soon.
@@ -465,27 +498,38 @@ func (s *KubernetesSync) round(ctx context.Context) {
 	s.failures.log(failures)
 }
 
-// step does what a cluster needs next, reading it again under the lock of its VPC first.
+// step does what a cluster needs next: first its control plane, then its workers.
 func (s *KubernetesSync) step(ctx context.Context, listed domain.KubernetesCluster) error {
+	k, state, err := s.controlPlane(ctx, listed)
+	if err != nil || state == nil || !state.Ready {
+		return err
+	}
+	return s.workers(ctx, k, state.Version)
+}
+
+// controlPlane brings a cluster's control plane and the way to it up to date, reading the cluster again under the
+// lock of its VPC first. It returns no state for a cluster that goes.
+func (s *KubernetesSync) controlPlane(ctx context.Context, listed domain.KubernetesCluster) (domain.KubernetesCluster, *domain.KubernetesControlPlaneState, error) {
+	none := domain.KubernetesCluster{}
 	if time.Now().Before(s.stuck[listed.ID]) {
-		return nil
+		return none, nil, nil
 	}
 	delete(s.stuck, listed.ID)
 	waitCtx, cancelWait := context.WithTimeout(ctx, changeTimeout)
 	defer cancelWait()
 	unlock, err := s.locks.lock(waitCtx, listed.NetworkID)
 	if err != nil {
-		return fmt.Errorf("wait for the vpc: %w", err)
+		return none, nil, fmt.Errorf("wait for the vpc: %w", err)
 	}
 	defer unlock()
 	ctx, cancel := context.WithTimeout(ctx, changeTimeout)
 	defer cancel()
 	k, err := s.k.Store.GetKubernetesCluster(ctx, listed.ProjectID, listed.ID)
 	if errors.Is(err, storepkg.ErrNotFound) {
-		return nil
+		return none, nil, nil
 	}
 	if err != nil {
-		return err
+		return none, nil, err
 	}
 	if k.Deleting {
 		ctx, cancel := context.WithTimeout(ctx, syncDeleteTimeout)
@@ -494,7 +538,7 @@ func (s *KubernetesSync) step(ctx context.Context, listed domain.KubernetesClust
 		if errors.Is(err, context.DeadlineExceeded) {
 			s.stuck[k.ID] = time.Now().Add(s.stuckPause)
 		}
-		return err
+		return none, nil, err
 	}
 	err = s.k.ControlPlanes.Apply(ctx, domain.KubernetesControlPlane{
 		ID: k.ID, ProjectID: k.ProjectID, Version: k.Version, PrivateIP: k.PrivateIP, Replicas: 1,
@@ -504,25 +548,25 @@ func (s *KubernetesSync) step(ctx context.Context, listed domain.KubernetesClust
 		s.setRefused(k.ID, err != nil)
 	}
 	if err != nil {
-		return err
+		return none, nil, err
 	}
 	state, err := s.k.ControlPlanes.State(ctx, k.ID)
 	if err != nil {
-		return err
+		return none, nil, err
 	}
 	if state == nil || state.Endpoint == "" || s.linkedTo(k.ID) == state.Endpoint {
-		return nil
+		return k, state, nil
 	}
 	link, err := s.link(ctx, k)
 	if err != nil {
-		return err
+		return none, nil, err
 	}
 	link.Endpoint = state.Endpoint
 	if err := s.k.Links.ApplyKubernetesLink(ctx, link); err != nil {
-		return fmt.Errorf("link: %w", err)
+		return none, nil, fmt.Errorf("link: %w", err)
 	}
 	s.setLinked(k.ID, state.Endpoint)
-	return nil
+	return k, state, nil
 }
 
 func (s *KubernetesSync) isRefused(id string) bool {
@@ -578,6 +622,10 @@ func (s *KubernetesSync) remove(ctx context.Context, k domain.KubernetesCluster)
 	}
 	s.setLinked(k.ID, "")
 	s.setRefused(k.ID, false)
+	delete(s.networked, k.ID)
+	if gone, err := s.removeWorkers(ctx, k); err != nil || !gone {
+		return err
+	}
 	if err := s.k.Links.DeleteKubernetesLink(ctx, link); err != nil {
 		return fmt.Errorf("delete link: %w", err)
 	}

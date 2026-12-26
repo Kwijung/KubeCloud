@@ -33,7 +33,13 @@ type fakeKubernetes struct {
 	unlinkErr     error
 	applyErr      error
 	applyFor      time.Duration // how long writing a control plane may take, when it was last asked
-	keepPlane     bool          // a deleted control plane stays, terminating
+	nodes         map[string]bool
+	vms           map[string]string // worker to the version it was made with
+	podsLeft      int
+	made          int // workers so far
+	noImage       bool
+	tenantErr     error // of what changes the user's cluster
+	keepPlane     bool  // a deleted control plane stays, terminating
 }
 
 func (f *fakeKubernetes) call(call string) error {
@@ -157,14 +163,14 @@ type kubernetesFixture struct {
 }
 
 const (
-	clusterBody = `{"name":"prod","version":"v1.36.0","subnetId":"platform-app-a","machineTypeId":"small","workerCount":1}`
+	clusterBody = `{"name":"prod","version":"v1.36.0","subnetId":"platform-app-a","machineTypeId":"small","workerCount":0}`
 	clusterPath = "/kubernetes-clusters/k8s-prod"
 )
 
 func newKubernetesFixture(t *testing.T) kubernetesFixture {
-	k := &fakeKubernetes{states: map[string]*domain.KubernetesControlPlaneState{}}
+	k := &fakeKubernetes{states: map[string]*domain.KubernetesControlPlaneState{}, nodes: map[string]bool{}, vms: map[string]string{}}
 	f := newLBFixture(t, func(d *Dependencies) {
-		d.Kubernetes = &Kubernetes{Store: k, ControlPlanes: k, Links: k, Versions: []string{"v1.37.0", "v1.36.0"}, MaxClusters: 2}
+		d.Kubernetes = &Kubernetes{Store: k, ControlPlanes: k, Tenants: k, Workers: fakeWorkers{k}, Links: k, Versions: []string{"v1.37.0", "v1.36.0"}, MaxClusters: 2}
 	})
 	var loop *KubernetesSync
 	f.router, _, _, _, loop = NewRouterWithSyncs(f.deps)

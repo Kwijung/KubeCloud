@@ -1,12 +1,17 @@
 package kubevirt
 
 import (
+	"context"
 	"encoding/json"
 	"os/exec"
 	"strings"
 	"testing"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic/fake"
 	"sigs.k8s.io/yaml"
 )
 
@@ -92,10 +97,10 @@ func TestKubernetesWorkerUserDataRefusesOddValues(t *testing.T) {
 
 func TestKubernetesWorkerIsNotAUsersVM(t *testing.T) {
 	w := KubernetesWorker{ID: "k8s-1-w1", ClusterID: "k8s-1", ProjectID: "platform", Size: domain.MachineSize{CPU: 2, MemoryBytes: 2 << 30, RootDiskBytes: 20 << 30},
-		Subnet: domain.Subnet{NADName: "net-a"}, Image: domain.Image{SourceURL: "https://example.com/a.img"}}
-	r := buildKubernetesWorker("fjord-vms", "fast", w, "#cloud-config\nhush")
-	if r.Secret["stringData"].(map[string]any)["userdata"] != "#cloud-config\nhush" {
-		t.Errorf("secret %v", r.Secret["metadata"])
+		Subnet: domain.Subnet{NADName: "net-a"}}
+	r := buildKubernetesWorker("fjord-vms", "fast", "image", w, "#cloud-config\nhush")
+	if r.FirstBoot["stringData"].(map[string]any)["userdata"] != "#cloud-config\nhush" {
+		t.Errorf("secret %v", r.FirstBoot["metadata"])
 	}
 	for what, object := range map[string]map[string]any{"disk": r.DataVolume, "vm": r.VirtualMachine} {
 		data, err := json.Marshal(object)
@@ -106,7 +111,64 @@ func TestKubernetesWorkerIsNotAUsersVM(t *testing.T) {
 			t.Errorf("%s: %s", what, text)
 		}
 	}
-	if data, _ := json.Marshal(r.VirtualMachine); !strings.Contains(string(data), `{"secretRef":{"name":"k8s-1-w1-first-boot"}}`) {
+	name := r.FirstBoot["metadata"].(map[string]any)["name"].(string)
+	if data, _ := json.Marshal(r.VirtualMachine); !strings.Contains(string(data), `{"secretRef":{"name":"`+name+`"}}`) {
 		t.Errorf("vm does not read the secret: %s", data)
+	}
+}
+
+func TestKubernetesWorkerImageAndVM(t *testing.T) {
+	ctx := context.Background()
+	w := KubernetesWorker{ID: "k8s-1-w1", ClusterID: "k8s-1", ProjectID: "platform", VPCDNS: true,
+		Size: domain.MachineSize{CPU: 2, MemoryBytes: 2 << 30, RootDiskBytes: 20 << 30}, Subnet: domain.Subnet{NADName: "net-a"}}
+	client := fake.NewSimpleDynamicClient(runtime.NewScheme())
+	provisioner := NewProvisioner("fjord-vms", "fast", &DynamicApplier{client: client})
+	provisioner.SetVPCDNSAddress("198.18.0.53")
+	k := NewKubernetesWorkers(provisioner, NewStatusReader("fjord-vms", "fast", client), "https://example.com/a.img")
+	for range 2 {
+		if ready, err := k.ImageReady(ctx); err != nil || ready {
+			t.Fatalf("at once: %v %v", ready, err)
+		}
+	}
+	image, err := client.Resource(dataVolumeGVR).Namespace("fjord-vms").Get(ctx, k.imageVolume(), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if url, _, _ := unstructured.NestedString(image.Object, "spec", "source", "http", "url"); url != "https://example.com/a.img" || image.GetLabels()[imageCacheRoleLabel] != "" {
+		t.Errorf("image %v", image.Object)
+	}
+	_ = unstructured.SetNestedField(image.Object, "Succeeded", "status", "phase")
+	if _, err := client.Resource(dataVolumeGVR).Namespace("fjord-vms").Update(ctx, image, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := k.ImageReady(ctx); err != nil || !ready {
+		t.Errorf("downloaded: %v %v", ready, err)
+	}
+
+	if err := k.Create(ctx, w, testWorkerJoin()); err != nil {
+		t.Fatal(err)
+	}
+	vm, err := client.Resource(kubernetesWorkerVMs).Namespace("fjord-vms").Get(ctx, w.ID, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := vm.MarshalJSON(); !strings.Contains(string(data), "198.18.0.53") || strings.Contains(string(data), testWorkerJoin().Token) {
+		t.Errorf("vm %s", data)
+	}
+	disk, err := client.Resource(dataVolumeGVR).Namespace("fjord-vms").Get(ctx, RootDiskName(w.ID, 0), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source, _, _ := unstructured.NestedString(disk.Object, "spec", "source", "pvc", "name"); source != k.imageVolume() {
+		t.Errorf("the disk is a copy of %q", source)
+	}
+	if vm, disk, err := k.Exists(ctx, w.ID); err != nil || !vm || !disk {
+		t.Errorf("exists %v %v %v", vm, disk, err)
+	}
+	if err := k.Delete(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if vm, disk, err := k.Exists(ctx, w.ID); err != nil || vm || disk {
+		t.Errorf("after deleting: %v %v %v", vm, disk, err)
 	}
 }
