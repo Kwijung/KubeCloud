@@ -20,7 +20,7 @@ func TestPostgresRefusesTakenNetworkAndSubnetNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create network: %v", err)
 	}
-	defer func() { _, _ = db.DeleteNetwork(context.Background(), "platform", network.ID) }()
+	defer func() { _, _ = db.DeleteNetwork(context.Background(), "platform", network.ID, nil) }()
 	if _, err := db.CreateNetwork(ctx, "platform", " "+name+" ", "10.32.0.0/16"); !errors.Is(err, ErrNetworkNameTaken) {
 		t.Fatalf("expected ErrNetworkNameTaken, got %v", err)
 	}
@@ -29,7 +29,7 @@ func TestPostgresRefusesTakenNetworkAndSubnetNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create subnet: %v", err)
 	}
-	defer func() { _, _ = db.DeleteSubnet(context.Background(), "platform", subnet.ID) }()
+	defer func() { _, _ = db.DeleteSubnet(context.Background(), "platform", subnet.ID, nil) }()
 	if _, err := db.CreateSubnet(ctx, "platform", network.ID, "Web", "10.31.2.0/24", "private", ""); !errors.Is(err, ErrSubnetNameTaken) {
 		t.Fatalf("expected ErrSubnetNameTaken, got %v", err)
 	}

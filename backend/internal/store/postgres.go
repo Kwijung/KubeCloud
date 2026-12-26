@@ -275,14 +275,21 @@ WHERE NOT EXISTS (SELECT 1 FROM machine_types);
 
 CREATE UNIQUE INDEX IF NOT EXISTS machine_types_name_lower ON machine_types (lower(name));
 
--- Projects and images to start with, only while there is no project, so that what admins delete stays deleted.
+-- The IDs of deleted projects are not given out again: records of what was done in one would seem to be about the other.
+CREATE TABLE IF NOT EXISTS deleted_projects (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  deleted_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Projects and images to start with, only while there has been no project, so that what admins delete stays deleted.
 WITH first AS (
   INSERT INTO projects (id, name, description)
   SELECT * FROM (VALUES
     ('platform', 'Platform', 'Shared platform engineering workspace'),
     ('data', 'Data', 'Analytics and data engineering workspace')
   ) AS defaults (id, name, description)
-  WHERE NOT EXISTS (SELECT 1 FROM projects)
+  WHERE NOT EXISTS (SELECT 1 FROM projects) AND NOT EXISTS (SELECT 1 FROM deleted_projects)
   RETURNING id
 )
 INSERT INTO images (id, project_id, name, os_type, source_url, status, scope)
@@ -581,6 +588,11 @@ func normalizeCloudInit(input *domain.CloudInitConfig) *domain.CloudInitConfig {
 		cloudInit.Username = "cloudia"
 	}
 	return &cloudInit
+}
+
+// VirtualMachineID is the ID a VM of this name gets.
+func VirtualMachineID(projectID, name string) string {
+	return makeVirtualMachineID(projectID, strings.TrimSpace(name))
 }
 
 func makeVirtualMachineID(projectID string, name string) string {

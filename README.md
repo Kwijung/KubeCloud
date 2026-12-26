@@ -233,7 +233,7 @@ read -rs PASSWORD && printf %s "$PASSWORD" |
 The first login asks for a new password. With `--from-literal=keep-password=true` as well, the password may be short and
 stays. Use that only on a development cluster that nobody else can reach.
 
-Before others can reach the console, change the password of `admin`, disable the user `e2e-admin`, which
+Before others can reach the console, change the password of `admin`, disable (not delete) the user `e2e-admin`, which
 `scripts/kvirt-e2e.py` makes for tests and is an admin too, and delete the Secrets of both. The script would make its
 account again with the first one:
 

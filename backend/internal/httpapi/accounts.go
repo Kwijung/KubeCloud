@@ -51,7 +51,7 @@ type AccountStore interface {
 	GetProjectSummary(ctx context.Context, id string) (domain.ProjectSummary, error)
 	CreateProject(ctx context.Context, id, name, description string) (domain.ProjectSummary, error)
 	UpdateProject(ctx context.Context, id string, name, description *string) (domain.ProjectSummary, error)
-	DeleteProject(ctx context.Context, id string) (domain.ProjectContents, error)
+	DeleteProject(ctx context.Context, id string, inCluster func() error) (domain.ProjectContents, error)
 	ListProjectMembers(ctx context.Context, projectID string) ([]domain.ProjectMember, error)
 	AddProjectMembers(ctx context.Context, projectID string, userIDs []string) error
 	RemoveProjectMember(ctx context.Context, projectID, userID string) error
@@ -63,6 +63,8 @@ type AccountOptions struct {
 	// Recheck is how often a request that goes on, such as a console, is checked again. 0 is a minute.
 	Recheck time.Duration
 	Now     func() time.Time
+	// ProjectLeftovers names what a project still has in the cluster; nil is for an API without one.
+	ProjectLeftovers func(ctx context.Context, projectID string) ([]string, error)
 	// Cost is bcrypt's; 0 is 12. Tests take less.
 	Cost int
 }
@@ -78,6 +80,7 @@ type accounts struct {
 	changeLock *loginLock
 	// hashing limits how many passwords are checked at once, as each takes a core for a good part of a second.
 	hashing chan struct{}
+	changes projectChanges
 	// nobody is checked against when there is no such user, so that the answer takes as long.
 	nobody []byte
 }
@@ -218,6 +221,22 @@ func (a *accounts) authenticate(r *http.Request) (currentAccount, error) {
 // when the session ends or the user leaves the project. Changes always run to their end.
 func (a *accounts) whileAllowed(w http.ResponseWriter, r *http.Request, projectID string, account currentAccount) {
 	if r.Method != http.MethodGet {
+		done, ok := a.changes.begin(projectID)
+		if !ok {
+			projectBusy(w)
+			return
+		}
+		defer done()
+		// Again, now that nobody can delete it: it may have been deleted since.
+		can, err := a.store.CanUseProject(r.Context(), projectID, account.user.ID, account.user.IsAdmin())
+		if err != nil {
+			accountsUnavailable(w, "check project", err)
+			return
+		}
+		if !can {
+			writeError(w, http.StatusNotFound, "PROJECT_NOT_FOUND", "project was not found")
+			return
+		}
 		a.api.ServeHTTP(w, r)
 		return
 	}

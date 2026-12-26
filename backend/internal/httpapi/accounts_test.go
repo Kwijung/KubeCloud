@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -184,13 +185,19 @@ func (s *fakeAccounts) DeleteUser(_ context.Context, id string) error {
 	delete(s.users, id)
 	return nil
 }
-func (s *fakeAccounts) DeleteProject(_ context.Context, id string) (domain.ProjectContents, error) {
+func (s *fakeAccounts) DeleteProject(_ context.Context, id string, inCluster func() error) (domain.ProjectContents, error) {
 	defer s.locked()()
 	if _, ok := s.projects[id]; !ok {
 		return domain.ProjectContents{}, storepkg.ErrNotFound
 	}
 	if id == "mine" {
 		return domain.ProjectContents{VMs: 2, Networks: 1}, storepkg.ErrProjectInUse
+	}
+	s.mu.Unlock() // others can read meanwhile, as in the database
+	err := inCluster()
+	s.mu.Lock()
+	if err != nil {
+		return domain.ProjectContents{}, err
 	}
 	delete(s.projects, id)
 	return domain.ProjectContents{}, nil
@@ -828,6 +835,72 @@ func TestDeleteUsersAndProjects(t *testing.T) {
 	}
 	a.want(del("root", "projects/other"), 204, "")
 	a.want(del("root", "projects/other"), 404, "PROJECT_NOT_FOUND")
+}
+
+func TestDeleteProjectLooksInTheCluster(t *testing.T) {
+	var left []string
+	var broken error
+	a := newAccountTest(t, reached, AccountOptions{ProjectLeftovers: func(_ context.Context, id string) ([]string, error) {
+		if id != "other" {
+			t.Errorf("asked about %q", id)
+		}
+		return left, broken
+	}})
+	del := func() *httptest.ResponseRecorder { return a.send("root", "DELETE", "/api/v1/admin/projects/other", "") }
+	broken = errors.New("no answer")
+	a.want(del(), 503, "PROJECT_STATE_UNKNOWN")
+	left, broken = []string{"Vpc fjord-vpc-other-app"}, nil
+	w := del()
+	a.want(w, 409, "PROJECT_HAS_LEFTOVERS")
+	if !strings.Contains(w.Body.String(), "fjord-vpc-other-app") {
+		t.Errorf("does not say what is left: %s", w.Body)
+	}
+	left = nil
+	a.want(del(), 204, "")
+}
+
+// A change and the deletion of its project never run at the same time.
+func TestDeleteProjectAndChanges(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			entered <- struct{}{}
+			<-release
+		}
+		w.WriteHeader(http.StatusTeapot)
+	})
+	var during func()
+	a := newAccountTest(t, slow, AccountOptions{ProjectLeftovers: func(context.Context, string) ([]string, error) {
+		during()
+		return nil, nil
+	}})
+	const project, change = "/api/v1/admin/projects/other", "/api/v1/projects/other/vms"
+	changed := make(chan *httptest.ResponseRecorder)
+	go func() { changed <- a.send("root", "POST", change, "") }()
+	<-entered
+	a.want(a.send("root", "DELETE", project, ""), 409, "PROJECT_BUSY")
+	release <- struct{}{}
+	if w := <-changed; w.Code != http.StatusTeapot {
+		t.Errorf("the change: %d", w.Code)
+	}
+	during = func() {
+		a.want(a.send("root", "PATCH", change, ""), 409, "PROJECT_BUSY")
+		if w := a.send("root", "PATCH", "/api/v1/projects/mine/vms", ""); w.Code != http.StatusTeapot {
+			t.Errorf("a change in another project: %d", w.Code)
+		}
+	}
+	a.want(a.send("root", "DELETE", project, ""), 204, "")
+	a.want(a.send("root", "PATCH", change, ""), 404, "PROJECT_NOT_FOUND")
+}
+
+// The project may be deleted between the first check of a request and its start.
+func TestChangeInAProjectDeletedMeanwhile(t *testing.T) {
+	a := newAccountTest(t, reached, AccountOptions{})
+	acc := &accounts{api: reached, store: a.store}
+	delete(a.store.projects, "other")
+	w := httptest.NewRecorder()
+	acc.whileAllowed(w, httptest.NewRequest("POST", "/api/v1/projects/other/vms", nil), "other", currentAccount{user: a.store.users["root"]})
+	a.want(w, 404, "PROJECT_NOT_FOUND")
 }
 
 func TestAdminProjects(t *testing.T) {

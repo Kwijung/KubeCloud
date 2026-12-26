@@ -122,7 +122,7 @@ func TestContainerLifecycle(t *testing.T) {
 	if ips, _ := db.ListSubnetReservedIPs(ctx, subnet.ID); !slices.Equal(ips, []string{"10.61.1.250", "10.61.1.252"}) {
 		t.Errorf("reserved %v", ips)
 	}
-	_, err = db.DeleteSubnet(ctx, "platform", subnet.ID)
+	_, err = db.DeleteSubnet(ctx, "platform", subnet.ID, nil)
 	if dnsErr := db.DeleteVPCDNS(ctx, subnet.NetworkID); dnsErr != nil {
 		t.Fatal(dnsErr)
 	}

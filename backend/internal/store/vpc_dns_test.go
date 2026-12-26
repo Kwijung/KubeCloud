@@ -28,7 +28,7 @@ func TestPostgresVPCDNS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = db.DeleteSubnet(ctx, "platform", public.ID) })
+	t.Cleanup(func() { _, _ = db.DeleteSubnet(ctx, "platform", public.ID, nil) })
 	if err := db.SaveVPCDNS(ctx, network.ID, "platform-no-such", "10.58.1.9"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("save in a missing subnet: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestPostgresVPCDNS(t *testing.T) {
 	if ips, err := db.ListSubnetReservedIPs(ctx, subnet.ID); err != nil || !slices.Equal(ips, []string{"10.58.1.252"}) {
 		t.Errorf("reserved %v %v", ips, err)
 	}
-	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID); !errors.Is(err, ErrSubnetHostsDNS) {
+	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID, nil); !errors.Is(err, ErrSubnetHostsDNS) {
 		t.Errorf("delete its subnet: %v", err)
 	}
 	// A VM in the subnet is the reason given first: the server need not move for a subnet that stays.
@@ -56,7 +56,7 @@ SELECT 'platform-dnsvm-' || $1, 'platform', 'dnsvm', i.id, m.id, 'Provisioning',
 FROM (SELECT id FROM images LIMIT 1) i, (SELECT id FROM machine_types LIMIT 1) m`, subnet.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID); !errors.Is(err, ErrSubnetInUse) {
+	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID, nil); !errors.Is(err, ErrSubnetInUse) {
 		t.Errorf("delete its subnet with a VM: %v", err)
 	}
 	if d, err := db.GetVPCDNS(ctx, network.ID); err != nil || len(d.VMs) != 1 || d.VMs[0].Name != "dnsvm" {

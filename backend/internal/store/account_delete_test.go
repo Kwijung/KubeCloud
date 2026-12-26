@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -36,8 +37,13 @@ func TestDeleteUser(t *testing.T) {
 	if _, err := db.UpdateUser(ctx, "minji", domain.UserUpdate{Disabled: ptr(true)}); err != nil {
 		t.Fatal(err)
 	}
+	exec(t, db, `INSERT INTO sessions (id_hash, user_id, expires_at) VALUES ('late', 'minji', now() + interval '1 hour')`)
 	if err := db.DeleteUser(ctx, "minji"); err != nil {
 		t.Fatal(err)
+	}
+	var sessions int
+	if err := db.pool.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE user_id = 'minji'`).Scan(&sessions); err != nil || sessions != 0 {
+		t.Errorf("sessions left: %d %v", sessions, err)
 	}
 
 	// From here on they are like nobody, except that the ID stays theirs.
@@ -96,7 +102,7 @@ func TestDeleteProject(t *testing.T) {
 	}
 	for _, c := range contents {
 		exec(t, db, c.insert)
-		left, err := db.DeleteProject(ctx, "web")
+		left, err := db.DeleteProject(ctx, "web", inNoCluster)
 		counts := []int{left.VMs, left.Containers, left.Volumes, left.Snapshots, left.Images, left.Networks, left.LoadBalancers, left.FloatingIPs}
 		slices.Sort(counts)
 		if !errors.Is(err, ErrProjectInUse) || counts[len(counts)-1] != 1 || counts[len(counts)-2] != 0 {
@@ -104,10 +110,30 @@ func TestDeleteProject(t *testing.T) {
 		}
 		exec(t, db, `DELETE FROM `+c.table+` WHERE project_id = 'web'`)
 	}
-	if _, err := db.DeleteProject(ctx, "web"); err != nil {
+	// These need a VPC, so its count hides whether they are counted.
+	for _, c := range contents[len(contents)-1:] {
+		exec(t, db, c.insert)
+	}
+	exec(t, db, subnetOfWeb)
+	exec(t, db, containerOfWeb)
+	exec(t, db, `INSERT INTO load_balancers (id, project_id, network_id, subnet_id, name, private_ip) VALUES ('web-lb', 'web', 'web-n', 'web-n-a', 'lb', '10.0.0.9')`)
+	if left, err := db.DeleteProject(ctx, "web", inNoCluster); !errors.Is(err, ErrProjectInUse) || left != (domain.ProjectContents{Containers: 1, Networks: 1, LoadBalancers: 1}) {
+		t.Errorf("%+v %v", left, err)
+	}
+	for _, table := range []string{"load_balancers", "containers", "subnets", "networks"} {
+		exec(t, db, `DELETE FROM `+table+` WHERE project_id = 'web'`)
+	}
+	inUse := errors.New("the cluster still has a disk")
+	if _, err := db.DeleteProject(ctx, "web", func() error { return inUse }); !errors.Is(err, inUse) {
+		t.Errorf("with something left in the cluster: %v", err)
+	}
+	if _, err := db.DeleteProject(ctx, "web", inNoCluster); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DeleteProject(ctx, "web"); !errors.Is(err, ErrNotFound) {
+	if _, err := db.CreateProject(ctx, "web", "Another", ""); !errors.Is(err, ErrProjectIDRetired) {
+		t.Errorf("the id for another project: %v", err)
+	}
+	if _, err := db.DeleteProject(ctx, "web", inNoCluster); !errors.Is(err, ErrNotFound) {
 		t.Errorf("delete twice: %v", err)
 	}
 	if projects, err := db.ListUserProjects(ctx, "minji"); err != nil || len(projects) != 0 {
@@ -133,32 +159,32 @@ WHERE contype = 'f' AND confrelid = 'projects'::regclass ORDER BY 1`)
 
 func TestDeleteProjectWhileSomethingIsMade(t *testing.T) {
 	db, ctx := accountDB(t), context.Background()
-	for range 20 {
-		if _, err := db.CreateProject(ctx, "web", "Web", ""); err != nil {
+	for i := range 20 {
+		id := fmt.Sprintf("web%d", i)
+		if _, err := db.CreateProject(ctx, id, "Web", ""); err != nil {
 			t.Fatal(err)
 		}
 		made := make(chan error, 1)
 		go func() {
-			_, err := db.pool.Exec(ctx, `INSERT INTO volumes (id, project_id, name, size_bytes) VALUES ('web-d', 'web', 'd', 1)`)
+			_, err := db.pool.Exec(ctx, `INSERT INTO volumes (id, project_id, name, size_bytes) VALUES ($1 || '-d', $1, 'd', 1)`, id)
 			made <- err
 		}()
-		_, deleted := db.DeleteProject(ctx, "web")
+		_, deleted := db.DeleteProject(ctx, id, inNoCluster)
 		if err := <-made; (err == nil) == (deleted == nil) {
 			t.Fatalf("volume: %v, delete: %v", err, deleted)
 		}
-		exec(t, db, `DELETE FROM projects WHERE id = 'web'`)
 	}
 }
 
 func TestDeletedDefaultsStayDeleted(t *testing.T) {
 	db, ctx := accountDB(t), context.Background()
-	if left, err := db.DeleteProject(ctx, "data"); !errors.Is(err, ErrProjectInUse) || left.Images != 1 {
+	if left, err := db.DeleteProject(ctx, "data", inNoCluster); !errors.Is(err, ErrProjectInUse) || left.Images != 1 {
 		t.Fatalf("with its image: %+v %v", left, err)
 	}
 	if err := db.DeleteImage(ctx, "data", "data-ubuntu-22"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DeleteProject(ctx, "data"); err != nil {
+	if _, err := db.DeleteProject(ctx, "data", inNoCluster); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.ApplySchema(ctx); err != nil {
@@ -166,6 +192,15 @@ func TestDeletedDefaultsStayDeleted(t *testing.T) {
 	}
 	if projects, err := db.ListProjects(ctx); err != nil || len(projects) != 1 || projects[0].ID != "platform" {
 		t.Errorf("%+v %v", projects, err)
+	}
+	if _, err := db.DeleteProject(ctx, "platform", inNoCluster); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ApplySchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if projects, err := db.ListProjects(ctx); err != nil || len(projects) != 0 {
+		t.Errorf("after the last one was deleted: %+v %v", projects, err)
 	}
 }
 
@@ -177,18 +212,96 @@ func TestProjectUsage(t *testing.T) {
 	for _, c := range contents {
 		exec(t, db, c.insert)
 	}
-	exec(t, db, `INSERT INTO subnets (id, network_id, project_id, name, cidr, gateway, type, ovn_subnet_name, nad_name, status)
-VALUES ('web-n-a', 'web-n', 'web', 'a', '10.0.0.0/24', '10.0.0.1', 'private', 'a', 'a', 'Ready')`)
-	exec(t, db, `INSERT INTO containers (id, project_id, subnet_id, name, image, cpu_millis, memory_bytes, private_ip, restart_policy, command, env)
-VALUES ('web-c', 'web', 'web-n-a', 'c', 'x', 250, 30, '10.0.0.5', 'always', '{}', '{}')`)
+	exec(t, db, subnetOfWeb)
+	exec(t, db, containerOfWeb)
 	p, err := db.GetProjectSummary(ctx, "web")
 	if err != nil || p.CPUMillis != 2250 || p.MemoryBytes != 130 || p.DiskBytes != 6000 || p.SnapshotCount != 1 || p.FloatingIPCount != 1 || p.VMCount != 1 || p.ContainerCount != 1 {
 		t.Errorf("%+v %v", p, err)
 	}
-	if left, err := db.DeleteProject(ctx, "web"); !errors.Is(err, ErrProjectInUse) || left.Containers != 1 {
+	if left, err := db.DeleteProject(ctx, "web", inNoCluster); !errors.Is(err, ErrProjectInUse) || left.Containers != 1 {
 		t.Errorf("%+v %v", left, err)
 	}
 	if other, err := db.GetProjectSummary(ctx, "platform"); err != nil || other.CPUMillis != 0 || other.DiskBytes != 0 {
 		t.Errorf("another project: %+v %v", other, err)
+	}
+}
+
+func inNoCluster() error { return nil }
+
+const subnetOfWeb = `INSERT INTO subnets (id, network_id, project_id, name, cidr, gateway, type, ovn_subnet_name, nad_name, status)
+VALUES ('web-n-a', 'web-n', 'web', 'a', '10.0.0.0/24', '10.0.0.1', 'private', 'a', 'a', 'Ready')`
+
+const containerOfWeb = `INSERT INTO containers (id, project_id, subnet_id, name, image, cpu_millis, memory_bytes, private_ip, restart_policy, command, env)
+VALUES ('web-c', 'web', 'web-n-a', 'c', 'x', 250, 30, '10.0.0.5', 'always', '{}', '{}')`
+
+// The version before this one does not know deleted users: it could reset the password of one and enable them.
+func TestDeletedUserAfterARollback(t *testing.T) {
+	db, ctx := accountDB(t), context.Background()
+	mustUser(t, db, "root", "admin")
+	mustUser(t, db, "old", "admin")
+	if _, err := db.UpdateUser(ctx, "old", domain.UserUpdate{Disabled: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteUser(ctx, "old"); err != nil {
+		t.Fatal(err)
+	}
+	const enable = `UPDATE users SET disabled = false, password_hash = 'h' WHERE id = 'old'`
+	if _, err := db.pool.Exec(ctx, enable); err == nil {
+		t.Error("the database lets a deleted user be enabled")
+	}
+
+	// Should it have happened all the same, they count for nothing, and the API still starts.
+	exec(t, db, `ALTER TABLE users DROP CONSTRAINT users_deleted_disabled`)
+	exec(t, db, enable)
+	exec(t, db, `INSERT INTO sessions (id_hash, user_id, expires_at) VALUES ('s', 'old', now() + interval '1 hour')`)
+	if u, err := db.SessionUser(ctx, "s"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("their session works: %+v %v", u, err)
+	}
+	if err := db.CreateSession(ctx, "old", "h", "s2", time.Now().Add(time.Hour)); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a new session: %v", err)
+	}
+	if _, err := db.UpdateUser(ctx, "root", domain.UserUpdate{Disabled: ptr(true)}); !errors.Is(err, ErrLastAdmin) {
+		t.Errorf("they count as an admin: %v", err)
+	}
+	if err := db.ApplySchema(ctx); err != nil {
+		t.Fatalf("the API would not start: %v", err)
+	}
+	var disabled bool
+	if err := db.pool.QueryRow(ctx, `SELECT disabled FROM users WHERE id = 'old'`).Scan(&disabled); err != nil || !disabled {
+		t.Errorf("still enabled: %v", err)
+	}
+}
+
+// What the cluster does not delete keeps its row, so that it can be deleted again.
+func TestNetworkStaysWhenTheClusterRefuses(t *testing.T) {
+	db, ctx := accountDB(t), context.Background()
+	network, err := db.CreateNetwork(ctx, "platform", "app", "10.7.0.0/16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	subnet, err := db.CreateSubnet(ctx, "platform", network.ID, "a", "10.7.1.0/24", "private", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("refused")
+	calls := 0
+	refuse := func() error { calls++; return refused }
+	if _, err := db.DeleteNetwork(ctx, "platform", network.ID, refuse); !errors.Is(err, ErrNetworkInUse) || calls != 0 {
+		t.Errorf("a vpc in use got to the cluster: %v, %d calls", err, calls)
+	}
+	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID, refuse); !errors.Is(err, refused) {
+		t.Errorf("subnet: %v", err)
+	}
+	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID, inNoCluster); err != nil {
+		t.Errorf("subnet again: %v", err)
+	}
+	if _, err := db.DeleteNetwork(ctx, "platform", network.ID, refuse); !errors.Is(err, refused) {
+		t.Errorf("vpc: %v", err)
+	}
+	if groups, err := db.ListSecurityGroups(ctx, "platform", network.ID); err != nil || len(groups) != 1 {
+		t.Errorf("security groups of the vpc that stays: %v %v", groups, err)
+	}
+	if _, err := db.DeleteNetwork(ctx, "platform", network.ID, inNoCluster); err != nil {
+		t.Errorf("vpc again: %v", err)
 	}
 }

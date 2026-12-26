@@ -124,13 +124,14 @@ type volumeCalls struct {
 }
 
 func (p *recordingProvisioner) CreateVolume(_ context.Context, v domain.Volume) error {
+	p.creating()
 	p.volumes.created = append(p.volumes.created, v.ID)
 	return p.volumes.createErr
 }
 
 func (p *recordingProvisioner) DeleteVolume(_ context.Context, v domain.Volume) error {
 	p.volumes.deleted = append(p.volumes.deleted, v.ID)
-	return nil
+	return p.deleteErr
 }
 
 func (p *recordingProvisioner) AttachVolume(_ context.Context, vmID string, v domain.Volume) error {

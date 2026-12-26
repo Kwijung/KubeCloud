@@ -77,18 +77,50 @@ func checkNewVolumes(volumes []domain.CreateVolumeInput) error {
 	return nil
 }
 
+// newKey is held from before a volume or snapshot is recorded until it is in the cluster, and to delete one: deleting
+// it in between would remove nothing from the cluster, and then the disk comes. Its ID is not known yet, so the key is
+// its name. Nothing else is locked while holding it.
+func newKey(kind, projectID, name string) string {
+	return "new-" + kind + "/" + projectID + "/" + strings.TrimSpace(name)
+}
+
+// removeFailed undoes a volume or snapshot the cluster refused, or may have made without saying so. The record stays
+// when the cluster cannot be asked to delete it.
+func removeFailed(ctx context.Context, what string, remove func(ctx context.Context) error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeTimeout)
+	defer cancel()
+	if err := remove(ctx); err != nil {
+		log.Printf("roll back %s: %v", what, err)
+	}
+}
+
+func removeFailedVolume(ctx context.Context, store Store, provisioner Provisioner, v domain.Volume) {
+	removeFailed(ctx, "volume "+v.ID, func(ctx context.Context) error {
+		return store.DeleteVolume(ctx, v.ProjectID, v.ID, func(v domain.Volume) error { return provisioner.DeleteVolume(ctx, v) })
+	})
+}
+
+func removeFailedSnapshot(ctx context.Context, store Store, provisioner Provisioner, s domain.Snapshot) {
+	removeFailed(ctx, "snapshot "+s.ID, func(ctx context.Context) error {
+		return store.DeleteSnapshot(ctx, s.ProjectID, s.ID, func(s domain.Snapshot) error { return provisioner.DeleteSnapshot(ctx, s) })
+	})
+}
+
 // createVolume records a volume and creates it in the cluster, removing the record if the cluster refuses.
 // The int is the HTTP status for the error.
-func createVolume(ctx context.Context, store Store, provisioner Provisioner, projectID string, in domain.CreateVolumeInput) (domain.Volume, int, error) {
+func createVolume(ctx context.Context, store Store, provisioner Provisioner, locks *vpcLocks, projectID string, in domain.CreateVolumeInput) (domain.Volume, int, error) {
+	unlock, err := locks.lock(ctx, newKey("volume", projectID, in.Name))
+	if err != nil {
+		return domain.Volume{}, 0, err
+	}
+	defer unlock()
 	v, err := store.CreateVolume(ctx, projectID, in)
 	if err != nil {
 		return domain.Volume{}, 0, err
 	}
 	if err := provisioner.CreateVolume(ctx, v); err != nil {
 		log.Printf("provision volume %s: %v", v.ID, err)
-		if derr := store.DeleteVolume(ctx, projectID, v.ID, func(domain.Volume) error { return nil }); derr != nil {
-			log.Printf("roll back volume %s: %v", v.ID, derr)
-		}
+		removeFailedVolume(ctx, store, provisioner, v)
 		return domain.Volume{}, http.StatusBadGateway, errVolumeProvision
 	}
 	return v, 0, nil
@@ -97,10 +129,10 @@ func createVolume(ctx context.Context, store Store, provisioner Provisioner, pro
 var errVolumeProvision = errors.New("failed to create the volume in the cluster")
 
 // createVolumes creates several volumes, removing the ones already made if one fails.
-func createVolumes(ctx context.Context, store Store, provisioner Provisioner, projectID string, inputs []domain.CreateVolumeInput) ([]domain.Volume, int, error) {
+func createVolumes(ctx context.Context, store Store, provisioner Provisioner, locks *vpcLocks, projectID string, inputs []domain.CreateVolumeInput) ([]domain.Volume, int, error) {
 	var made []domain.Volume
 	for _, in := range inputs {
-		v, code, err := createVolume(ctx, store, provisioner, projectID, in)
+		v, code, err := createVolume(ctx, store, provisioner, locks, projectID, in)
 		if err != nil {
 			removeVolumes(ctx, store, provisioner, made)
 			return nil, code, err
@@ -252,7 +284,7 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 		} else {
 			var code int
 			var err error
-			if v, code, err = createVolume(r.Context(), store, provisioner, projectID, request.CreateVolumeInput); err != nil {
+			if v, code, err = createVolume(r.Context(), store, provisioner, vmLocks, projectID, request.CreateVolumeInput); err != nil {
 				writeVolumeError(w, code, err)
 				return
 			}
@@ -293,6 +325,11 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 		if !refuseWhileSnapshotting(w, r, store, snapshots, v.ProjectID, []string{v.ID}) {
 			return
 		}
+		unlockNew, ok := lockKey(w, r, vmLocks, newKey("volume", v.ProjectID, v.Name))
+		if !ok {
+			return
+		}
+		defer unlockNew()
 		// An attached volume is refused by the store below; a detached one only when the cluster is done with it.
 		if state := withVolumeState(r.Context(), reader, []domain.Volume{v})[0]; v.VMID == "" && !deletable(state.Status) {
 			writeError(w, http.StatusConflict, "VOLUME_BUSY", "the volume is "+state.Status+"; delete it once it is available")

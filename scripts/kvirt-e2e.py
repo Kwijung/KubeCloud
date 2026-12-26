@@ -56,7 +56,7 @@ class Session:
                 return response.status, json.loads(raw)["data"] if raw else None
         except urllib.error.HTTPError as e:
             if e.code in also:
-                return e.code, None
+                return e.code, json.loads(e.read())["error"]["code"]
             fail(f"{what}: {e.code}")
         except OSError as e:
             fail(f"{what}: {e}")
@@ -75,6 +75,8 @@ def make_account():
     admin = Session()
     admin.login("admin", bootstrap)
     status, made = admin.call(f"make {USER}", "POST", "/admin/users", {"id": USER, "displayName": "e2e", "role": "admin"}, also=[409])
+    if made == "USER_ID_RETIRED":
+        fail(f"the user {USER} was deleted, and the ID of a deleted user is not given out again")
     if status == 409:
         admin.call(f"enable {USER}", "PATCH", f"/admin/users/{USER}", {"role": "admin", "disabled": False})
         _, made = admin.call(f"reset the password of {USER}", "POST", f"/admin/users/{USER}/reset-password")

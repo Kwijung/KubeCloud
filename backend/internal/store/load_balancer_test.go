@@ -36,7 +36,7 @@ func TestLoadBalancerLifecycle(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = db.pool.Exec(ctx, `DELETE FROM virtual_machines WHERE subnet_id = $1`, other.ID)
-		_, _ = db.DeleteSubnet(ctx, "platform", other.ID)
+		_, _ = db.DeleteSubnet(ctx, "platform", other.ID, nil)
 	})
 	vm1, vm2 := network.ID+"-vm1", network.ID+"-vm2"
 	lbTestVM(t, db, vm1, "web-1", subnet.ID)
@@ -188,13 +188,13 @@ func TestDeleteSubnetRefusedWithLoadBalancer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID); !errors.Is(err, ErrSubnetHasLoadBalancers) {
+	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID, nil); !errors.Is(err, ErrSubnetHasLoadBalancers) {
 		t.Fatalf("delete subnet: %v", err)
 	}
 	if err := db.DeleteLoadBalancer(ctx, "platform", lb.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID); err != nil {
+	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID, nil); err != nil {
 		t.Errorf("delete subnet after the load balancer: %v", err)
 	}
 }

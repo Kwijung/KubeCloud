@@ -328,7 +328,9 @@ RETURNING id, network_id, project_id, name, cidr, gateway, type, ovn_subnet_name
 	return s, nil
 }
 
-func (p *Postgres) DeleteSubnet(ctx context.Context, projectID string, subnetID string) (domain.Subnet, error) {
+// DeleteSubnet deletes an unused subnet. clusterDelete, when given, removes it from the cluster once the database lets
+// it go; when that fails the row stays, so that the subnet can be deleted again.
+func (p *Postgres) DeleteSubnet(ctx context.Context, projectID string, subnetID string, clusterDelete func() error) (domain.Subnet, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return domain.Subnet{}, err
@@ -401,6 +403,11 @@ FOR UPDATE`, projectID, subnetID).
 		return domain.Subnet{}, err
 	}
 
+	if clusterDelete != nil {
+		if err := clusterDelete(); err != nil {
+			return domain.Subnet{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Subnet{}, err
 	}
@@ -461,7 +468,8 @@ func broadcastAddr(prefix netip.Prefix) netip.Addr {
 	return netip.AddrFrom4(b)
 }
 
-func (p *Postgres) DeleteNetwork(ctx context.Context, projectID string, networkID string) (domain.Network, error) {
+// DeleteNetwork deletes a VPC without subnets. clusterDelete is as for DeleteSubnet.
+func (p *Postgres) DeleteNetwork(ctx context.Context, projectID string, networkID string, clusterDelete func() error) (domain.Network, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return domain.Network{}, err
@@ -500,6 +508,11 @@ DELETE FROM security_group_rules WHERE security_group_id IN (SELECT id FROM secu
 		return domain.Network{}, err
 	}
 
+	if clusterDelete != nil {
+		if err := clusterDelete(); err != nil {
+			return domain.Network{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Network{}, err
 	}

@@ -205,6 +205,11 @@ func createVolumeFromSnapshot(w http.ResponseWriter, r *http.Request, store Stor
 		writeError(w, http.StatusConflict, "SNAPSHOT_NOT_READY", "the snapshot is not ready yet")
 		return domain.Volume{}, false
 	}
+	unlockNew, ok := lockKey(w, r, locks, newKey("volume", projectID, in.Name))
+	if !ok {
+		return domain.Volume{}, false
+	}
+	defer unlockNew()
 	v, err := store.CreateVolumeFromSnapshot(r.Context(), projectID, in.Name, s)
 	if err != nil {
 		writeVolumeError(w, 0, err)
@@ -212,9 +217,7 @@ func createVolumeFromSnapshot(w http.ResponseWriter, r *http.Request, store Stor
 	}
 	if err := provisioner.CreateVolume(r.Context(), v); err != nil {
 		log.Printf("provision volume %s from snapshot %s: %v", v.ID, s.ID, err)
-		if derr := store.DeleteVolume(r.Context(), projectID, v.ID, func(domain.Volume) error { return nil }); derr != nil {
-			log.Printf("roll back volume %s: %v", v.ID, derr)
-		}
+		removeFailedVolume(r.Context(), store, provisioner, v)
 		writeVolumeError(w, http.StatusBadGateway, errVolumeProvision)
 		return domain.Volume{}, false
 	}
@@ -328,6 +331,11 @@ func registerSnapshotRoutes(router chi.Router, store Store, provisioner Provisio
 			writeError(w, http.StatusConflict, "VOLUME_IN_USE", "a snapshot can be taken only of an available volume or one attached to a stopped virtual machine; it is "+state)
 			return
 		}
+		unlockNew, ok := lockKey(w, r, locks, newKey("snapshot", projectID, request.Name))
+		if !ok {
+			return
+		}
+		defer unlockNew()
 		s, err := store.CreateSnapshot(r.Context(), projectID, request.Name, v)
 		if err != nil {
 			writeSnapshotError(w, err)
@@ -335,9 +343,7 @@ func registerSnapshotRoutes(router chi.Router, store Store, provisioner Provisio
 		}
 		if err := provisioner.CreateSnapshot(r.Context(), s); err != nil {
 			log.Printf("provision snapshot %s: %v", s.ID, err)
-			if derr := store.DeleteSnapshot(r.Context(), projectID, s.ID, func(domain.Snapshot) error { return nil }); derr != nil {
-				log.Printf("roll back snapshot %s: %v", s.ID, derr)
-			}
+			removeFailedSnapshot(r.Context(), store, provisioner, s)
 			writeError(w, http.StatusBadGateway, "SNAPSHOT_PROVISION_FAILED", "failed to create the snapshot in the cluster")
 			return
 		}
@@ -400,6 +406,16 @@ func registerSnapshotRoutes(router chi.Router, store Store, provisioner Provisio
 				}
 			}
 		}
+		s, err := store.GetSnapshot(r.Context(), projectID, id)
+		if err != nil {
+			writeSnapshotError(w, err)
+			return
+		}
+		unlockNew, ok := lockKey(w, r, locks, newKey("snapshot", projectID, s.Name))
+		if !ok {
+			return
+		}
+		defer unlockNew()
 		err = store.DeleteSnapshot(r.Context(), projectID, id, func(s domain.Snapshot) error {
 			return provisioner.DeleteSnapshot(r.Context(), s)
 		})

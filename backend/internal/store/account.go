@@ -16,8 +16,10 @@ var (
 	ErrUserIDTaken    = errors.New("a user with this id already exists")
 	ErrProjectIDTaken = errors.New("a project with this id already exists")
 	ErrUserIDRetired  = errors.New("a deleted user had this id, which is not given out again")
-	ErrUserActive     = errors.New("disable the user first")
-	ErrProjectInUse   = errors.New("the project still has resources")
+	// ErrProjectIDRetired is for the ID of a deleted project, for the same reason as a deleted user's.
+	ErrProjectIDRetired = errors.New("a deleted project had this id, which is not given out again")
+	ErrUserActive       = errors.New("disable the user first")
+	ErrProjectInUse     = errors.New("the project still has resources")
 )
 
 const accountSchema = `
@@ -43,6 +45,10 @@ CREATE TABLE IF NOT EXISTS sessions (
 -- A deleted user keeps the row, disabled and without a password, so that nobody else gets the ID and records of what
 -- they did still say who it was.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+-- An older version knows no deleted users and could enable one. The constraint refuses that.
+UPDATE users SET disabled = true WHERE deleted_at IS NOT NULL AND NOT disabled;
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_deleted_disabled;
+ALTER TABLE users ADD CONSTRAINT users_deleted_disabled CHECK (deleted_at IS NULL OR disabled);
 
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
 
@@ -116,7 +122,7 @@ DELETE FROM sessions WHERE id_hash IN (SELECT id_hash FROM sessions WHERE expire
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		// The update locks the user, so a reset under way either comes first and changes the hash, or comes after and
 		// deletes this session.
-		tag, err := tx.Exec(ctx, `UPDATE users SET last_login_at = now() WHERE id = $1 AND password_hash = $2 AND NOT disabled`, userID, passwordHash)
+		tag, err := tx.Exec(ctx, `UPDATE users SET last_login_at = now() WHERE id = $1 AND password_hash = $2 AND NOT disabled AND deleted_at IS NULL`, userID, passwordHash)
 		if err != nil {
 			return err
 		}
@@ -132,7 +138,7 @@ func (p *Postgres) SessionUser(ctx context.Context, tokenHash string) (domain.Us
 	var u domain.User
 	err := p.pool.QueryRow(ctx, `
 SELECT `+userColumns+` FROM sessions s JOIN users u ON u.id = s.user_id
-WHERE s.id_hash = $1 AND s.expires_at > now() AND NOT u.disabled`, tokenHash).Scan(userFields(&u)...)
+WHERE s.id_hash = $1 AND s.expires_at > now() AND NOT u.disabled AND u.deleted_at IS NULL`, tokenHash).Scan(userFields(&u)...)
 	return u, notFound(err)
 }
 
@@ -257,7 +263,7 @@ func (p *Postgres) UpdateUser(ctx context.Context, id string, update domain.User
 	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		// Every change that could take an admin away locks all of them in the same order, so of two at once the second
 		// sees what the first left.
-		rows, err := tx.Query(ctx, `SELECT id FROM users WHERE role = 'admin' AND NOT disabled ORDER BY id FOR UPDATE`)
+		rows, err := tx.Query(ctx, `SELECT id FROM users WHERE role = 'admin' AND NOT disabled AND deleted_at IS NULL ORDER BY id FOR UPDATE`)
 		if err != nil {
 			return err
 		}
@@ -353,11 +359,17 @@ func (p *Postgres) GetProjectSummary(ctx context.Context, id string) (domain.Pro
 }
 
 func (p *Postgres) CreateProject(ctx context.Context, id, name, description string) (domain.ProjectSummary, error) {
-	if _, err := p.pool.Exec(ctx, `INSERT INTO projects (id, name, description) VALUES ($1, $2, $3)`, id, name, description); err != nil {
+	tag, err := p.pool.Exec(ctx, `
+INSERT INTO projects (id, name, description)
+SELECT $1, $2, $3 WHERE NOT EXISTS (SELECT 1 FROM deleted_projects WHERE id = $1)`, id, name, description)
+	if err != nil {
 		if isUniqueViolation(err) {
 			return domain.ProjectSummary{}, ErrProjectIDTaken
 		}
 		return domain.ProjectSummary{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ProjectSummary{}, ErrProjectIDRetired
 	}
 	return p.GetProjectSummary(ctx, id)
 }
@@ -371,12 +383,12 @@ func (p *Postgres) UpdateProject(ctx context.Context, id string, name, descripti
 }
 
 // DeleteProject deletes an empty project. Otherwise the answer is ErrProjectInUse and what is in it: deleting the
-// rows with the project would leave the VMs and disks in the cluster with nobody to look after them.
-func (p *Postgres) DeleteProject(ctx context.Context, id string) (domain.ProjectContents, error) {
+// rows with the project would leave the VMs and disks in the cluster with nobody to look after them. inCluster looks
+// for what the cluster has without a row here; its error keeps the project.
+func (p *Postgres) DeleteProject(ctx context.Context, id string, inCluster func() error) (domain.ProjectContents, error) {
 	var c domain.ProjectContents
 	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-		// Everything is recorded here before it is made in the cluster. With the project locked, a request that is
-		// making something either has its row counted below, or waits and then finds no project.
+		// With the project locked, a row that is being added is either counted below, or waits and then finds no project.
 		var locked string
 		if err := tx.QueryRow(ctx, `SELECT id FROM projects WHERE id = $1 FOR UPDATE`, id).Scan(&locked); err != nil {
 			return notFound(err)
@@ -396,6 +408,14 @@ SELECT (SELECT count(*) FROM virtual_machines WHERE project_id = $1),
 		}
 		if c != (domain.ProjectContents{}) {
 			return ErrProjectInUse
+		}
+		if err := inCluster(); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO deleted_projects (id, name) SELECT id, name FROM projects WHERE id = $1
+ON CONFLICT (id) DO UPDATE SET name = excluded.name, deleted_at = now()`, id); err != nil {
+			return err
 		}
 		_, err := tx.Exec(ctx, `DELETE FROM projects WHERE id = $1`, id)
 		return err

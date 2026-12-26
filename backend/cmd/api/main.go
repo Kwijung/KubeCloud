@@ -37,6 +37,7 @@ func main() {
 	prober := imageprobe.New()
 	go backfillImageSizes(db, prober)
 	handler := httpapi.NewRouterWithDependencies(httpapi.Dependencies{Version: cfg.Version, Store: db, ReservedCIDRs: reservedCIDRs, ImageProber: prober})
+	accountOptions := httpapi.AccountOptions{SecureCookie: cfg.CookieSecure}
 	if cfg.KubeVirtEnabled {
 		applier, err := kubevirt.NewDynamicApplier(cfg.KubeconfigPath)
 		if err != nil {
@@ -84,6 +85,7 @@ func main() {
 			// And snapshots'; /api/v1/health reports whether the cluster serves them.
 			SnapshotStateReader: statusReader,
 		}
+		accountOptions.ProjectLeftovers = statusReader.ProjectLeftovers
 		if cfg.NetworkProvisioningEnabled {
 			if err := cfg.CheckEgressMode(); err != nil {
 				log.Fatalf("config: %v", err)
@@ -166,7 +168,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:    cfg.Addr,
-		Handler: httpapi.WithAccounts(handler, db, httpapi.AccountOptions{SecureCookie: cfg.CookieSecure}),
+		Handler: httpapi.WithAccounts(handler, db, accountOptions),
 	}
 
 	log.Printf("fjord api listening on %s", cfg.Addr)

@@ -246,9 +246,14 @@ func (s *fakeCatalogStore) CreateNetwork(_ context.Context, projectID string, na
 	return n, nil
 }
 
-func (s *fakeCatalogStore) DeleteNetwork(_ context.Context, projectID string, networkID string) (domain.Network, error) {
+func (s *fakeCatalogStore) DeleteNetwork(_ context.Context, projectID string, networkID string, clusterDelete func() error) (domain.Network, error) {
 	for i, n := range s.networks {
 		if n.ProjectID == projectID && n.ID == networkID {
+			if clusterDelete != nil {
+				if err := clusterDelete(); err != nil {
+					return domain.Network{}, err
+				}
+			}
 			s.networks = append(s.networks[:i], s.networks[i+1:]...)
 			return n, nil
 		}
@@ -284,7 +289,7 @@ func (s *fakeCatalogStore) CreateSubnet(_ context.Context, projectID string, net
 	return sn, nil
 }
 
-func (s *fakeCatalogStore) DeleteSubnet(_ context.Context, projectID string, subnetID string) (domain.Subnet, error) {
+func (s *fakeCatalogStore) DeleteSubnet(_ context.Context, projectID string, subnetID string, clusterDelete func() error) (domain.Subnet, error) {
 	if s.deleteSubnetErr != nil {
 		return domain.Subnet{}, s.deleteSubnetErr
 	}
@@ -295,6 +300,11 @@ func (s *fakeCatalogStore) DeleteSubnet(_ context.Context, projectID string, sub
 	}
 	for i, sn := range s.subnets {
 		if sn.ProjectID == projectID && sn.ID == subnetID {
+			if clusterDelete != nil {
+				if err := clusterDelete(); err != nil {
+					return domain.Subnet{}, err
+				}
+			}
 			s.subnets = append(s.subnets[:i], s.subnets[i+1:]...)
 			return sn, nil
 		}

@@ -169,6 +169,10 @@ const ko = {
   errorUSER_ACTIVE: "비활성화한 사용자만 삭제할 수 있습니다",
   errorPROJECT_ID_TAKEN: "같은 ID의 프로젝트가 이미 있습니다",
   errorPROJECT_NOT_EMPTY: "프로젝트 안의 자원을 먼저 삭제하세요",
+  errorPROJECT_ID_RETIRED: "삭제한 프로젝트가 쓰던 ID라 다시 쓸 수 없습니다",
+  errorPROJECT_BUSY: "프로젝트에서 진행 중인 작업이 있습니다. 잠시 뒤 다시 시도하세요",
+  errorPROJECT_HAS_LEFTOVERS: "클러스터에 이 프로젝트의 자원이 남아 있습니다",
+  errorPROJECT_STATE_UNKNOWN: "클러스터에 남은 자원을 확인하지 못했습니다. 다시 시도하세요",
   errorLAST_ADMIN: "마지막 관리자는 비활성화하거나 역할을 바꿀 수 없습니다",
   errorACCOUNTS_UNAVAILABLE: "계정 정보를 처리하지 못했습니다. 잠시 뒤 다시 시도하세요",
 
@@ -1171,6 +1175,10 @@ const en: Messages = {
   errorUSER_ACTIVE: "Only a disabled user can be deleted",
   errorPROJECT_ID_TAKEN: "A project with this ID already exists",
   errorPROJECT_NOT_EMPTY: "Delete what is in the project first",
+  errorPROJECT_ID_RETIRED: "A deleted project had this ID, so it cannot be used again",
+  errorPROJECT_BUSY: "Something in the project is being changed. Try again shortly",
+  errorPROJECT_HAS_LEFTOVERS: "The cluster still has resources of this project",
+  errorPROJECT_STATE_UNKNOWN: "Could not check the cluster for leftover resources. Try again",
   errorLAST_ADMIN: "The last admin cannot be disabled or given another role",
   errorACCOUNTS_UNAVAILABLE: "Accounts could not be read or changed. Try again shortly",
 

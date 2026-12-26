@@ -199,16 +199,16 @@ func TestPostgresRejectsDeletingNATGatewayAnchorWhileOtherPublicSubnetsRemain(t 
 		t.Fatalf("create second public subnet: %v", err)
 	}
 
-	if _, err := db.DeleteSubnet(ctx, "platform", anchor.ID); !errors.Is(err, ErrSubnetHostsNATGateway) {
+	if _, err := db.DeleteSubnet(ctx, "platform", anchor.ID, nil); !errors.Is(err, ErrSubnetHostsNATGateway) {
 		t.Fatalf("expected ErrSubnetHostsNATGateway, got %v", err)
 	}
-	if _, err := db.DeleteSubnet(ctx, "platform", other.ID); err != nil {
+	if _, err := db.DeleteSubnet(ctx, "platform", other.ID, nil); err != nil {
 		t.Fatalf("delete non-anchor subnet: %v", err)
 	}
-	if _, err := db.DeleteSubnet(ctx, "platform", anchor.ID); err != nil {
+	if _, err := db.DeleteSubnet(ctx, "platform", anchor.ID, nil); err != nil {
 		t.Fatalf("delete last public subnet: %v", err)
 	}
-	if _, err := db.DeleteNetwork(ctx, "platform", network.ID); err != nil {
+	if _, err := db.DeleteNetwork(ctx, "platform", network.ID, nil); err != nil {
 		t.Fatalf("delete network: %v", err)
 	}
 }
@@ -251,10 +251,10 @@ func TestPostgresKeepsSubnetsInsideVPCCIDR(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create subnet inside vpc: %v", err)
 	}
-	if _, err := db.DeleteSubnet(ctx, "platform", inside.ID); err != nil {
+	if _, err := db.DeleteSubnet(ctx, "platform", inside.ID, nil); err != nil {
 		t.Fatalf("delete subnet: %v", err)
 	}
-	if _, err := db.DeleteNetwork(ctx, "platform", network.ID); err != nil {
+	if _, err := db.DeleteNetwork(ctx, "platform", network.ID, nil); err != nil {
 		t.Fatalf("delete network: %v", err)
 	}
 }
@@ -832,14 +832,14 @@ func TestPostgresRefusesDeletingSubnetAnUnknownTableUses(t *testing.T) {
 	if _, err := db.pool.Exec(ctx, `INSERT INTO newer_version VALUES ($1)`, subnet.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID); !errors.Is(err, ErrSubnetInUse) {
+	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID, nil); !errors.Is(err, ErrSubnetInUse) {
 		t.Fatalf("delete subnet: %v, want ErrSubnetInUse", err)
 	}
 	drop()
-	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID); err != nil {
+	if _, err := db.DeleteSubnet(ctx, "platform", subnet.ID, nil); err != nil {
 		t.Fatalf("delete subnet: %v", err)
 	}
-	if _, err := db.DeleteNetwork(ctx, "platform", network.ID); err != nil {
+	if _, err := db.DeleteNetwork(ctx, "platform", network.ID, nil); err != nil {
 		t.Fatalf("delete network: %v", err)
 	}
 }

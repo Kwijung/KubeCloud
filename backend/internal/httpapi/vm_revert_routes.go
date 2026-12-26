@@ -97,7 +97,7 @@ func createRootDiskSnapshot(w http.ResponseWriter, r *http.Request, store Store,
 		return
 	}
 	defer unlock()
-	s, ok := takeRootDiskSnapshot(w, r, store, provisioner, reader, projectID, name, vmID)
+	s, ok := takeRootDiskSnapshot(w, r, store, provisioner, reader, locks, projectID, name, vmID)
 	if !ok {
 		return
 	}
@@ -106,7 +106,7 @@ func createRootDiskSnapshot(w http.ResponseWriter, r *http.Request, store Store,
 
 // takeRootDiskSnapshot snapshots a stopped VM's root disk, or writes why not and returns false. A snapshot the
 // cluster refuses is removed again. The caller holds the VM's lock.
-func takeRootDiskSnapshot(w http.ResponseWriter, r *http.Request, store Store, provisioner Provisioner, reader SnapshotStateReader, projectID, name, vmID string) (domain.Snapshot, bool) {
+func takeRootDiskSnapshot(w http.ResponseWriter, r *http.Request, store Store, provisioner Provisioner, reader SnapshotStateReader, locks *vpcLocks, projectID, name, vmID string) (domain.Snapshot, bool) {
 	vm, err := store.GetVirtualMachine(r.Context(), projectID, vmID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
@@ -115,6 +115,11 @@ func takeRootDiskSnapshot(w http.ResponseWriter, r *http.Request, store Store, p
 	if !refuseWhileVMReverting(w, vm) || !refuseUnlessHalted(w, r, reader, vm) || !refuseUnlessRootDiskReady(w, r, reader, vm) {
 		return domain.Snapshot{}, false
 	}
+	unlockNew, ok := lockKey(w, r, locks, newKey("snapshot", projectID, name))
+	if !ok {
+		return domain.Snapshot{}, false
+	}
+	defer unlockNew()
 	s, err := store.CreateRootDiskSnapshot(r.Context(), projectID, name, vm)
 	if err != nil {
 		writeSnapshotError(w, err)
@@ -122,9 +127,7 @@ func takeRootDiskSnapshot(w http.ResponseWriter, r *http.Request, store Store, p
 	}
 	if err := provisioner.CreateSnapshot(r.Context(), s); err != nil {
 		log.Printf("provision snapshot %s: %v", s.ID, err)
-		if derr := store.DeleteSnapshot(r.Context(), projectID, s.ID, func(domain.Snapshot) error { return nil }); derr != nil {
-			log.Printf("roll back snapshot %s: %v", s.ID, derr)
-		}
+		removeFailedSnapshot(r.Context(), store, provisioner, s)
 		writeError(w, http.StatusBadGateway, "SNAPSHOT_PROVISION_FAILED", "failed to create the snapshot in the cluster")
 		return domain.Snapshot{}, false
 	}

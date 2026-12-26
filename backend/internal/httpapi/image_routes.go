@@ -161,7 +161,7 @@ func createImageFromSnapshot(w http.ResponseWriter, r *http.Request, store Store
 			return
 		}
 		defer unlock()
-		snapshot, ok = takeRootDiskSnapshot(w, r, store, provisioner, reader, projectID, imageSnapshotName(request.Name, time.Now()), request.VMID)
+		snapshot, ok = takeRootDiskSnapshot(w, r, store, provisioner, reader, locks, projectID, imageSnapshotName(request.Name, time.Now()), request.VMID)
 		if !ok {
 			return
 		}

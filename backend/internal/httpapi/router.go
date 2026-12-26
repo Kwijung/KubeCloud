@@ -43,11 +43,11 @@ type Store interface {
 	ListNetworks(ctx context.Context, projectID string) ([]domain.Network, error)
 	GetNetwork(ctx context.Context, projectID string, networkID string) (domain.Network, error)
 	CreateNetwork(ctx context.Context, projectID string, name string, cidr string) (domain.Network, error)
-	DeleteNetwork(ctx context.Context, projectID string, networkID string) (domain.Network, error)
+	DeleteNetwork(ctx context.Context, projectID string, networkID string, clusterDelete func() error) (domain.Network, error)
 	ListSubnets(ctx context.Context, projectID string, networkID string) ([]domain.Subnet, error)
 	GetSubnet(ctx context.Context, projectID string, subnetID string) (domain.Subnet, error)
 	CreateSubnet(ctx context.Context, projectID string, networkID string, name string, cidr string, subnetType string, gateway string) (domain.Subnet, error)
-	DeleteSubnet(ctx context.Context, projectID string, subnetID string) (domain.Subnet, error)
+	DeleteSubnet(ctx context.Context, projectID string, subnetID string, clusterDelete func() error) (domain.Subnet, error)
 	CreateVolume(ctx context.Context, projectID string, in domain.CreateVolumeInput) (domain.Volume, error)
 	ListVolumes(ctx context.Context, projectID string) ([]domain.Volume, error)
 	GetVolume(ctx context.Context, projectID string, id string) (domain.Volume, error)
@@ -376,11 +376,11 @@ func overlappingReservedCIDR(cidr string, reserved []netip.Prefix) (string, bool
 	return "", false
 }
 
-// rollbackSubnet removes a subnet record whose provisioning failed. The caller holds the VPC lock from
-// before the record was saved, so no later public subnet exists yet and the store does not refuse the
-// delete for hosting the NAT gateway.
-func rollbackSubnet(ctx context.Context, store Store, subnet domain.Subnet) {
-	if _, err := store.DeleteSubnet(ctx, subnet.ProjectID, subnet.ID); err != nil {
+// rollbackSubnet removes a subnet whose provisioning failed. clusterDelete is as for the store. The caller
+// holds the VPC lock from before the record was saved, so no later public subnet exists yet and the store
+// does not refuse the delete for hosting the NAT gateway.
+func rollbackSubnet(ctx context.Context, store Store, subnet domain.Subnet, clusterDelete func() error) {
+	if _, err := store.DeleteSubnet(ctx, subnet.ProjectID, subnet.ID, clusterDelete); err != nil {
 		log.Printf("roll back subnet %s: %v", subnet.ID, err)
 	}
 }
@@ -729,6 +729,12 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			return
 		}
 		projectID := chi.URLParam(r, "projectID")
+		// Until the VM is in the cluster nobody deletes it: that would remove nothing there, and then the VM comes.
+		unlockVM, ok := lockVM(w, r, vmLocks, storepkg.VirtualMachineID(projectID, request.Name))
+		if !ok {
+			return
+		}
+		defer unlockVM()
 		releaseIP := func() {} // for when there will be no VM record
 		if request.SubnetID != "" {
 			// Hold the VPC lock until the VM is in the cluster, so a change to its security groups cannot come
@@ -757,7 +763,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 		}
 		// The VM's new volumes exist before the VM so it can be created with them attached. Any failure
 		// below removes them again; the VM record stays as it always has.
-		newVolumes, code, err := createVolumes(r.Context(), store, provisioner, projectID, request.Volumes)
+		newVolumes, code, err := createVolumes(r.Context(), store, provisioner, vmLocks, projectID, request.Volumes)
 		if err != nil {
 			releaseIP()
 			writeVolumeError(w, code, err)
@@ -1093,13 +1099,14 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 		// Hold the VPC lock from the moment it exists, so no subnet request gets in before its subnets.
 		unlock, err := locks.lock(r.Context(), network.ID)
 		if err != nil {
-			_, _ = store.DeleteNetwork(context.WithoutCancel(r.Context()), projectID, network.ID)
+			_, _ = store.DeleteNetwork(context.WithoutCancel(r.Context()), projectID, network.ID, nil)
 			writeError(w, http.StatusServiceUnavailable, "NETWORK_BUSY", "the vpc is busy; try again")
 			return
 		}
 		defer unlock()
 		if err := networkProvisioner.CreateNetwork(r.Context(), network); err != nil {
-			_, _ = store.DeleteNetwork(context.WithoutCancel(r.Context()), projectID, network.ID)
+			log.Printf("provision vpc %s: %v", network.ID, err)
+			rollbackNetwork(context.WithoutCancel(r.Context()), store, networkProvisioner, network, nil)
 			writeError(w, http.StatusBadGateway, "NETWORK_PROVISION_FAILED", "failed to provision network")
 			return
 		}
@@ -1164,8 +1171,17 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			"NETWORK_VM_STOPPING", "a deleted virtual machine of this vpc is still shutting down; try again shortly") {
 			return
 		}
-		if _, err := store.DeleteNetwork(r.Context(), projectID, networkID); err != nil {
+		ctx, cancel := changeContext(r)
+		defer cancel()
+		var clusterErr error
+		if _, err := store.DeleteNetwork(ctx, projectID, networkID, func() error {
+			clusterErr = networkProvisioner.DeleteNetwork(ctx, network)
+			return clusterErr
+		}); err != nil {
 			switch {
+			case clusterErr != nil:
+				log.Printf("delete vpc %s: %v", networkID, clusterErr)
+				writeError(w, http.StatusBadGateway, "NETWORK_DEPROVISION_FAILED", "failed to delete network resources")
 			case errors.Is(err, storepkg.ErrNotFound):
 				writeError(w, http.StatusNotFound, "NETWORK_NOT_FOUND", "network was not found")
 			case errors.Is(err, storepkg.ErrNetworkInUse):
@@ -1175,11 +1191,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			}
 			return
 		}
-		deleteSecurityGroupResources(context.WithoutCancel(r.Context()), networkProvisioner, groups)
-		if err := networkProvisioner.DeleteNetwork(r.Context(), network); err != nil {
-			writeError(w, http.StatusBadGateway, "NETWORK_DEPROVISION_FAILED", "failed to delete network resources")
-			return
-		}
+		deleteSecurityGroupResources(ctx, networkProvisioner, groups)
 		w.WriteHeader(http.StatusNoContent)
 	})
 
@@ -1277,17 +1289,29 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			writeError(w, http.StatusInternalServerError, "SUBNET_DELETE_FAILED", "failed to delete subnet")
 			return
 		}
-		_, err = store.DeleteSubnet(r.Context(), projectID, subnetID)
+		ctx, cancel := changeContext(r)
+		defer cancel()
+		var clusterErr error
+		clusterDelete := func() error {
+			clusterErr = networkProvisioner.DeleteSubnet(ctx, network.OVNVPCName, subnet, remainingPublicSubnets)
+			return clusterErr
+		}
+		_, err = store.DeleteSubnet(ctx, projectID, subnetID, clusterDelete)
 		if errors.Is(err, storepkg.ErrSubnetHostsDNS) {
 			if err := dns.leave(r.Context(), network, subnet.ID); err != nil {
 				log.Printf("move dns server out of subnet %s: %v", subnet.ID, err)
 				writeError(w, http.StatusBadGateway, "SUBNET_DEPROVISION_FAILED", "failed to move the vpc's dns server out of the subnet")
 				return
 			}
-			_, err = store.DeleteSubnet(r.Context(), projectID, subnetID)
+			ctx, cancel = changeContext(r) // moving it may have used up the time
+			defer cancel()
+			_, err = store.DeleteSubnet(ctx, projectID, subnetID, clusterDelete)
 		}
 		if err != nil {
 			switch {
+			case clusterErr != nil:
+				log.Printf("delete subnet %s: %v", subnetID, clusterErr)
+				writeError(w, http.StatusBadGateway, "SUBNET_DEPROVISION_FAILED", "failed to delete subnet resources")
 			case errors.Is(err, storepkg.ErrNotFound):
 				writeError(w, http.StatusNotFound, "SUBNET_NOT_FOUND", "subnet was not found")
 			case errors.Is(err, storepkg.ErrSubnetInUse):
@@ -1301,10 +1325,6 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			default:
 				writeError(w, http.StatusInternalServerError, "SUBNET_DELETE_FAILED", "failed to delete subnet")
 			}
-			return
-		}
-		if err := networkProvisioner.DeleteSubnet(r.Context(), network.OVNVPCName, subnet, remainingPublicSubnets); err != nil {
-			writeError(w, http.StatusBadGateway, "SUBNET_DEPROVISION_FAILED", "failed to delete subnet resources")
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

@@ -19,6 +19,8 @@ type recordingProvisioner struct {
 	stoppedVMs   []domain.VirtualMachine
 	restartedVMs []domain.VirtualMachine
 	createErr    error
+	onCreate     func() // runs before a VM, volume or snapshot is made
+	deleteErr    error  // of volumes and snapshots
 	volumes      volumeCalls
 	snaps        snapshotCalls
 	reverts      revertCalls
@@ -26,7 +28,14 @@ type recordingProvisioner struct {
 	roots        rootCalls
 }
 
+func (p *recordingProvisioner) creating() {
+	if p.onCreate != nil {
+		p.onCreate()
+	}
+}
+
 func (p *recordingProvisioner) CreateVirtualMachine(_ context.Context, plan domain.VirtualMachineProvisioningPlan) error {
+	p.creating()
 	p.plans = append(p.plans, plan)
 	return p.createErr
 }

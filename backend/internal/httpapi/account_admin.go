@@ -3,6 +3,7 @@ package httpapi
 import (
 	"crypto/rand"
 	"errors"
+	"log"
 	"math/big"
 	"net/http"
 	"strings"
@@ -63,6 +64,8 @@ func invalidProject(w http.ResponseWriter, message string) {
 	writeError(w, http.StatusBadRequest, "INVALID_PROJECT", message)
 }
 
+var errProjectLeftovers = errors.New("the cluster still has something of the project")
+
 const (
 	nameRule        = "name must have 1-64 characters"
 	descriptionRule = "description must have at most 200 characters"
@@ -83,6 +86,8 @@ func writeAccountError(w http.ResponseWriter, what string, err error, missing st
 		writeError(w, http.StatusConflict, "USER_ID_RETIRED", err.Error())
 	case errors.Is(err, storepkg.ErrUserActive):
 		writeError(w, http.StatusConflict, "USER_ACTIVE", err.Error())
+	case errors.Is(err, storepkg.ErrProjectIDRetired):
+		writeError(w, http.StatusConflict, "PROJECT_ID_RETIRED", err.Error())
 	case errors.Is(err, storepkg.ErrProjectIDTaken):
 		writeError(w, http.StatusConflict, "PROJECT_ID_TAKEN", err.Error())
 	default:
@@ -265,9 +270,43 @@ func (a *accounts) updateProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": project})
 }
 
-// deleteProject refuses while the project has anything in it, and says what.
+func projectBusy(w http.ResponseWriter) {
+	writeError(w, http.StatusConflict, "PROJECT_BUSY", "the project is being changed; try again shortly")
+}
+
+// deleteProject refuses while the project has anything in it, here or in the cluster, and says what.
 func (a *accounts) deleteProject(w http.ResponseWriter, r *http.Request) {
-	contents, err := a.store.DeleteProject(r.Context(), chi.URLParam(r, "projectID"))
+	projectID := chi.URLParam(r, "projectID")
+	done, ok := a.changes.beginDelete(projectID)
+	if !ok {
+		projectBusy(w)
+		return
+	}
+	defer done()
+	var leftovers []string
+	var unknown error
+	contents, err := a.store.DeleteProject(r.Context(), projectID, func() error {
+		if a.options.ProjectLeftovers == nil {
+			return nil
+		}
+		if leftovers, unknown = a.options.ProjectLeftovers(r.Context(), projectID); unknown != nil {
+			return unknown
+		}
+		if len(leftovers) > 0 {
+			return errProjectLeftovers
+		}
+		return nil
+	})
+	if unknown != nil {
+		log.Printf("delete project %s: look for leftovers: %v", projectID, unknown)
+		writeError(w, http.StatusServiceUnavailable, "PROJECT_STATE_UNKNOWN", "could not tell whether the cluster still has something of the project; try again")
+		return
+	}
+	if errors.Is(err, errProjectLeftovers) {
+		log.Printf("delete project %s: the cluster still has %s", projectID, strings.Join(leftovers, ", "))
+		writeError(w, http.StatusConflict, "PROJECT_HAS_LEFTOVERS", "the cluster still has "+strings.Join(leftovers, ", "))
+		return
+	}
 	if errors.Is(err, storepkg.ErrProjectInUse) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{
 			"code": "PROJECT_NOT_EMPTY", "message": "delete what is in the project first", "contents": contents,

@@ -65,6 +65,7 @@ type recordingNetworkProvisioner struct {
 	createdPublic [][]domain.Subnet
 	deletedPublic [][]domain.Subnet
 	createErr     error
+	deleteErr     error // of VPCs and subnets
 	appliedGroups []domain.SecurityGroupDetail
 	applyCtxErr   error // of the last applied group's context
 	deletedGroups []string
@@ -97,7 +98,7 @@ func (p *recordingNetworkProvisioner) CreateNetwork(_ context.Context, n domain.
 }
 func (p *recordingNetworkProvisioner) DeleteNetwork(_ context.Context, n domain.Network) error {
 	p.deletedNetworks = append(p.deletedNetworks, n)
-	return nil
+	return p.deleteErr
 }
 func (p *recordingNetworkProvisioner) CreateSubnet(_ context.Context, _ string, s domain.Subnet, publicSubnets []domain.Subnet) error {
 	if p.createErr != nil {
@@ -110,7 +111,7 @@ func (p *recordingNetworkProvisioner) CreateSubnet(_ context.Context, _ string, 
 func (p *recordingNetworkProvisioner) DeleteSubnet(_ context.Context, _ string, s domain.Subnet, remainingPublicSubnets []domain.Subnet) error {
 	p.deletedSubnets = append(p.deletedSubnets, s)
 	p.deletedPublic = append(p.deletedPublic, remainingPublicSubnets)
-	return nil
+	return p.deleteErr
 }
 
 func subnetIDs(subnets []domain.Subnet) []string {

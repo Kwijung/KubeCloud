@@ -128,13 +128,14 @@ type snapshotCalls struct {
 }
 
 func (p *recordingProvisioner) CreateSnapshot(_ context.Context, s domain.Snapshot) error {
+	p.creating()
 	p.snaps.created = append(p.snaps.created, s.ID)
 	return p.snaps.createErr
 }
 
 func (p *recordingProvisioner) DeleteSnapshot(_ context.Context, s domain.Snapshot) error {
 	p.snaps.deleted = append(p.snaps.deleted, s.ID)
-	return nil
+	return p.deleteErr
 }
 
 // fakeSnapshotReader answers snapshot states from a map, unknown ones as Creating.

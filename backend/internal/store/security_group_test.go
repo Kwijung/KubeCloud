@@ -67,8 +67,8 @@ func sgTestVPC(t *testing.T, db *Postgres, label string, octet int) (domain.Netw
 	}
 	t.Cleanup(func() {
 		_, _ = db.pool.Exec(ctx, `DELETE FROM virtual_machines WHERE subnet_id = $1`, subnet.ID)
-		_, _ = db.DeleteSubnet(ctx, "platform", subnet.ID)
-		_, _ = db.DeleteNetwork(ctx, "platform", network.ID)
+		_, _ = db.DeleteSubnet(ctx, "platform", subnet.ID, nil)
+		_, _ = db.DeleteNetwork(ctx, "platform", network.ID, nil)
 	})
 	return network, subnet
 }
@@ -282,10 +282,10 @@ func TestPostgresSecurityGroupLifecycle(t *testing.T) {
 	}
 
 	subnets, _ := db.ListSubnets(ctx, "platform", network.ID)
-	if _, err := db.DeleteSubnet(ctx, "platform", subnets[0].ID); err != nil {
+	if _, err := db.DeleteSubnet(ctx, "platform", subnets[0].ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DeleteNetwork(ctx, "platform", network.ID); err != nil {
+	if _, err := db.DeleteNetwork(ctx, "platform", network.ID, nil); err != nil {
 		t.Fatalf("delete vpc with groups that reference each other: %v", err)
 	}
 	if left, _ := db.ListSecurityGroups(ctx, "platform", network.ID); len(left) != 0 {
