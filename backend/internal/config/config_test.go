@@ -173,3 +173,18 @@ func TestVPCDNS(t *testing.T) {
 		}
 	}
 }
+
+func TestKubernetes(t *testing.T) {
+	if versions, limit, err := Load().Kubernetes(); err != nil || len(versions) != 0 || limit != 5 {
+		t.Errorf("default: %v, %d, %v", versions, limit, err)
+	}
+	t.Setenv("FJORD_KUBERNETES_VERSIONS", "v1.36.0,v1.37.0")
+	t.Setenv("FJORD_KUBERNETES_MAX_CLUSTERS", "2")
+	if versions, limit, err := Load().Kubernetes(); err != nil || strings.Join(versions, " ") != "v1.37.0 v1.36.0" || limit != 2 {
+		t.Errorf("set: %v, %d, %v", versions, limit, err)
+	}
+	t.Setenv("FJORD_KUBERNETES_MAX_CLUSTERS", "many")
+	if _, _, err := Load().Kubernetes(); err == nil {
+		t.Error("took a limit that is no number")
+	}
+}
