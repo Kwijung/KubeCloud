@@ -207,6 +207,9 @@ type ConsoleStreamer interface {
 	StreamVirtualMachineConsole(w http.ResponseWriter, r *http.Request, vm domain.VirtualMachine) error
 	// ConsoleInUse reports whether a browser is connected to the VM's console; connecting again cuts it off.
 	ConsoleInUse(vmID string) bool
+	// StreamVirtualMachineScreen relays the VM's screen (VNC); ScreenInUse is ConsoleInUse for it.
+	StreamVirtualMachineScreen(w http.ResponseWriter, r *http.Request, vm domain.VirtualMachine) error
+	ScreenInUse(vmID string) bool
 }
 
 type noopProvisioner struct{}
@@ -276,6 +279,14 @@ func (noopConsoleStreamer) StreamVirtualMachineConsole(http.ResponseWriter, *htt
 }
 
 func (noopConsoleStreamer) ConsoleInUse(string) bool {
+	return false
+}
+
+func (noopConsoleStreamer) StreamVirtualMachineScreen(http.ResponseWriter, *http.Request, domain.VirtualMachine) error {
+	return nil
+}
+
+func (noopConsoleStreamer) ScreenInUse(string) bool {
 	return false
 }
 
@@ -997,37 +1008,39 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"data": map[string]any{
-				"available": detail.ConsoleAvailable && detail.RuntimeStatus == "Running",
-				"inUse":     consoleStreamer.ConsoleInUse(vm.ID),
-				"message":   "KubeVirt console streaming is available while the VM is running",
+				"available":   detail.ConsoleAvailable && detail.RuntimeStatus == "Running",
+				"inUse":       consoleStreamer.ConsoleInUse(vm.ID),
+				"screenInUse": consoleStreamer.ScreenInUse(vm.ID),
+				"message":     "KubeVirt console streaming is available while the VM is running",
 			},
 		})
 	})
 
-	router.With(ownPages).Get("/api/v1/projects/{projectID}/vms/{vmID}/console/stream", func(w http.ResponseWriter, r *http.Request) {
-		vm, err := store.GetVirtualMachine(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "vmID"))
-		if err != nil {
-			writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
-			return
+	// streamWhileRunning relays a running VM's serial console or screen with stream.
+	streamWhileRunning := func(stream func(http.ResponseWriter, *http.Request, domain.VirtualMachine) error) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			vm, err := store.GetVirtualMachine(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "vmID"))
+			if err != nil {
+				writeError(w, http.StatusNotFound, "VM_NOT_FOUND", "virtual machine was not found")
+				return
+			}
+			detail, err := statusReader.GetVirtualMachineDetail(r.Context(), vm)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "VM_CONSOLE_UNAVAILABLE", "failed to read console capability")
+				return
+			}
+			if !detail.ConsoleAvailable || detail.RuntimeStatus != "Running" {
+				writeError(w, http.StatusConflict, "VM_CONSOLE_UNAVAILABLE", "virtual machine console is available only while the VM is running")
+				return
+			}
+			if err := stream(w, r, vm); err != nil {
+				writeError(w, http.StatusBadGateway, "VM_CONSOLE_STREAM_FAILED", "failed to stream virtual machine console")
+				return
+			}
 		}
-		detail, err := statusReader.GetVirtualMachineDetail(r.Context(), vm)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "VM_CONSOLE_UNAVAILABLE", "failed to read console capability")
-			return
-		}
-		if !detail.ConsoleAvailable || detail.RuntimeStatus != "Running" {
-			writeError(w, http.StatusConflict, "VM_CONSOLE_UNAVAILABLE", "virtual machine console is available only while the VM is running")
-			return
-		}
-		if consoleStreamer == nil {
-			writeError(w, http.StatusNotImplemented, "VM_CONSOLE_NOT_CONFIGURED", "console streamer is not configured")
-			return
-		}
-		if err := consoleStreamer.StreamVirtualMachineConsole(w, r, vm); err != nil {
-			writeError(w, http.StatusBadGateway, "VM_CONSOLE_STREAM_FAILED", "failed to stream virtual machine console")
-			return
-		}
-	})
+	}
+	router.With(ownPages).Get("/api/v1/projects/{projectID}/vms/{vmID}/console/stream", streamWhileRunning(consoleStreamer.StreamVirtualMachineConsole))
+	router.With(ownPages).Get("/api/v1/projects/{projectID}/vms/{vmID}/vnc", streamWhileRunning(consoleStreamer.StreamVirtualMachineScreen))
 
 	registerVolumeRoutes(router, store, provisioner, deps.VolumeStateReader, deps.SnapshotStateReader, vmLocks)
 	registerSnapshotRoutes(router, store, provisioner, deps.SnapshotStateReader, deps.VolumeStateReader, vmLocks)

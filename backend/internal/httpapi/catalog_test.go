@@ -67,9 +67,22 @@ type fakeStatusReader struct {
 }
 
 type recordingConsoleStreamer struct {
-	inUse  bool
-	called bool
-	vmID   string
+	inUse        bool
+	called       bool
+	vmID         string
+	screenInUse  bool
+	screenCalled bool
+}
+
+func (s *recordingConsoleStreamer) StreamVirtualMachineScreen(w http.ResponseWriter, _ *http.Request, vm domain.VirtualMachine) error {
+	s.screenCalled = true
+	s.vmID = vm.ID
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *recordingConsoleStreamer) ScreenInUse(string) bool {
+	return s.screenInUse
 }
 
 func (s *recordingConsoleStreamer) StreamVirtualMachineConsole(w http.ResponseWriter, _ *http.Request, vm domain.VirtualMachine) error {
