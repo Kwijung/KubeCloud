@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
@@ -61,6 +62,12 @@ type Config struct {
 	VMDNSServers string
 	// KubeVirtDiskAccessMode is the access mode of VM root disks: ReadWriteOnce or ReadWriteMany.
 	KubeVirtDiskAccessMode string
+	// KubernetesNamespace holds the control planes of users' Kubernetes clusters. KubernetesVersions lists the
+	// versions they can have, separated by commas; empty turns the feature off. KubernetesMaxClusters is how many
+	// there may be in all projects together: they share one etcd.
+	KubernetesNamespace   string
+	KubernetesVersions    string
+	KubernetesMaxClusters string
 	// SnapshotClass is the VolumeSnapshotClass volume snapshots use; empty uses the cluster's default.
 	SnapshotClass string
 }
@@ -85,6 +92,9 @@ func Load() Config {
 		LoadBalancerImage:          env("FJORD_LOAD_BALANCER_IMAGE", "docker.io/library/haproxy:3.4.10-alpine"),
 		ContainerNamespace:         env("FJORD_CONTAINER_NAMESPACE", "fjord-containers"),
 		ContainerRuntimeClass:      env("FJORD_CONTAINER_RUNTIME_CLASS", "kata-qemu"),
+		KubernetesNamespace:        env("FJORD_KUBERNETES_NAMESPACE", "fjord-kubernetes"),
+		KubernetesVersions:         env("FJORD_KUBERNETES_VERSIONS", ""),
+		KubernetesMaxClusters:      env("FJORD_KUBERNETES_MAX_CLUSTERS", "5"),
 		VPCDNSImage:                env("FJORD_VPC_DNS_IMAGE", "registry.k8s.io/coredns/coredns:v1.12.1"),
 		VPCDNSAddress:              env("FJORD_VPC_DNS_ADDRESS", "198.18.0.53"),
 		EgressBlockedCIDRs:         env("FJORD_EGRESS_BLOCKED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"),
@@ -113,6 +123,18 @@ func (c Config) VPCDNS() (image, address string, err error) {
 		image = c.VPCDNSImage
 	}
 	return image, addr.String(), nil
+}
+
+// Kubernetes returns the versions on offer, newest first and none when the feature is off, and the most clusters
+// there may be.
+func (c Config) Kubernetes() (versions []string, maxClusters int, err error) {
+	if versions, err = domain.ParseKubernetesVersions(c.KubernetesVersions); err != nil {
+		return nil, 0, fmt.Errorf("FJORD_KUBERNETES_VERSIONS: %w", err)
+	}
+	if maxClusters, err = strconv.Atoi(c.KubernetesMaxClusters); err != nil || maxClusters < 0 {
+		return nil, 0, fmt.Errorf("FJORD_KUBERNETES_MAX_CLUSTERS: %q is not a number of clusters", c.KubernetesMaxClusters)
+	}
+	return versions, maxClusters, nil
 }
 
 // FloatingIPRanges parses FloatingIPRange.
