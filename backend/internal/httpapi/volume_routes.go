@@ -438,10 +438,10 @@ func registerVolumeRoutes(router chi.Router, store Store, provisioner Provisione
 	})
 }
 
-// deletable says whether a detached volume in this state can be deleted: not while the cluster is still
-// creating it or a VM still holds it.
+// deletable says whether a detached volume in this state can be deleted: not while a VM still holds it. One being
+// created can be, because the cluster may never finish it.
 func deletable(status string) bool {
-	return status == kubevirt.VolumeAvailable || status == kubevirt.VolumeFailed || status == kubevirt.VolumeMissing
+	return status == kubevirt.VolumeAvailable || status == kubevirt.VolumeCreating || status == kubevirt.VolumeFailed || status == kubevirt.VolumeMissing
 }
 
 // isStoreVolumeError says whether err is one of the store's own refusals rather than a cluster failure

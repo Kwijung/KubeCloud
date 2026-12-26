@@ -413,12 +413,12 @@ func TestAttachAndDetachOnOneVMRunInOrder(t *testing.T) {
 	}
 }
 
-// Only an available, failed or missing volume can be deleted: not one still being created or detached.
+// A volume that a VM still holds or that is being reverted cannot be deleted. One that is never finished can.
 func TestDeleteRefusesBusyVolume(t *testing.T) {
 	e := newVolumeEnv()
 	_, body := e.do(t, http.MethodPost, "/volumes", `{"name":"busy","sizeGiB":1}`)
 	id := body["data"].(map[string]any)["id"].(string)
-	for _, st := range []string{kubevirt.VolumeCreating, kubevirt.VolumeDetaching} {
+	for _, st := range []string{kubevirt.VolumeInUse, kubevirt.VolumeDetaching} {
 		e.states[id] = kubevirt.VolumeState{Status: st}
 		if code, body := e.do(t, http.MethodDelete, "/volumes/"+id, ""); code != http.StatusConflict || errCode(body) != "VOLUME_BUSY" {
 			t.Fatalf("%s: %d %v", st, code, body)
@@ -427,8 +427,12 @@ func TestDeleteRefusesBusyVolume(t *testing.T) {
 	if len(e.prov.volumes.deleted) != 0 {
 		t.Fatal("a refused delete must not touch the cluster")
 	}
-	e.states[id] = kubevirt.VolumeState{Status: kubevirt.VolumeFailed}
-	if code, _ := e.do(t, http.MethodDelete, "/volumes/"+id, ""); code != http.StatusNoContent {
-		t.Fatalf("delete failed volume: %d", code)
+	for _, st := range []string{kubevirt.VolumeFailed, kubevirt.VolumeCreating} {
+		_, body := e.do(t, http.MethodPost, "/volumes", `{"name":"`+strings.ToLower(st)+`","sizeGiB":1}`)
+		id := body["data"].(map[string]any)["id"].(string)
+		e.states[id] = kubevirt.VolumeState{Status: st}
+		if code, _ := e.do(t, http.MethodDelete, "/volumes/"+id, ""); code != http.StatusNoContent {
+			t.Fatalf("delete %s volume: %d", st, code)
+		}
 	}
 }

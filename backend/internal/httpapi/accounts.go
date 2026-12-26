@@ -65,6 +65,8 @@ type AccountOptions struct {
 	Now     func() time.Time
 	// ProjectLeftovers names what a project still has in the cluster; nil is for an API without one.
 	ProjectLeftovers func(ctx context.Context, projectID string) ([]string, error)
+	// BodyWait is how long a change waits for more of its body; 0 is a minute.
+	BodyWait time.Duration
 	// Cost is bcrypt's; 0 is 12. Tests take less.
 	Cost int
 }
@@ -88,6 +90,9 @@ type accounts struct {
 // WithAccounts puts login and permissions in front of api. A route api gains is open to members when it is under
 // /api/v1/projects/{projectID}/ and otherwise only to admins, until it is let through here.
 func WithAccounts(api http.Handler, store AccountStore, options AccountOptions) http.Handler {
+	if options.BodyWait == 0 {
+		options.BodyWait = time.Minute
+	}
 	if options.Recheck == 0 {
 		options.Recheck = time.Minute
 	}
@@ -237,6 +242,7 @@ func (a *accounts) whileAllowed(w http.ResponseWriter, r *http.Request, projectI
 			writeError(w, http.StatusNotFound, "PROJECT_NOT_FOUND", "project was not found")
 			return
 		}
+		r.Body = &timedBody{r.Body, http.NewResponseController(w), a.options.BodyWait}
 		a.api.ServeHTTP(w, r)
 		return
 	}

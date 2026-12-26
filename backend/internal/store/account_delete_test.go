@@ -305,3 +305,71 @@ func TestNetworkStaysWhenTheClusterRefuses(t *testing.T) {
 		t.Errorf("vpc again: %v", err)
 	}
 }
+
+// Deleting in the cluster takes long and reads the database: it must not hold one of the few connections meanwhile, and
+// the row goes even when the request ran out of time.
+func TestNetworkDeleteHoldsNoConnection(t *testing.T) {
+	db, ctx := accountDB(t), context.Background()
+	network, err := db.CreateNetwork(ctx, "platform", "app", "10.7.0.0/16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	subnet, err := db.CreateSubnet(ctx, "platform", network.ID, "a", "10.7.1.0/24", "public", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slowly := func(what string, remove func(ctx context.Context, clusterDelete func() error) error) {
+		request, expire := context.WithCancel(ctx)
+		defer expire()
+		if err := remove(request, func() error {
+			if n := db.pool.Stat().AcquiredConns(); n != 0 {
+				t.Errorf("%s: %d connections held", what, n)
+			}
+			expire()
+			return nil
+		}); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	slowly("subnet", func(ctx context.Context, clusterDelete func() error) error {
+		_, err := db.DeleteSubnet(ctx, "platform", subnet.ID, clusterDelete)
+		return err
+	})
+	slowly("vpc", func(ctx context.Context, clusterDelete func() error) error {
+		_, err := db.DeleteNetwork(ctx, "platform", network.ID, clusterDelete)
+		return err
+	})
+	if _, err := db.GetNetwork(ctx, "platform", network.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the row stays: %v", err)
+	}
+}
+
+// A project made while the one with its ID is being deleted does not get the ID either.
+func TestProjectIDRetiredWhileWaiting(t *testing.T) {
+	db, ctx := accountDB(t), context.Background()
+	if _, err := db.CreateProject(ctx, "web", "Web", ""); err != nil {
+		t.Fatal(err)
+	}
+	created := make(chan error, 1)
+	tx, err := db.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	for _, q := range []string{`INSERT INTO deleted_projects (id, name) VALUES ('web', 'Web')`, `DELETE FROM projects WHERE id = 'web'`} {
+		if _, err := tx.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	go func() {
+		_, err := db.CreateProject(ctx, "web", "Another", "")
+		created <- err
+	}()
+	time.Sleep(200 * time.Millisecond) // it waits for the deletion now
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-created; !errors.Is(err, ErrProjectIDRetired) {
+		t.Errorf("%v", err)
+	}
+}

@@ -359,17 +359,25 @@ func (p *Postgres) GetProjectSummary(ctx context.Context, id string) (domain.Pro
 }
 
 func (p *Postgres) CreateProject(ctx context.Context, id, name, description string) (domain.ProjectSummary, error) {
-	tag, err := p.pool.Exec(ctx, `
-INSERT INTO projects (id, name, description)
-SELECT $1, $2, $3 WHERE NOT EXISTS (SELECT 1 FROM deleted_projects WHERE id = $1)`, id, name, description)
+	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO projects (id, name, description) VALUES ($1, $2, $3)`, id, name, description); err != nil {
+			return err
+		}
+		// After the insert, which waits for a deletion of this ID that is under way.
+		var retired bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM deleted_projects WHERE id = $1)`, id).Scan(&retired); err != nil {
+			return err
+		}
+		if retired {
+			return ErrProjectIDRetired
+		}
+		return nil
+	})
 	if err != nil {
 		if isUniqueViolation(err) {
 			return domain.ProjectSummary{}, ErrProjectIDTaken
 		}
 		return domain.ProjectSummary{}, err
-	}
-	if tag.RowsAffected() == 0 {
-		return domain.ProjectSummary{}, ErrProjectIDRetired
 	}
 	return p.GetProjectSummary(ctx, id)
 }

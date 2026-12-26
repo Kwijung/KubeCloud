@@ -1,7 +1,11 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -125,5 +129,86 @@ func TestDeleteWaitsForTheCreation(t *testing.T) {
 				t.Errorf("delete: %d", code)
 			}
 		})
+	}
+}
+
+// timingProvisioner notes until when each deletion of a rollback may take.
+type timingProvisioner struct {
+	failingSubnetProvisioner
+	until []time.Time
+}
+
+func (p *timingProvisioner) note(ctx context.Context) {
+	until, _ := ctx.Deadline()
+	p.until = append(p.until, until)
+	time.Sleep(20 * time.Millisecond)
+}
+
+func (p *timingProvisioner) DeleteSubnet(ctx context.Context, vpc string, s domain.Subnet, public []domain.Subnet) error {
+	p.note(ctx)
+	return p.failingSubnetProvisioner.DeleteSubnet(ctx, vpc, s, public)
+}
+
+func (p *timingProvisioner) DeleteNetwork(ctx context.Context, n domain.Network) error {
+	p.note(ctx)
+	return p.failingSubnetProvisioner.DeleteNetwork(ctx, n)
+}
+
+// A subnet that is slow to go takes no time from the rest of the rollback, and a VPC that stays is not called gone.
+func TestVPCRollbackSteps(t *testing.T) {
+	const body = `{"name":"app","cidr":"10.20.0.0/16","subnets":[{"name":"a","cidr":"10.20.1.0/24"},{"name":"b","cidr":"10.20.2.0/24"},{"name":"c","cidr":"10.20.3.0/24"}]}`
+	store := &fakeCatalogStore{}
+	np := &timingProvisioner{failingSubnetProvisioner: failingSubnetProvisioner{failName: "c"}}
+	router := NewRouterWithDependencies(Dependencies{Store: store, NetworkProvisioner: np})
+	if w := createNetworkRequest(router, body); w.Code != 502 || !strings.Contains(w.Body.String(), "the vpc was not created") || len(store.networks) != 0 {
+		t.Errorf("%d %s, rows %v", w.Code, w.Body, store.networks)
+	}
+	if len(np.until) != 4 { // c, b, a and the VPC
+		t.Fatalf("%d deletions", len(np.until))
+	}
+	for i := 1; i < len(np.until); i++ {
+		if np.until[i].Sub(np.until[i-1]) < 15*time.Millisecond {
+			t.Errorf("deletion %d shares the time of the one before", i)
+		}
+	}
+	np.deleteErr = errors.New("no")
+	if w := createNetworkRequest(router, body); w.Code != 502 || !strings.Contains(w.Body.String(), "delete it") || len(store.networks) != 1 {
+		t.Errorf("%d %s, rows %v", w.Code, w.Body, store.networks)
+	}
+}
+
+// A client that stops in the middle of its body does not keep the project busy, and one that sent it all is not cut off.
+func TestChangeWithAnUnfinishedBody(t *testing.T) {
+	const wait = 100 * time.Millisecond
+	ended := make(chan error, 1)
+	a := newAccountTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.ReadAll(r.Body); err != nil {
+			ended <- err
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			ended <- errors.New("cut off")
+		case <-time.After(4 * wait):
+			ended <- nil
+		}
+	}), AccountOptions{BodyWait: wait})
+	server := httptest.NewServer(a.api)
+	defer server.Close()
+	for body, complete := range map[string]bool{"0123": false, "0123456789": true} {
+		conn, err := net.Dial("tcp", server.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		fmt.Fprintf(conn, "POST /api/v1/projects/mine/vms HTTP/1.1\r\nHost: x\r\nCookie: %s=token-member\r\nContent-Length: 10\r\n\r\n%s", sessionCookie, body)
+		select {
+		case err := <-ended:
+			if (err == nil) != complete {
+				t.Errorf("body %q: %v", body, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("body %q: still running", body)
+		}
 	}
 }

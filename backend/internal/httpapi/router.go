@@ -1122,8 +1122,11 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			subnet, apiErr := createSubnet(r.Context(), store, networkProvisioner, network, subnetRequest)
 			if apiErr != nil {
 				// The client may be gone; finish removing what was made either way.
-				rollbackNetwork(context.WithoutCancel(r.Context()), store, networkProvisioner, network, subnets)
-				apiErr.message = fmt.Sprintf("subnet %s: %s; the vpc was not created", subnetRequest.Name, apiErr.message)
+				outcome := "the vpc was not created"
+				if !rollbackNetwork(context.WithoutCancel(r.Context()), store, networkProvisioner, network, subnets) {
+					outcome = "the vpc could not be removed again; delete it"
+				}
+				apiErr.message = fmt.Sprintf("subnet %s: %s; %s", subnetRequest.Name, apiErr.message, outcome)
 				apiErr.write(w)
 				return
 			}

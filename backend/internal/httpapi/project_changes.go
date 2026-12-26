@@ -1,6 +1,11 @@
 package httpapi
 
-import "sync"
+import (
+	"io"
+	"net/http"
+	"sync"
+	"time"
+)
 
 // projectChanges keeps the deletion of a project apart from the requests that change something in it. One that is
 // under way may be about to make a VM or a disk in the cluster. The API runs as a single replica, so counting in the
@@ -47,4 +52,18 @@ func (c *projectChanges) beginDelete(projectID string) (func(), bool) {
 		defer c.mu.Unlock()
 		delete(c.deleting, projectID)
 	}, true
+}
+
+// timedBody is the body of a change. A client that stops sending ends its request, which would keep the project from
+// being deleted. Large uploads may take as long as they need while they get on.
+type timedBody struct {
+	io.ReadCloser
+	conn *http.ResponseController
+	wait time.Duration
+}
+
+func (b *timedBody) Read(p []byte) (int, error) {
+	// Tests have no connection to set this on. At the end of the body the server clears it.
+	_ = b.conn.SetReadDeadline(time.Now().Add(b.wait))
+	return b.ReadCloser.Read(p)
 }

@@ -147,10 +147,14 @@ func createSubnet(ctx context.Context, store Store, provisioner NetworkProvision
 
 // rollbackNetwork removes a VPC that could not be created whole: its subnets newest first (so the public
 // subnet hosting the NAT gateway goes last), then the VPC. What the cluster does not let
-// go stays in the database too, with the VPC, for the user to delete.
-func rollbackNetwork(ctx context.Context, store Store, provisioner NetworkProvisioner, network domain.Network, created []domain.Subnet) {
-	ctx, cancel := context.WithTimeout(ctx, changeTimeout)
-	defer cancel()
+// go stays in the database too, with the VPC, for the user to delete. It says whether the VPC is gone.
+func rollbackNetwork(ctx context.Context, store Store, provisioner NetworkProvisioner, network domain.Network, created []domain.Subnet) bool {
+	// Each step gets its own time: a subnet waits for its last pods.
+	step := func(run func(ctx context.Context) error) error {
+		ctx, cancel := context.WithTimeout(ctx, changeTimeout)
+		defer cancel()
+		return run(ctx)
+	}
 	for i := len(created) - 1; i >= 0; i-- {
 		subnet := created[i]
 		var remainingPublic []domain.Subnet
@@ -161,23 +165,36 @@ func rollbackNetwork(ctx context.Context, store Store, provisioner NetworkProvis
 				}
 			}
 		}
-		if _, err := store.DeleteSubnet(ctx, network.ProjectID, subnet.ID, func() error {
-			return provisioner.DeleteSubnet(ctx, network.OVNVPCName, subnet, remainingPublic)
+		if err := step(func(ctx context.Context) error {
+			_, err := store.DeleteSubnet(ctx, network.ProjectID, subnet.ID, func() error {
+				return provisioner.DeleteSubnet(ctx, network.OVNVPCName, subnet, remainingPublic)
+			})
+			return err
 		}); err != nil {
 			log.Printf("roll back vpc %s: delete subnet %s: %v", network.ID, subnet.ID, err)
 		}
 	}
-	groups, err := store.ListSecurityGroups(ctx, network.ProjectID, network.ID)
-	if err != nil {
+	var groups []domain.SecurityGroup
+	if err := step(func(ctx context.Context) (err error) {
+		groups, err = store.ListSecurityGroups(ctx, network.ProjectID, network.ID)
+		return err
+	}); err != nil {
 		log.Printf("roll back vpc %s: list security groups: %v", network.ID, err)
 	}
-	if _, err := store.DeleteNetwork(ctx, network.ProjectID, network.ID, func() error {
-		return provisioner.DeleteNetwork(ctx, network)
+	if err := step(func(ctx context.Context) error {
+		_, err := store.DeleteNetwork(ctx, network.ProjectID, network.ID, func() error {
+			return provisioner.DeleteNetwork(ctx, network)
+		})
+		return err
 	}); err != nil {
 		log.Printf("roll back vpc %s: %v", network.ID, err)
-		return
+		return false
 	}
-	deleteSecurityGroupResources(ctx, provisioner, groups)
+	_ = step(func(ctx context.Context) error {
+		deleteSecurityGroupResources(ctx, provisioner, groups)
+		return nil
+	})
+	return true
 }
 
 // refuseWithoutVPCNetworking answers 409 when the cluster has no VPC networking: a VPC or subnet made there
