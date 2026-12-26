@@ -170,7 +170,8 @@ FJORD_E2E_USER=<admin> FJORD_E2E_PASSWORD=<password> \
 - `FJORD_E2E_USER`, `FJORD_E2E_PASSWORD`: an admin who has changed the temporary password. The console tests in
   `frontend/e2e` take the same two.
   On the kvirt cluster put `scripts/kvirt-e2e.py` before the command instead: it logs in as an account for tests,
-  whose password is only in the cluster.
+  whose password is only in the cluster. `frontend/test-results` holds its session and, after a failure, traces with
+  it: do not pass that folder on.
 - `FJORD_E2E_DISK_ACCESS_MODE`: the access mode root disks must have. Empty skips that check.
 - `TestLoadBalancer` starts three small VMs. It and `TestFloatingIPs` are skipped when the cluster has no
   floating IP range.
@@ -231,6 +232,14 @@ read -rs PASSWORD && printf %s "$PASSWORD" |
 
 The first login asks for a new password. With `--from-literal=keep-password=true` as well, the password may be short and
 stays. Use that only on a development cluster that nobody else can reach.
+
+Before others can reach the console, change the password of `admin`, disable the user `e2e-admin`, which
+`scripts/kvirt-e2e.py` makes for tests and is an admin too, and delete the Secrets of both. The script would make its
+account again with the first one:
+
+```bash
+kubectl -n fjord-system delete secret fjord-bootstrap-admin fjord-e2e-admin
+```
 
 ### When no admin can log in
 
