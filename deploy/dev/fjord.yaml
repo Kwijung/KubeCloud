@@ -143,7 +143,8 @@ metadata:
     pod-security.kubernetes.io/enforce: baseline
 ---
 # The administrator of a user cluster can make its API server call any address, as a webhook. It may only reach
-# what it needs: its data in Kamaji's etcd, and names.
+# what it needs: its data in Kamaji's etcd, and the names of its members. So it can find out which names this
+# cluster has, but not connect to them.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

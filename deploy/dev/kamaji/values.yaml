@@ -11,6 +11,9 @@ resources:
     memory: 512Mi
 kamaji-etcd:
   replicas: 1
+  # Well below the volume, so that etcd stops taking writes before the disk is full. One cluster can still use it
+  # all up, and then every cluster is refused.
+  quotaBackendBytes: "2147483648"
   persistentVolumeClaim:
     size: 4Gi
     storageClassName: kvirt

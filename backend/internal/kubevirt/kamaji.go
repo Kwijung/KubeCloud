@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/util/retry"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
@@ -68,38 +69,41 @@ func (c *ControlPlanes) resources() dynamic.ResourceInterface {
 }
 
 // Apply makes a control plane, or brings the version and the number of replicas of one that exists up to date.
-// Nothing else of it can change.
+// Nothing else of it can change. It reads first: while Kamaji is down every write is refused, also one that would
+// find the object there, and clusters that need no change are fine then.
 func (c *ControlPlanes) Apply(ctx context.Context, cp domain.KubernetesControlPlane) error {
-	_, err := c.resources().Create(ctx, &unstructured.Unstructured{Object: buildTenantControlPlane(c.namespace, cp)}, metav1.CreateOptions{})
-	if err == nil {
+	// Kamaji writes to the object too, so an update can meet a newer one.
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, err := c.resources().Get(ctx, cp.ID, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			if _, err := c.resources().Create(ctx, &unstructured.Unstructured{Object: buildTenantControlPlane(c.namespace, cp)}, metav1.CreateOptions{}); err != nil {
+				return fmt.Errorf("create control plane: %w", err)
+			}
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read control plane: %w", err)
+		}
+		if current.GetDeletionTimestamp() != nil {
+			return fmt.Errorf("control plane %s is still being deleted", cp.ID)
+		}
+		version, _, _ := unstructured.NestedString(current.Object, "spec", "kubernetes", "version")
+		replicas, _, _ := unstructured.NestedInt64(current.Object, "spec", "controlPlane", "deployment", "replicas")
+		if version == cp.Version && replicas == int64(cp.Replicas) {
+			return nil
+		}
+		// An update rather than a new object: Kamaji fills in fields that must stay as they are.
+		if err := unstructured.SetNestedField(current.Object, cp.Version, "spec", "kubernetes", "version"); err != nil {
+			return err
+		}
+		if err := unstructured.SetNestedField(current.Object, int64(cp.Replicas), "spec", "controlPlane", "deployment", "replicas"); err != nil {
+			return err
+		}
+		if _, err := c.resources().Update(ctx, current, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("update control plane: %w", err)
+		}
 		return nil
-	}
-	if !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("create control plane: %w", err)
-	}
-	current, err := c.resources().Get(ctx, cp.ID, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("read control plane: %w", err)
-	}
-	if current.GetDeletionTimestamp() != nil {
-		return fmt.Errorf("control plane %s is still being deleted", cp.ID)
-	}
-	version, _, _ := unstructured.NestedString(current.Object, "spec", "kubernetes", "version")
-	replicas, _, _ := unstructured.NestedInt64(current.Object, "spec", "controlPlane", "deployment", "replicas")
-	if version == cp.Version && replicas == int64(cp.Replicas) {
-		return nil
-	}
-	// An update rather than a new object: Kamaji fills in fields that must stay as they are.
-	if err := unstructured.SetNestedField(current.Object, cp.Version, "spec", "kubernetes", "version"); err != nil {
-		return err
-	}
-	if err := unstructured.SetNestedField(current.Object, int64(cp.Replicas), "spec", "controlPlane", "deployment", "replicas"); err != nil {
-		return err
-	}
-	if _, err := c.resources().Update(ctx, current, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("update control plane: %w", err)
-	}
-	return nil
+	})
 }
 
 // State reads how a control plane is doing; nil when there is none.
@@ -213,6 +217,11 @@ func tenantControlPlaneState(object *unstructured.Unstructured) domain.Kubernete
 	switch status {
 	case "Ready", "Upgrading", "WriteLimited":
 		state.Ready = true
+	case "Unknown":
+		// Kamaji says this while pods are replaced for any reason but a new version, such as a renewed
+		// certificate. The API still answers if one of them is ready.
+		ready, _, _ := unstructured.NestedInt64(object.Object, "status", "kubernetesResources", "deployment", "readyReplicas")
+		state.Ready = ready > 0
 	}
 	endpoint, _, _ := unstructured.NestedString(object.Object, "status", "controlPlaneEndpoint")
 	if host, _, err := net.SplitHostPort(endpoint); err == nil {

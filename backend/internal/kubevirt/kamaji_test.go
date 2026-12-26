@@ -8,11 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 )
@@ -80,6 +82,34 @@ func TestControlPlaneLife(t *testing.T) {
 	}
 }
 
+func TestApplyControlPlaneWrites(t *testing.T) {
+	ctx := context.Background()
+	cp := domain.KubernetesControlPlane{ID: "k8s-1", Version: "v1.36.0", PrivateIP: "10.0.0.250", Replicas: 1}
+	c := testControlPlanes(&unstructured.Unstructured{Object: buildTenantControlPlane("fjord-kubernetes", cp)})
+	client := c.client.(*fake.FakeDynamicClient)
+	refuse := func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, errors.New("webhook is down") }
+	client.PrependReactor("create", "*", refuse)
+	if err := c.Apply(ctx, cp); err != nil {
+		t.Errorf("a cluster that needs no change fails while Kamaji is down: %v", err)
+	}
+	conflicts := 1
+	client.PrependReactor("update", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if conflicts == 0 {
+			return false, nil, nil
+		}
+		conflicts--
+		return true, nil, apierrors.NewConflict(tenantControlPlanes.GroupResource(), cp.ID, errors.New("changed"))
+	})
+	cp.Version = "v1.37.0"
+	if err := c.Apply(ctx, cp); err != nil {
+		t.Errorf("after a conflict: %v", err)
+	}
+	made, _ := c.resources().Get(ctx, cp.ID, metav1.GetOptions{})
+	if version, _, _ := unstructured.NestedString(made.Object, "spec", "kubernetes", "version"); version != "v1.37.0" {
+		t.Errorf("version %q", version)
+	}
+}
+
 func TestTenantControlPlaneState(t *testing.T) {
 	object := func(status string) *unstructured.Unstructured {
 		return &unstructured.Unstructured{Object: map[string]any{"status": map[string]any{
@@ -93,6 +123,11 @@ func TestTenantControlPlaneState(t *testing.T) {
 		if state.Ready != ready || state.Version != "v1.36.0" || state.Endpoint != "10.96.3.4" || (state.Message == "why") == ready {
 			t.Errorf("%q: %+v", status, state)
 		}
+	}
+	rolling := object("Unknown")
+	_ = unstructured.SetNestedField(rolling.Object, int64(1), "status", "kubernetesResources", "deployment", "readyReplicas")
+	if !tenantControlPlaneState(rolling).Ready {
+		t.Error("a control plane with a ready pod is not ready while another pod is replaced")
 	}
 	if state := tenantControlPlaneState(&unstructured.Unstructured{Object: map[string]any{}}); state != (domain.KubernetesControlPlaneState{}) {
 		t.Errorf("new: %+v", state)

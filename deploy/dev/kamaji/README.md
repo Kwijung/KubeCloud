@@ -4,6 +4,8 @@ Managed Kubernetes needs [Kamaji](https://github.com/clastix/kamaji), which runs
 clusters, and cert-manager, which Kamaji needs. Both are installed by hand, and Flux does not manage them: the
 data of every user cluster is in Kamaji's etcd, so a merge or a rollback must not touch it.
 
+The API needs no restart when Kamaji is installed later: it looks for the TenantControlPlane CRD each time.
+
 ```bash
 helm repo add jetstack https://charts.jetstack.io
 helm repo add clastix https://clastix.github.io/charts
@@ -16,7 +18,8 @@ kubectl get datastore default   # READY must be true
 
 Set `kamaji-etcd.persistentVolumeClaim.storageClassName` in `values.yaml` to a class of the cluster.
 
-These are the versions installed on the kvirt cluster (`helm get values` gave `values.yaml` on 2026-12-26):
+These are the versions installed on the kvirt cluster (`helm get values` on 2026-12-26 gave `values.yaml` except
+`quotaBackendBytes`, which was added later and is not applied there yet):
 
 | Image | Digest |
 |---|---|
@@ -30,4 +33,6 @@ Before opening it to users:
 
 - Kamaji's free releases are `edge` ones, meant for testing and evaluation.
 - There is no backup of etcd yet.
+- All clusters share one etcd. One that fills it up stops writes for all of them, and nothing limits a single
+  cluster yet.
 - `helm uninstall kamaji` deletes etcd's volume with these values, and with it every user cluster.
