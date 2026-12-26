@@ -430,7 +430,7 @@ spec:
           value: "true"
         - name: FJORD_OVN_EXTERNAL_NETWORK
           value: ovn-vpc-external-network
-        image: ghcr.io/vldskj/fjord-api:3de5195895fbd8c9ea3d388a87e88451b6d70812
+        image: ghcr.io/vldskj/fjord-api:6a8684a357c02c7d0489335bc005bc59f42c4730
         imagePullPolicy: IfNotPresent
         name: api
         ports:
@@ -502,7 +502,7 @@ spec:
                 operator: DoesNotExist
             weight: 100
       containers:
-      - image: ghcr.io/vldskj/fjord-web:3de5195895fbd8c9ea3d388a87e88451b6d70812
+      - image: ghcr.io/vldskj/fjord-web:6a8684a357c02c7d0489335bc005bc59f42c4730
         imagePullPolicy: IfNotPresent
         name: web
         ports:
@@ -601,6 +601,54 @@ spec:
         matchLabels:
           k8s-app: kube-dns
   podSelector: {}
+  policyTypes:
+  - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: image-import
+  namespace: fjord-vms
+spec:
+  egress:
+  - ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+    to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 0.0.0.0/8
+        - 10.0.0.0/8
+        - 100.64.0.0/10
+        - 127.0.0.0/8
+        - 169.254.0.0/16
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 198.18.0.0/15
+        - 224.0.0.0/4
+        - 240.0.0.0/4
+    - ipBlock:
+        cidr: ::/0
+        except:
+        - ::/96
+        - 64:ff9b::/96
+        - 64:ff9b:1::/48
+        - fc00::/7
+        - fe80::/10
+        - ff00::/8
+  podSelector:
+    matchLabels:
+      cdi.kubevirt.io: importer
   policyTypes:
   - Egress
 ---
