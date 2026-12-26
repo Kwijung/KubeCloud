@@ -40,6 +40,8 @@ type Store interface {
 	CreateVirtualMachine(ctx context.Context, projectID string, input domain.CreateVirtualMachineInput) (domain.VirtualMachineProvisioningPlan, error)
 	GetVirtualMachine(ctx context.Context, projectID string, vmID string) (domain.VirtualMachine, error)
 	DeleteVirtualMachine(ctx context.Context, projectID string, vmID string) error
+	// EjectCDROM records that a VM's CD-ROM (0 install ISO, 1 driver ISO) is empty; ErrNotFound if it was.
+	EjectCDROM(ctx context.Context, projectID, vmID string, index int) error
 	ListNetworks(ctx context.Context, projectID string) ([]domain.Network, error)
 	GetNetwork(ctx context.Context, projectID string, networkID string) (domain.Network, error)
 	CreateNetwork(ctx context.Context, projectID string, name string, cidr string) (domain.Network, error)
@@ -167,6 +169,8 @@ type Provisioner interface {
 	CreateRootRevertDisk(ctx context.Context, vm domain.VirtualMachine) error
 	DeleteRootDisk(ctx context.Context, vm domain.VirtualMachine, generation int) error
 	UseRootDisk(ctx context.Context, vm domain.VirtualMachine, generation int) error
+	// EjectCDROM takes a CD-ROM out of a stopped VM and deletes the copy of the ISO in it.
+	EjectCDROM(ctx context.Context, vm domain.VirtualMachine, index int) error
 }
 
 // ImageCache keeps registered images imported in the cluster so VMs clone them instead of downloading.
@@ -254,6 +258,7 @@ func (noopProvisioner) DeleteVolumeDisk(context.Context, domain.Volume, int) err
 func (noopProvisioner) CreateRootRevertDisk(context.Context, domain.VirtualMachine) error { return nil }
 func (noopProvisioner) DeleteRootDisk(context.Context, domain.VirtualMachine, int) error  { return nil }
 func (noopProvisioner) UseRootDisk(context.Context, domain.VirtualMachine, int) error     { return nil }
+func (noopProvisioner) EjectCDROM(context.Context, domain.VirtualMachine, int) error      { return nil }
 
 type noopStatusReader struct{}
 
@@ -740,14 +745,25 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			SecurityGroupIDs []string                   `json:"securityGroupIds"`
 			CloudInit        *domain.CloudInitConfig    `json:"cloudInit"`
 			Volumes          []domain.CreateVolumeInput `json:"volumes"`
+			// Boot installs from an ISO onto a blank root disk, in place of imageId.
+			Boot *struct {
+				ISO       string `json:"iso"`
+				DriverISO string `json:"driverIso"`
+				OSType    string `json:"osType"`
+			} `json:"boot"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must be valid JSON")
 			return
 		}
 		request.MachineTypeID = strings.TrimSpace(request.MachineTypeID)
-		if request.Name == "" || request.ImageID == "" || (request.MachineTypeID == "") == (request.Custom == nil) {
-			writeError(w, http.StatusBadRequest, "INVALID_VM_REQUEST", "name, imageId, and either machineTypeId or custom are required")
+		var boot *domain.BootFromISO
+		if request.Boot != nil {
+			boot = &domain.BootFromISO{ISO: strings.TrimSpace(request.Boot.ISO), DriverISO: strings.TrimSpace(request.Boot.DriverISO), OSType: request.Boot.OSType}
+			request.CloudInit = nil // an installer sets up its own accounts
+		}
+		if request.Name == "" || (request.ImageID == "") == (boot == nil || boot.ISO == "") || (request.MachineTypeID == "") == (request.Custom == nil) {
+			writeError(w, http.StatusBadRequest, "INVALID_VM_REQUEST", "name, either imageId or boot.iso, and either machineTypeId or custom are required")
 			return
 		}
 		// The user name goes into cloud-init user data, useradd and chpasswd unquoted, so take only a plain
@@ -815,6 +831,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			PrivateIP:        request.PrivateIP,
 			SecurityGroupIDs: request.SecurityGroupIDs,
 			CloudInit:        request.CloudInit,
+			Boot:             boot,
 		})
 		if err != nil {
 			removeVolumes(r.Context(), store, provisioner, newVolumes)
@@ -834,6 +851,10 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 				writeError(w, http.StatusBadRequest, "INVALID_IMAGE", "imageId not found in this project")
 			case errors.Is(err, storepkg.ErrImageIsISO):
 				writeError(w, http.StatusBadRequest, "IMAGE_IS_ISO", "an install iso cannot be a virtual machine's disk")
+			case errors.Is(err, storepkg.ErrImageNotISO):
+				writeError(w, http.StatusBadRequest, "IMAGE_NOT_ISO", "boot.iso and boot.driverIso must be iso images")
+			case errors.Is(err, storepkg.ErrImageOSTypeInvalid):
+				writeError(w, http.StatusBadRequest, "IMAGE_OS_TYPE_INVALID", "osType must be linux or windows")
 			case errors.Is(err, storepkg.ErrImageNotReady):
 				writeError(w, http.StatusConflict, "IMAGE_NOT_READY", "image has not finished importing")
 			case errors.Is(err, storepkg.ErrMachineTypeNotFound):
@@ -1073,6 +1094,7 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 	registerSnapshotRoutes(router, store, provisioner, deps.SnapshotStateReader, deps.VolumeStateReader, vmLocks)
 	registerRevertRoutes(router, store, provisioner, deps.VolumeStateReader, deps.SnapshotStateReader, vmLocks)
 	registerVMRevertRoutes(router, store, provisioner, deps.SnapshotStateReader, vmLocks)
+	registerCDROMRoutes(router, store, provisioner, deps.SnapshotStateReader, vmLocks)
 
 	router.Get("/api/v1/projects/{projectID}/networks", func(w http.ResponseWriter, r *http.Request) {
 		networks, err := store.ListNetworks(r.Context(), chi.URLParam(r, "projectID"))

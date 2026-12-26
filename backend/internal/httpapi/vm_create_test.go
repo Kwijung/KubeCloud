@@ -24,6 +24,7 @@ type recordingProvisioner struct {
 	reverts      revertCalls
 	dnsCalls     []string
 	roots        rootCalls
+	ejected      []string // vmID@cdrom index
 }
 
 func (p *recordingProvisioner) CreateVirtualMachine(_ context.Context, plan domain.VirtualMachineProvisioningPlan) error {

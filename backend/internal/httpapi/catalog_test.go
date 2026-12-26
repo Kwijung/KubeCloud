@@ -178,6 +178,10 @@ func (s *fakeCatalogStore) CreateVirtualMachine(_ context.Context, projectID str
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrImageNotFound
 	case input.ImageID == "importing":
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrImageNotReady
+	case input.Boot != nil && input.Boot.ISO == "disk-image":
+		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrImageNotISO
+	case input.Boot != nil && input.Boot.OSType != "linux" && input.Boot.OSType != "windows":
+		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrImageOSTypeInvalid
 	case input.ImageID == "alpine-iso":
 		return domain.VirtualMachineProvisioningPlan{}, storepkg.ErrImageIsISO
 	case input.MachineTypeID == "missing":
