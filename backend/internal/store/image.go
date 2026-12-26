@@ -427,5 +427,8 @@ func (p *Postgres) ImageFirmwareOfVM(ctx context.Context, projectID, vmID string
 SELECT i.os_type, i.firmware
 FROM virtual_machines v JOIN images i ON i.id = v.image_id
 WHERE v.project_id = $1 AND v.id = $2`, projectID, vmID).Scan(&osType, &firmware)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = ErrNotFound
+	}
 	return osType, firmware, err
 }

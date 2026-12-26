@@ -29,25 +29,28 @@ type fakeCatalogStore struct {
 	createSubnetErr error
 	deleteSubnetErr error
 	createImageErr  error
-	deleteImageErr  error
-	machineTypeErr  error
-	lastImageInput  domain.CreateImageInput
-	customSettings  domain.CustomMachineTypeSettings
-	volumes         []domain.Volume
-	groups          []domain.SecurityGroupDetail
-	vmGroups        map[string][]domain.SecurityGroupRef
-	onAddRule       func()
-	floatingIPs     []domain.FloatingIP
-	loadBalancers   []domain.LoadBalancer
-	chosenIPs       map[string]string        // by VM ID
-	dns             map[string]domain.VPCDNS // by VPC ID, with Network, Subnet and PrivateIP
-	onListAll       func()                   // runs after ListAllLoadBalancers has read
-	vmGroupsErr     error
-	removeTargetErr error // returned after the targets are removed
-	groupErr        error // creating or deleting a group, or adding a rule
-	snapshots       []domain.Snapshot
-	containers      []domain.Container // under containerMu
-	progressSeen    []int              // image progress values recorded, under fakeImageMu
+	// beforeSnapshotImage runs as an image from a snapshot is recorded; a non-nil error fails the recording.
+	beforeSnapshotImage func() error
+	vmFirmwareErr       error // what ImageFirmwareOfVM fails with
+	deleteImageErr      error
+	machineTypeErr      error
+	lastImageInput      domain.CreateImageInput
+	customSettings      domain.CustomMachineTypeSettings
+	volumes             []domain.Volume
+	groups              []domain.SecurityGroupDetail
+	vmGroups            map[string][]domain.SecurityGroupRef
+	onAddRule           func()
+	floatingIPs         []domain.FloatingIP
+	loadBalancers       []domain.LoadBalancer
+	chosenIPs           map[string]string        // by VM ID
+	dns                 map[string]domain.VPCDNS // by VPC ID, with Network, Subnet and PrivateIP
+	onListAll           func()                   // runs after ListAllLoadBalancers has read
+	vmGroupsErr         error
+	removeTargetErr     error // returned after the targets are removed
+	groupErr            error // creating or deleting a group, or adding a rule
+	snapshots           []domain.Snapshot
+	containers          []domain.Container // under containerMu
+	progressSeen        []int              // image progress values recorded, under fakeImageMu
 }
 
 func (s *fakeCatalogStore) GetCustomMachineTypeSettings(context.Context) (domain.CustomMachineTypeSettings, error) {
