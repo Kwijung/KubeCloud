@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http/httptest"
 	"os"
@@ -29,6 +30,9 @@ type fakeKubernetes struct {
 	// beforeUpgrade stands for what another request does just before an upgrade is saved.
 	beforeUpgrade func(k *domain.KubernetesCluster)
 	unlinkFor     time.Duration // how long deleting a link may take, when it was last asked
+	unlinkErr     error
+	applyErr      error
+	applyFor      time.Duration // how long writing a control plane may take, when it was last asked
 	keepPlane     bool          // a deleted control plane stays, terminating
 }
 
@@ -98,7 +102,13 @@ func (f *fakeKubernetes) DeleteKubernetesCluster(_ context.Context, id string) e
 }
 
 func (f *fakeKubernetes) Available(context.Context) (bool, error) { return !f.missing, f.askErr }
-func (f *fakeKubernetes) Apply(_ context.Context, cp domain.KubernetesControlPlane) error {
+func (f *fakeKubernetes) Apply(ctx context.Context, cp domain.KubernetesControlPlane) error {
+	if end, ok := ctx.Deadline(); ok {
+		f.applyFor = time.Until(end)
+	}
+	if f.applyErr != nil {
+		return f.applyErr
+	}
 	if err := f.call("apply " + cp.ID + " " + cp.Version + " " + cp.PrivateIP); err != nil {
 		return err
 	}
@@ -132,6 +142,10 @@ func (f *fakeKubernetes) ApplyKubernetesLink(_ context.Context, l kubevirt.Kuber
 func (f *fakeKubernetes) DeleteKubernetesLink(ctx context.Context, l kubevirt.KubernetesLink) error {
 	if end, ok := ctx.Deadline(); ok {
 		f.unlinkFor = time.Until(end)
+	}
+	if f.unlinkErr != nil {
+		f.calls = append(f.calls, "unlink fails")
+		return f.unlinkErr
 	}
 	return f.call("unlink " + l.PrivateIP)
 }
@@ -276,15 +290,57 @@ func TestKubernetesUpgradesAtOnce(t *testing.T) {
 func TestKubernetesControlPlaneRefused(t *testing.T) {
 	ctx := context.Background()
 	f := newKubernetesFixture(t).up()
-	f.k.fail = "apply"
-	f.loop.round(ctx)
-	f.answers("GET", clusterPath, "", 200, `"status":"Running"`)
+	f.k.applyErr = errors.New("cannot read")
 	f.expect("PUT", clusterPath+"/version", `{"version":"v1.37.0"}`, 202, "")
 	f.loop.round(ctx)
+	f.answers("GET", clusterPath, "", 200, `"status":"Upgrading"`)
+
+	f = newKubernetesFixture(t).up()
+	f.k.applyErr = fmt.Errorf("%w: webhook", kubevirt.ErrControlPlaneRefused)
+	f.loop.round(ctx)
+	f.answers("GET", clusterPath, "", 200, `"status":"Running"`)
+	f.answers("PUT", clusterPath+"/version", `{"version":"v1.37.0"}`, 202, `"status":"Upgrading"`)
+	f.loop.round(ctx)
 	f.answers("GET", clusterPath, "", 200, `"status":"Error"`)
-	f.k.fail = ""
+	f.k.applyErr = nil
 	f.loop.round(ctx)
 	f.answers("GET", clusterPath, "", 200, `"status":"Upgrading"`)
+}
+
+func TestKubernetesStuckDelete(t *testing.T) {
+	ctx := context.Background()
+	f := newKubernetesFixture(t).up()
+	f.expect("DELETE", clusterPath, "", 202, "")
+	f.k.unlinkErr = fmt.Errorf("wait: %w", context.DeadlineExceeded)
+	f.loop.round(ctx)
+	f.loop.round(ctx)
+	f.wantCalls("the second round leaves the vpc alone", "unlink fails")
+	f.k.unlinkErr = nil
+	f.loop.stuck["k8s-prod"] = time.Now()
+	f.loop.round(ctx)
+	if len(f.k.clusters) != 0 {
+		t.Error("not tried again after the pause")
+	}
+}
+
+func TestKubernetesWaitForTheVPC(t *testing.T) {
+	f := newKubernetesFixture(t).up()
+	unlock, err := f.loop.locks.lock(context.Background(), "platform-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const held = 300 * time.Millisecond
+	time.AfterFunc(held, unlock)
+	f.loop.round(context.Background())
+	if f.k.applyFor < changeTimeout-held/2 {
+		t.Errorf("waiting for the vpc took from the time for the work: %s left", f.k.applyFor)
+	}
+}
+
+func TestKubernetesAddressesUnreadable(t *testing.T) {
+	f := newKubernetesFixture(t)
+	f.reader.usedErr = errors.New("away")
+	f.expect("POST", "/kubernetes-clusters", clusterBody, 502, "KUBERNETES_PROVISION_FAILED")
 }
 
 func TestKubernetesRequestsWakeTheLoop(t *testing.T) {
