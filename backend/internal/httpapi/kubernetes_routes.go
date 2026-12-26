@@ -40,7 +40,7 @@ type KubernetesStore interface {
 	ListAllKubernetesClusters(ctx context.Context) ([]domain.KubernetesCluster, error)
 	GetKubernetesCluster(ctx context.Context, projectID, id string) (domain.KubernetesCluster, error)
 	CreateKubernetesCluster(ctx context.Context, projectID, privateIP string, limit int, in domain.KubernetesClusterInput) (domain.KubernetesCluster, error)
-	UpgradeKubernetesCluster(ctx context.Context, projectID, id, version string, versions []string) (domain.KubernetesCluster, error)
+	UpgradeKubernetesCluster(ctx context.Context, projectID, id, from, version string, versions []string) (domain.KubernetesCluster, error)
 	SetKubernetesWorkerCount(ctx context.Context, projectID, id string, count int) (domain.KubernetesCluster, error)
 	// MarkKubernetesClusterDeleting comes before DeleteKubernetesCluster, which only removes the record.
 	MarkKubernetesClusterDeleting(ctx context.Context, projectID, id string) (domain.KubernetesCluster, error)
@@ -59,6 +59,7 @@ type Kubernetes struct {
 var (
 	errKubernetesUnavailable = &apiError{http.StatusConflict, "KUBERNETES_UNAVAILABLE", "this cluster does not run kubernetes clusters"}
 	errKubernetesStatus      = &apiError{http.StatusBadGateway, "KUBERNETES_STATUS_UNAVAILABLE", "failed to read kubernetes clusters from the cluster"}
+	errNoWorkerCount         = &apiError{http.StatusBadRequest, "INVALID_KUBERNETES_REQUEST", "workerCount is required"}
 	errKubernetesProvision   = &apiError{http.StatusBadGateway, "KUBERNETES_PROVISION_FAILED", "failed to start the kubernetes cluster"}
 )
 
@@ -76,6 +77,11 @@ func kubernetesError(action string, err error) *apiError {
 		return &apiError{http.StatusConflict, "KUBERNETES_NAME_TAKEN", err.Error()}
 	case errors.Is(err, storepkg.ErrKubernetesDeleting):
 		return &apiError{http.StatusConflict, "KUBERNETES_DELETING", err.Error()}
+	case errors.Is(err, storepkg.ErrKubernetesChanged):
+		return &apiError{http.StatusConflict, "KUBERNETES_NOT_RUNNING", err.Error()}
+	case errors.Is(err, errSubnetAddresses):
+		log.Print(err)
+		return errKubernetesProvision
 	case errors.Is(err, storepkg.ErrKubernetesLimit):
 		return &apiError{http.StatusConflict, "KUBERNETES_LIMIT_REACHED", err.Error()}
 	case errors.Is(err, kubevirt.ErrNoSubnetAddress):
@@ -152,8 +158,16 @@ func (s kubernetesRoutes) write(w http.ResponseWriter, r *http.Request, status i
 		}
 		// The change is saved; its answer should not look like a failure.
 	}
-	k.SetState(state)
+	s.setState(&k, state)
 	writeJSON(w, status, map[string]any{"data": k})
+}
+
+// setState works out the status. A change that the control plane does not take would otherwise look as if it went on.
+func (s kubernetesRoutes) setState(k *domain.KubernetesCluster, state *domain.KubernetesControlPlaneState) {
+	k.SetState(state)
+	if (k.Status == domain.KubernetesCreating || k.Status == domain.KubernetesUpgrading) && s.sync.isRefused(k.ID) {
+		k.Status, k.Message = domain.KubernetesError, "the control plane could not be created or upgraded; it is tried again"
+	}
 }
 
 func (s kubernetesRoutes) list(w http.ResponseWriter, r *http.Request) {
@@ -171,7 +185,7 @@ func (s kubernetesRoutes) list(w http.ResponseWriter, r *http.Request) {
 			errKubernetesStatus.write(w)
 			return
 		}
-		clusters[i].SetState(state)
+		s.setState(&clusters[i], state)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": clusters})
 }
@@ -199,12 +213,21 @@ func (s kubernetesRoutes) create(w http.ResponseWriter, r *http.Request) {
 		errKubernetesUnavailable.write(w)
 		return
 	}
-	var request domain.KubernetesClusterInput
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	var body struct {
+		domain.KubernetesClusterInput
+		WorkerCount *int `json:"workerCount"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", errInvalidJSON.Error())
 		return
 	}
-	request, err := domain.NormalizeKubernetesClusterInput(request, s.k.Versions)
+	// Left out, it must not mean none.
+	if body.WorkerCount == nil {
+		errNoWorkerCount.write(w)
+		return
+	}
+	body.KubernetesClusterInput.WorkerCount = *body.WorkerCount
+	request, err := domain.NormalizeKubernetesClusterInput(body.KubernetesClusterInput, s.k.Versions)
 	if err != nil {
 		kubernetesError("check kubernetes cluster", err).write(w)
 		return
@@ -302,7 +325,7 @@ func (s kubernetesRoutes) setVersion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "KUBERNETES_NOT_RUNNING", "the kubernetes cluster must be running to be upgraded")
 		return
 	}
-	k, err = s.k.Store.UpgradeKubernetesCluster(r.Context(), k.ProjectID, k.ID, request.Version, s.k.Versions)
+	k, err = s.k.Store.UpgradeKubernetesCluster(r.Context(), k.ProjectID, k.ID, k.Version, request.Version, s.k.Versions)
 	s.changed(w, r, "upgrade", k, err)
 }
 
@@ -316,7 +339,7 @@ func (s kubernetesRoutes) setWorkerCount(w http.ResponseWriter, r *http.Request)
 	}
 	// Left out, it must not mean none.
 	if request.WorkerCount == nil {
-		writeError(w, http.StatusBadRequest, "INVALID_KUBERNETES_REQUEST", "workerCount is required")
+		errNoWorkerCount.write(w)
 		return
 	}
 	k, err := s.k.Store.SetKubernetesWorkerCount(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "clusterID"), *request.WorkerCount)
@@ -380,11 +403,13 @@ type KubernetesSync struct {
 	// linked has the endpoint each cluster's link was last made for. It is empty after a start, so that every link
 	// is written once then.
 	linked map[string]string
+	// refused has the clusters whose control plane could not be written the last time.
+	refused map[string]bool
 }
 
 func newKubernetesSync(store Store, k *Kubernetes, locks *vpcLocks) *KubernetesSync {
 	return &KubernetesSync{store: store, k: k, locks: locks, failures: failureLog{"kubernetes sync", map[string]time.Time{}},
-		woken: make(chan struct{}, 1), linked: map[string]string{}}
+		woken: make(chan struct{}, 1), linked: map[string]string{}, refused: map[string]bool{}}
 }
 
 // wake starts a round soon.
@@ -432,13 +457,15 @@ func (s *KubernetesSync) round(ctx context.Context) {
 
 // step does what a cluster needs next, reading it again under the lock of its VPC first.
 func (s *KubernetesSync) step(ctx context.Context, listed domain.KubernetesCluster) error {
-	ctx, cancel := context.WithTimeout(ctx, changeTimeout)
-	defer cancel()
-	unlock, err := s.locks.lock(ctx, listed.NetworkID)
+	waitCtx, cancelWait := context.WithTimeout(ctx, changeTimeout)
+	defer cancelWait()
+	unlock, err := s.locks.lock(waitCtx, listed.NetworkID)
 	if err != nil {
 		return fmt.Errorf("wait for the vpc: %w", err)
 	}
 	defer unlock()
+	ctx, cancel := context.WithTimeout(ctx, changeTimeout)
+	defer cancel()
 	k, err := s.k.Store.GetKubernetesCluster(ctx, listed.ProjectID, listed.ID)
 	if errors.Is(err, storepkg.ErrNotFound) {
 		return nil
@@ -447,11 +474,15 @@ func (s *KubernetesSync) step(ctx context.Context, listed domain.KubernetesClust
 		return err
 	}
 	if k.Deleting {
+		ctx, cancel := context.WithTimeout(ctx, syncDeleteTimeout)
+		defer cancel()
 		return s.remove(ctx, k)
 	}
-	if err := s.k.ControlPlanes.Apply(ctx, domain.KubernetesControlPlane{
+	err = s.k.ControlPlanes.Apply(ctx, domain.KubernetesControlPlane{
 		ID: k.ID, ProjectID: k.ProjectID, Version: k.Version, PrivateIP: k.PrivateIP, Replicas: 1,
-	}); err != nil {
+	})
+	s.setRefused(k.ID, err != nil)
+	if err != nil {
 		return err
 	}
 	state, err := s.k.ControlPlanes.State(ctx, k.ID)
@@ -471,6 +502,22 @@ func (s *KubernetesSync) step(ctx context.Context, listed domain.KubernetesClust
 	}
 	s.setLinked(k.ID, state.Endpoint)
 	return nil
+}
+
+func (s *KubernetesSync) isRefused(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refused[id]
+}
+
+func (s *KubernetesSync) setRefused(id string, refused bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if refused {
+		s.refused[id] = true
+	} else {
+		delete(s.refused, id)
+	}
 }
 
 func (s *KubernetesSync) linkedTo(id string) string {
@@ -509,6 +556,7 @@ func (s *KubernetesSync) remove(ctx context.Context, k domain.KubernetesCluster)
 		return err
 	}
 	s.setLinked(k.ID, "")
+	s.setRefused(k.ID, false)
 	if err := s.k.Links.DeleteKubernetesLink(ctx, link); err != nil {
 		return fmt.Errorf("delete link: %w", err)
 	}

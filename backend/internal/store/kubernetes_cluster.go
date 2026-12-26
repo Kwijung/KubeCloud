@@ -13,6 +13,8 @@ var (
 	ErrKubernetesNameTaken = errors.New("a kubernetes cluster with this name already exists")
 	// ErrKubernetesDeleting is returned when changing a cluster that is being deleted.
 	ErrKubernetesDeleting = errors.New("the kubernetes cluster is being deleted")
+	// ErrKubernetesChanged is returned when an upgrade starts from a version the cluster no longer is to have.
+	ErrKubernetesChanged = errors.New("the kubernetes cluster was changed meanwhile")
 	// ErrKubernetesLimit is returned when there are as many clusters as may be.
 	ErrKubernetesLimit = errors.New("no more kubernetes clusters can be made")
 	// ErrKubernetesSubnetPrivate is returned for a subnet from which workers cannot reach the internet.
@@ -177,9 +179,13 @@ func (p *Postgres) changeKubernetesCluster(ctx context.Context, projectID, id st
 	return k, tx.Commit(ctx)
 }
 
-// UpgradeKubernetesCluster sets the version a cluster is to have, which must be a step up from the one before.
-func (p *Postgres) UpgradeKubernetesCluster(ctx context.Context, projectID, id, version string, versions []string) (domain.KubernetesCluster, error) {
+// UpgradeKubernetesCluster sets the version a cluster is to have, which must be a step up from the one it runs.
+// from is that one, so that two upgrades at once do not add up to two steps.
+func (p *Postgres) UpgradeKubernetesCluster(ctx context.Context, projectID, id, from, version string, versions []string) (domain.KubernetesCluster, error) {
 	return p.changeKubernetesCluster(ctx, projectID, id, func(tx pgx.Tx, before domain.KubernetesCluster) error {
+		if before.Version != from {
+			return ErrKubernetesChanged
+		}
 		if err := domain.CheckKubernetesUpgrade(before.Version, version, versions); err != nil {
 			return err
 		}

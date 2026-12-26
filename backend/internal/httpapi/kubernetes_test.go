@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vldskj/fjord-cloud/backend/internal/domain"
 	"github.com/vldskj/fjord-cloud/backend/internal/kubevirt"
@@ -19,13 +20,16 @@ import (
 
 // fakeKubernetes is the store, the control planes and the links of a test. The loop does not run by itself.
 type fakeKubernetes struct {
-	clusters  []domain.KubernetesCluster
-	states    map[string]*domain.KubernetesControlPlaneState
-	missing   bool
-	askErr    error
-	calls     []string
-	fail      string // calls that begin so fail
-	keepPlane bool   // a deleted control plane stays, terminating
+	clusters []domain.KubernetesCluster
+	states   map[string]*domain.KubernetesControlPlaneState
+	missing  bool
+	askErr   error
+	calls    []string
+	fail     string // calls that begin so fail
+	// beforeUpgrade stands for what another request does just before an upgrade is saved.
+	beforeUpgrade func(k *domain.KubernetesCluster)
+	unlinkFor     time.Duration // how long deleting a link may take, when it was last asked
+	keepPlane     bool          // a deleted control plane stays, terminating
 }
 
 func (f *fakeKubernetes) call(call string) error {
@@ -67,8 +71,14 @@ func (f *fakeKubernetes) CreateKubernetesCluster(_ context.Context, projectID, p
 	f.clusters = append(f.clusters, k)
 	return k, nil
 }
-func (f *fakeKubernetes) UpgradeKubernetesCluster(_ context.Context, projectID, id, version string, versions []string) (domain.KubernetesCluster, error) {
+func (f *fakeKubernetes) UpgradeKubernetesCluster(_ context.Context, projectID, id, from, version string, versions []string) (domain.KubernetesCluster, error) {
 	return f.change(projectID, id, func(k *domain.KubernetesCluster) error {
+		if f.beforeUpgrade != nil {
+			f.beforeUpgrade(k)
+		}
+		if k.Version != from {
+			return storepkg.ErrKubernetesChanged
+		}
 		if err := domain.CheckKubernetesUpgrade(k.Version, version, versions); err != nil {
 			return err
 		}
@@ -119,7 +129,10 @@ func (f *fakeKubernetes) ReserveSubnetIP(_ context.Context, _ string, _ domain.S
 func (f *fakeKubernetes) ApplyKubernetesLink(_ context.Context, l kubevirt.KubernetesLink) error {
 	return f.call("link " + l.PrivateIP + " " + l.Endpoint)
 }
-func (f *fakeKubernetes) DeleteKubernetesLink(_ context.Context, l kubevirt.KubernetesLink) error {
+func (f *fakeKubernetes) DeleteKubernetesLink(ctx context.Context, l kubevirt.KubernetesLink) error {
+	if end, ok := ctx.Deadline(); ok {
+		f.unlinkFor = time.Until(end)
+	}
 	return f.call("unlink " + l.PrivateIP)
 }
 
@@ -222,6 +235,9 @@ func TestKubernetesClusterFailures(t *testing.T) {
 	f.k.fail = "unlink"
 	f.expect("DELETE", clusterPath, "", 202, "")
 	f.loop.round(ctx)
+	if f.k.unlinkFor <= 0 || f.k.unlinkFor > syncDeleteTimeout {
+		t.Errorf("a pod that stays holds the VPC for %s", f.k.unlinkFor)
+	}
 	f.wantCalls("the link stays, so all else must", []string{}...)
 	f.k.fail = ""
 	f.loop.round(ctx)
@@ -240,6 +256,7 @@ func TestKubernetesClusterRequests(t *testing.T) {
 		{"POST", "/kubernetes-clusters", `{`, 400, "INVALID_JSON"},
 		{"POST", "/kubernetes-clusters", strings.Replace(clusterBody, "v1.36.0", "v1.20.0", 1), 400, "INVALID_KUBERNETES_REQUEST"},
 		{"POST", "/kubernetes-clusters", strings.Replace(clusterBody, "platform-app-a", "none", 1), 404, "SUBNET_NOT_FOUND"},
+		{"POST", "/kubernetes-clusters", strings.Replace(clusterBody, "workerCount", "workers", 1), 400, "INVALID_KUBERNETES_REQUEST"},
 		{"PUT", clusterPath + "/version", `{"version":"v1.36.0"}`, 400, "INVALID_KUBERNETES_REQUEST"},
 		{"PUT", clusterPath + "/worker-count", `{}`, 400, "INVALID_KUBERNETES_REQUEST"},
 		{"DELETE", "/kubernetes-clusters/none", "", 404, "KUBERNETES_CLUSTER_NOT_FOUND"},
@@ -248,6 +265,53 @@ func TestKubernetesClusterRequests(t *testing.T) {
 	}
 	f.answers("PUT", clusterPath+"/worker-count", `{"workerCount":0}`, 202, `"workerCount":0`)
 	f.answers("GET", "/kubernetes-clusters", "", 200, `"runningVersion":"v1.36.0"`)
+}
+
+func TestKubernetesUpgradesAtOnce(t *testing.T) {
+	f := newKubernetesFixture(t).up()
+	f.k.beforeUpgrade = func(k *domain.KubernetesCluster) { k.Version = "v1.37.0" }
+	f.expect("PUT", clusterPath+"/version", `{"version":"v1.37.0"}`, 409, "KUBERNETES_NOT_RUNNING")
+}
+
+func TestKubernetesControlPlaneRefused(t *testing.T) {
+	ctx := context.Background()
+	f := newKubernetesFixture(t).up()
+	f.k.fail = "apply"
+	f.loop.round(ctx)
+	f.answers("GET", clusterPath, "", 200, `"status":"Running"`)
+	f.expect("PUT", clusterPath+"/version", `{"version":"v1.37.0"}`, 202, "")
+	f.loop.round(ctx)
+	f.answers("GET", clusterPath, "", 200, `"status":"Error"`)
+	f.k.fail = ""
+	f.loop.round(ctx)
+	f.answers("GET", clusterPath, "", 200, `"status":"Upgrading"`)
+}
+
+func TestKubernetesRequestsWakeTheLoop(t *testing.T) {
+	f := newKubernetesFixture(t)
+	woken := func(what string) {
+		t.Helper()
+		select {
+		case <-f.loop.woken:
+		default:
+			t.Errorf("%s does not wake the loop", what)
+		}
+	}
+	f.expect("POST", "/kubernetes-clusters", clusterBody, 201, "")
+	woken("create")
+	f.k.states["k8s-prod"] = &domain.KubernetesControlPlaneState{Ready: true, Version: "v1.36.0"}
+	f.expect("PUT", clusterPath+"/version", `{"version":"v1.37.0"}`, 202, "")
+	woken("upgrade")
+	f.expect("PUT", clusterPath+"/worker-count", `{"workerCount":2}`, 202, "")
+	woken("worker count")
+	f.expect("DELETE", clusterPath, "", 202, "")
+	woken("delete")
+}
+
+func TestSubnetWithKubernetesCluster(t *testing.T) {
+	f := newKubernetesFixture(t)
+	f.store.deleteSubnetErr = storepkg.ErrSubnetHasKubernetes
+	f.expect("DELETE", "/networks/platform-app/subnets/platform-app-a", "", 409, "SUBNET_HAS_KUBERNETES_CLUSTERS")
 }
 
 func TestKubeconfigIsNotLogged(t *testing.T) {
@@ -292,6 +356,7 @@ func TestKubernetesUnavailable(t *testing.T) {
 	if got := health(f.lbFixture); !strings.Contains(got, `"kubernetes":false`) || !strings.Contains(got, `"kubernetesVersions":[]`) {
 		t.Errorf("turned off: %s", got)
 	}
+	f.expect("POST", "/kubernetes-clusters", clusterBody, 409, "KUBERNETES_UNAVAILABLE")
 	plain := newLBFixture(t, nil)
 	if got := health(plain); !strings.Contains(got, `"kubernetes":false`) {
 		t.Errorf("without a cluster: %s", got)

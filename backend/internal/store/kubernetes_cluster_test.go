@@ -69,6 +69,9 @@ func TestKubernetesClusterLifecycle(t *testing.T) {
 	if _, err := db.CreateContainer(ctx, "platform", "10.71.2.250", containerInput("k8s-"+network.ID, subnet.ID)); !errors.Is(err, ErrPrivateIPTaken) {
 		t.Errorf("a container at the address of the API: %v", err)
 	}
+	if _, err := db.CreateLoadBalancer(ctx, "platform", subnet.ID, "k8s-"+network.ID, "10.71.2.250", []domain.LoadBalancerListenerInput{{Port: 80, TargetPort: 80}}); !errors.Is(err, ErrLoadBalancerIPTaken) {
+		t.Errorf("a load balancer at the address of the API: %v", err)
+	}
 	if ips, err := db.ListSubnetReservedIPs(ctx, subnet.ID); err != nil || !slices.Contains(ips, "10.71.2.250") {
 		t.Errorf("the address is not reserved: %v, %v", ips, err)
 	}
@@ -77,13 +80,16 @@ func TestKubernetesClusterLifecycle(t *testing.T) {
 	}
 
 	versions := []string{"v1.37.0", "v1.36.0"}
-	if _, err := db.UpgradeKubernetesCluster(ctx, "data", k.ID, "v1.37.0", versions); !errors.Is(err, ErrNotFound) {
+	if _, err := db.UpgradeKubernetesCluster(ctx, "data", k.ID, "v1.36.0", "v1.37.0", versions); !errors.Is(err, ErrNotFound) {
 		t.Errorf("cluster of another project: %v", err)
 	}
-	if got, err := db.UpgradeKubernetesCluster(ctx, "platform", k.ID, "v1.37.0", versions); err != nil || got.Version != "v1.37.0" {
+	if got, err := db.UpgradeKubernetesCluster(ctx, "platform", k.ID, "v1.36.0", "v1.37.0", versions); err != nil || got.Version != "v1.37.0" {
 		t.Errorf("upgrade: %+v, %v", got, err)
 	}
-	if _, err := db.UpgradeKubernetesCluster(ctx, "platform", k.ID, "v1.36.0", versions); !errors.Is(err, domain.ErrInvalidKubernetesCluster) {
+	if _, err := db.UpgradeKubernetesCluster(ctx, "platform", k.ID, "v1.36.0", "v1.37.0", versions); !errors.Is(err, ErrKubernetesChanged) {
+		t.Errorf("the same upgrade at once: %v", err)
+	}
+	if _, err := db.UpgradeKubernetesCluster(ctx, "platform", k.ID, "v1.37.0", "v1.36.0", versions); !errors.Is(err, domain.ErrInvalidKubernetesCluster) {
 		t.Errorf("downgrade: %v", err)
 	}
 	if got, err := db.SetKubernetesWorkerCount(ctx, "platform", k.ID, 0); err != nil || got.WorkerCount != 0 {
