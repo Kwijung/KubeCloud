@@ -6,6 +6,16 @@ metadata:
 spec:
   template:
     spec:
+      # VMs run on the node with this label, and it goes off when its host is short of memory:
+      # keep the console elsewhere while another node can take it.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: fjord-cloud.io/kvm
+                    operator: DoesNotExist
       # The API does not start when this fails, so the schema never changes without a backup.
       initContainers:
         - name: backup

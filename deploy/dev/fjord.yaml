@@ -164,6 +164,77 @@ subjects:
     name: fjord-api
     namespace: fjord-system
 ---
+# The control planes of users' Kubernetes clusters. Without Kamaji (deploy/dev/kamaji) it stays empty.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fjord-kubernetes
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+---
+# The administrator of a user cluster can make its API server call any address, as a webhook. It may only reach
+# what it needs: its data in Kamaji's etcd, and the names of its members. So it can find out which names this
+# cluster has, but not connect to them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: control-plane-egress
+  namespace: fjord-kubernetes
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kamaji-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kamaji-etcd
+      ports:
+        - protocol: TCP
+          port: 2379
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fjord-api-kubernetes
+  namespace: fjord-kubernetes
+rules:
+  - apiGroups: ["kamaji.clastix.io"]
+    resources: ["tenantcontrolplanes"]
+    verbs: ["get", "list", "create", "update", "delete"]
+  # The administrator's kubeconfig of a user cluster. Its name holds the cluster's ID, so it cannot be listed here.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fjord-api-kubernetes
+  namespace: fjord-kubernetes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fjord-api-kubernetes
+subjects:
+  - kind: ServiceAccount
+    name: fjord-api
+    namespace: fjord-system
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
