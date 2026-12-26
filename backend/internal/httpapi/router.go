@@ -762,7 +762,12 @@ func NewRouterWithSyncs(deps Dependencies) (http.Handler, *LoadBalancerSync, *VP
 			boot = &domain.BootFromISO{ISO: strings.TrimSpace(request.Boot.ISO), DriverISO: strings.TrimSpace(request.Boot.DriverISO), OSType: request.Boot.OSType}
 			request.CloudInit = nil // an installer sets up its own accounts
 		}
-		if request.Name == "" || (request.ImageID == "") == (boot == nil || boot.ISO == "") || (request.MachineTypeID == "") == (request.Custom == nil) {
+		imageGiven := request.ImageID != ""
+		if boot != nil {
+			// Exactly one of the two, and a driver ISO other than the install ISO.
+			imageGiven = request.ImageID == "" && boot.ISO != "" && (boot.DriverISO == "" || boot.DriverISO != boot.ISO)
+		}
+		if request.Name == "" || !imageGiven || (request.MachineTypeID == "") == (request.Custom == nil) {
 			writeError(w, http.StatusBadRequest, "INVALID_VM_REQUEST", "name, either imageId or boot.iso, and either machineTypeId or custom are required")
 			return
 		}

@@ -140,3 +140,17 @@ func TestEjectCDROM(t *testing.T) {
 		}
 	}
 }
+
+func TestDriverISOColumnReferencesImages(t *testing.T) {
+	db, ctx, _ := openVolumeTestDB(t)
+	var refs int
+	if err := db.pool.QueryRow(ctx, `
+SELECT count(*) FROM information_schema.referential_constraints rc
+JOIN information_schema.key_column_usage k ON k.constraint_name = rc.constraint_name
+WHERE k.table_name = 'virtual_machines' AND k.column_name = 'driver_iso_image_id'`).Scan(&refs); err != nil {
+		t.Fatal(err)
+	}
+	if refs != 1 {
+		t.Fatalf("driver_iso_image_id has %d foreign keys, want 1", refs)
+	}
+}

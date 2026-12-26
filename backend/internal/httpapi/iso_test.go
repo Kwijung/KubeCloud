@@ -48,6 +48,8 @@ func TestCreateVirtualMachineISOErrors(t *testing.T) {
 		`{"name":"a","machineTypeId":"small","boot":{"iso":"disk-image","osType":"linux"}}`:                              "IMAGE_NOT_ISO",
 		`{"name":"a","machineTypeId":"small"}`:                                                                           "INVALID_VM_REQUEST",
 		`{"name":"a","machineTypeId":"small","imageId":"platform-cirros","boot":{"iso":"alpine-virt","osType":"linux"}}`: "INVALID_VM_REQUEST",
+		`{"name":"a","machineTypeId":"small","imageId":"platform-cirros","boot":{"iso":"","osType":"linux"}}`:            "INVALID_VM_REQUEST",
+		`{"name":"a","machineTypeId":"small","boot":{"iso":"alpine-virt","driverIso":"alpine-virt","osType":"windows"}}`: "INVALID_VM_REQUEST",
 		`{"name":"a","machineTypeId":"small","boot":{"iso":"alpine-virt","osType":"macos"}}`:                             "IMAGE_OS_TYPE_INVALID",
 	} {
 		code, got := e.do(t, http.MethodPost, "/vms", body)

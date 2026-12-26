@@ -272,6 +272,12 @@ ALTER TABLE virtual_machines
   ADD COLUMN IF NOT EXISTS firmware text NOT NULL DEFAULT 'bios',
   ADD COLUMN IF NOT EXISTS install_iso_attached boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS driver_iso_image_id text;
+-- Like image_id, so an image delete and a VM create that picks it as driver ISO cannot both go through.
+DO $$ BEGIN
+  ALTER TABLE virtual_machines ADD CONSTRAINT virtual_machines_driver_iso_image_id_fkey
+    FOREIGN KEY (driver_iso_image_id) REFERENCES images(id);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 -- VMs made before the columns take their image's values; running it again changes nothing.
 UPDATE virtual_machines v SET os_type = i.os_type, firmware = i.firmware
 FROM images i
